@@ -71,11 +71,19 @@ jobs:
       - name: Build Package
         run: npm run build
 
+      - name: Read LocalNet pins
+        id: localnet-pins
+        run: |
+          set -euo pipefail
+          pins="$(npx --no-install canton-dev-tools pins --json)"
+          echo "$pins"
+          echo "key=$(jq -r '[.quickstartRef, .spliceVersion] | join("-")' <<<"$pins")" >> "$GITHUB_OUTPUT"
+
       - name: Restore LocalNet asset cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/fairmint/canton-localnet
-          key: canton-localnet-${{ runner.os }}-${{ hashFiles('package.json') }}
+          key: canton-localnet-${{ runner.os }}-${{ steps.localnet-pins.outputs.key }}
           restore-keys: |
             canton-localnet-${{ runner.os }}-
 
