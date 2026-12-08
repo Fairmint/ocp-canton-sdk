@@ -71,7 +71,8 @@
     "test:integration": "npm run -s typecheck && jest -c jest.integration.config.js --passWithNoTests",
     "test:integration:ci": "npm run -s typecheck && jest -c jest.integration.config.js --runInBand",
     "test:watch": "jest --watch",
-    "typecheck": "tsc -p tsconfig.tests.json --noEmit"
+    "typecheck": "tsc -p tsconfig.tests.json --noEmit",
+    "verify": "node scripts/check-pinned-deps.mjs && npm run format && npm run lint && npm run typecheck && npm run test:ci && npm run build && npm run check:package-artifacts && npm run test:declarations"
   },
   "dependencies": {
     "@daml/ledger": "2.10.6",
