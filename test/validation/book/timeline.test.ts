@@ -148,6 +148,18 @@ describe('splits', () => {
     ).toEqual(['split_units_ambiguous?']);
   });
 
+  it('accept a lot issued before one reverse split of its day and cancelled in full before another of that day', () => {
+    const history = (quantity: string) =>
+      findings([
+        stock('s', { quantity: '4' }),
+        stockSplit('x', '1', '2', { date: '2020-01-01' }),
+        stockSplit('y', '1', '4'),
+        stockCancellation('c', 's', quantity),
+      ]);
+    expect(history('2')).toEqual(['split_units_ambiguous?']);
+    expect(history('3')).toContain('partial_without_balance');
+  });
+
   it('accept a lot issued on the day of a split in either units', () => {
     const lot = [stock('s', { date: D }), ...forward()];
     expect(findings([...lot, stockCancellation('x', 's', '100', { date: LATER })])).toEqual([]);

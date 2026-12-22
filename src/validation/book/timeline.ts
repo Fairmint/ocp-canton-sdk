@@ -421,7 +421,14 @@ function drawTerminal({ readings }: Holding, quantity: Units, left: Left, splits
       equalWithin(held, units, tolerance)
     );
   };
-  const reading = readings.find(fits) ?? readings.find((candidate) => covers(candidate, quantity)) ?? readings[0];
+  // What a split of the day would round away of the rest must not hide the reading that leaves none.
+  const isTaken = ({ units, tolerance }: QuantityReading): boolean =>
+    held === 0n && equalWithin(units, quantity, tolerance);
+  const reading =
+    readings.find(isTaken) ??
+    readings.find(fits) ??
+    readings.find((candidate) => covers(candidate, quantity)) ??
+    readings[0];
   return reading === undefined ? undefined : { quantity, reading, remainder: reading.units - quantity };
 }
 
