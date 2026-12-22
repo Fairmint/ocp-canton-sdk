@@ -89,8 +89,8 @@ for (const { operations } of batches) {
 
 1. **Extract or load.** `extractCantonOcfManifest` reads several contracts at a time and throws when
    an object that the cap table lists is missing or unreadable. With `failOnReadErrors: false`,
-   `extractCantonOcfManifestWithReport` lists what it skipped; do not compute a diff from such a
-   manifest.
+   `extractCantonOcfManifestWithReport` lists what it skipped, and throws only when reads keep
+   failing for a network reason. Do not compute a diff from a manifest that lacks objects.
 2. **Validate the book**, as the [next section](#validate-a-whole-book) describes. The same check
    takes the extracted manifest.
 3. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
@@ -179,6 +179,74 @@ Use `scope: 'partial'` for data that is only part of a book. References to objec
 then not reported, and neither is anything that needs the whole history, such as authorized shares
 and pools. Quantities of different dates that do not match are only a warning, because the part may
 lack a stock split.
+
+## Upgrading
+
+### From 0.8.30 or earlier
+
+**Look at the first diff before you submit it.** `computeReplicationDiff` can return edits for data
+that has not changed, because it now sees differences that it used to miss:
+
+- **`vestings` are compared.** If your source computes them instead of recording them, pass
+  `ignoredFields: ['vestings']`. `DEFAULT_INTERNAL_FIELDS` no longer has the field, so
+  `stripInternalFields` keeps it.
+- **`stock_class_id` is compared** on every type but a stock plan. The way back is
+  `ignoredFields: ['stock_class_id']`.
+- **Text and decimals are compared exactly**, in `ocfCompare`, `ocfDeepEqual` and `diffOcfObjects`
+  too. A trailing space, or `007` against `7`, is a difference. There is no switch: correct the
+  source, or clean it before the diff.
+- **Some values that were changed or lost are now written as given:** text that looks like a decimal
+  (`1.10` became `1.1`), comments of spaces, the all-zero UUID in a text, the exit multiple of a
+  convertible note, and a `current_relationship` that `current_relationships` lacks. A record stored
+  without them gets one edit.
+
+An omitted `type` or `discount` of a conversion right now equals the stored default and is no longer
+an edit.
+
+**`conflicts` lists more.** It now has security ids that two source items share, with or without the
+`securityIds` option, and ids that issuances of different types share. The contract refuses a clash
+within one type, where `heldBy.entityType` equals `entityType`, and accepts most others, so a job
+that stops on any conflict should filter them. A create that replaces an issuance deleted in the
+same diff is no longer a conflict. `duplicates` lists repeated source items, which were dropped
+without a word.
+
+**Extraction is stricter and parallel.**
+
+- A listed object that the ledger does not return makes `extractCantonOcfManifest` throw
+  `CONTRACT_NOT_FOUND`. It used to be left out. `failOnReadErrors: false` leaves it out again, but
+  also every object that cannot be read for another reason.
+- With `failOnReadErrors: false` it now also throws when reads keep failing for a network reason, by
+  default after three times `concurrency` failures in a row. Raise `maxConsecutiveNetworkFailures`
+  to go on for longer.
+- It reads 10 contracts at a time. `concurrency: 1` reads one after the other, as before.
+- An error thrown by `logger` is ignored.
+
+**Some errors come earlier, or look different.**
+
+- `create` and `edit` of a batch, `buildUpdateCapTableCommand` and `buildCreateIssuerCommand` throw
+  an `OcpValidationError` with the classification `v34_contract_limit` for a value that the contract
+  refuses, such as a cancellation of 0 shares, an unknown country code, an empty required text, or
+  vestings above the quantity. Before, the ledger refused the whole batch on submission. Expect the
+  error where you build an operation. There is no way back, as the ledger does not store the value.
+- A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
+  a required reference is reported as a placeholder, no longer as a missing or mistyped value.
+- An object too large to check has the code `OUT_OF_RANGE` and the classification
+  `json_budget_exceeded`, not `invalid_ocf_json`. A write that the ledger refuses for its size has
+  the classification `cap_table_capacity_exceeded`, not `contract_error`.
+
+**More OCF is accepted.** If you relied on the SDK to refuse one of these, check for it yourself:
+numbers such as `+100` and percentages such as `.2`, properties set to `undefined`, the
+`TX_PLAN_SECURITY_*` types and a stock plan's `stock_class_id` in the typed writers, conversion
+rights without a `type`, convertible rights on a warrant, and vesting triggers relative to a
+condition on another branch. `parseOcfObject` and `normalizeOcfData` return decimals as given, so
+`1.00` stays `1.00`.
+
+**Types that changed.**
+
+- `ReplicationDiff.duplicates` and `SecurityIdConflict.origin` are required. Code that builds these
+  objects, such as a test, adds `duplicates: []` and `origin: 'canton'`.
+- `WarrantTriggerConversionRight` includes `ConvertibleConversionRight`. Code that takes every right
+  but a warrant right for a stock class right has to check `type`, in plain JavaScript too.
 
 ## Repository setup and checks
 
