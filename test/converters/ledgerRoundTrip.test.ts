@@ -348,7 +348,7 @@ describe('ledger round trip', () => {
       expect.objectContaining({
         name: 'OcpValidationError',
         fieldPath: 'convertibleIssuance.conversion_triggers[0].conversion_right.type',
-        message: expect.stringContaining('the v34 contract'),
+        classification: 'v34_contract_limit',
       })
     );
   });

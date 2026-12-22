@@ -39,7 +39,9 @@ all-zero UUID in a text, the exit multiple of a convertible note, and a `current
 
 Text that looks like a decimal (`1.10` became `1.1`) and comments of spaces are now written as given
 too, but the comparison still takes both forms for equal. A record that already holds the changed
-text keeps it until something else on the record is edited.
+text keeps it until something else on the record is edited. An `id` is the exception: a source
+object `10.10` that was stored as `10.1` appears as a delete and a create, and records that refer to
+it may need the new id too.
 
 An omitted `type` or `discount` of a conversion right now equals the stored default and is no longer
 an edit.
@@ -57,10 +59,11 @@ an edit.
 
 **More OCF is accepted.** If you relied on the SDK to refuse one of these, check for it yourself:
 numbers such as `+100` and percentages such as `.2`, properties set to `undefined`, the
-`TX_PLAN_SECURITY_*` types and a stock plan's `stock_class_id` in the typed writers, conversion
+`TX_PLAN_SECURITY_*` types and a stock plan's `stock_class_id` in the writers of a batch, conversion
 rights without a `type`, convertible rights on a warrant, and vesting triggers relative to a
-condition on another branch. `parseOcfObject` and `normalizeOcfData` return decimals as given, so
-`1.00` stays `1.00`.
+condition on another branch. The TypeScript types describe only the canonical form, so typed code
+passes the older spellings through `parseOcfEntityInput` (from the `/replication` entry) first.
+`parseOcfObject` and `normalizeOcfData` return decimals as given, so `1.00` stays `1.00`.
 
 **A type that changed.** `WarrantTriggerConversionRight` includes `ConvertibleConversionRight`. Code
 that takes every right but a warrant right for a stock class right has to check `type`, in plain

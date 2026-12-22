@@ -14,6 +14,7 @@ import {
   safeString,
 } from '../../../utils/typeConversions';
 import { triggerFieldsToDaml } from '../shared/triggerFields';
+import { v34CannotStore } from '../shared/v34Storability';
 
 type ConversionTriggerTypeInput = ConversionTriggerType;
 
@@ -395,7 +396,8 @@ function mechanismInputToDamlEnum(
             description: anyM.description,
             discount: Boolean(anyM.discount),
             discount_percentage:
-              anyM.discount_percentage === '' || anyM.discount_percentage == null
+              // OCF admits an empty percentage. It says nothing without a discount, and lacks a number with one.
+              anyM.discount_percentage == null || (anyM.discount_percentage === '' && !anyM.discount)
                 ? null
                 : normalizePercentageString(anyM.discount_percentage as string, mechanismField('discount_percentage')),
             discount_amount: anyM.discount_amount
@@ -450,12 +452,15 @@ export function convertibleConversionRightToDaml(
     });
   }
   const type = resolveConversionRightType(rawRight);
+  if (type === 'WARRANT_CONVERSION_RIGHT' || type === 'STOCK_CLASS_CONVERSION_RIGHT') {
+    v34CannotStore(`${rightPath}.type`, 'any right but a CONVERTIBLE_CONVERSION_RIGHT on a convertible', type);
+  }
   if (type !== 'CONVERTIBLE_CONVERSION_RIGHT') {
-    throw new OcpValidationError(
-      `${rightPath}.type`,
-      'Expected CONVERTIBLE_CONVERSION_RIGHT, the only right the v34 contract can store on a convertible',
-      { code: OcpErrorCodes.UNKNOWN_ENUM_VALUE, expectedType: 'CONVERTIBLE_CONVERSION_RIGHT', receivedValue: type }
-    );
+    throw new OcpValidationError(`${rightPath}.type`, 'Expected CONVERTIBLE_CONVERSION_RIGHT', {
+      code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
+      expectedType: 'CONVERTIBLE_CONVERSION_RIGHT',
+      receivedValue: type,
+    });
   }
   const details = rawRight as unknown as ConvertibleConversionRightInput;
   return {

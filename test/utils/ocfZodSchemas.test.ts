@@ -148,6 +148,28 @@ describe('ocfZodSchemas', () => {
       },
       'capitalization_definition.include_stock_plans_ids.0',
     ],
+    [{ object_type: 'TX_WARRANT_EXERCISE', trigger_id: ZERO_UUID }, 'trigger_id'],
+    [{ object_type: 'TX_CONVERTIBLE_CONVERSION', trigger_id: ZERO_UUID }, 'trigger_id'],
+    [
+      { object_type: 'TX_CONVERTIBLE_ISSUANCE', conversion_triggers: [{ trigger_id: 'a' }, { trigger_id: ZERO_UUID }] },
+      'conversion_triggers.1.trigger_id',
+    ],
+    [
+      { object_type: 'TX_WARRANT_ISSUANCE', exercise_triggers: [{ trigger_id: ZERO_UUID }] },
+      'exercise_triggers.0.trigger_id',
+    ],
+    [{ object_type: 'VESTING_TERMS', vesting_conditions: [{ id: ZERO_UUID }] }, 'vesting_conditions.0.id'],
+    [
+      { object_type: 'VESTING_TERMS', vesting_conditions: [{ id: 'a', next_condition_ids: ['b', ZERO_UUID] }] },
+      'vesting_conditions.0.next_condition_ids.1',
+    ],
+    [
+      {
+        object_type: 'VESTING_TERMS',
+        vesting_conditions: [{ id: 'a' }, { id: 'b', trigger: { relative_to_condition_id: ZERO_UUID } }],
+      },
+      'vesting_conditions.1.trigger.relative_to_condition_id',
+    ],
     [{ object_type: 'STOCK_PLAN', stock_class_id: ZERO_UUID }, 'stock_class_id'],
     [{ object_type: 'TX_STOCK_ISSUANCE', stock_class_id: ZERO_UUID }, 'stock_class_id'],
   ])('rejects the all-zero UUID in the required reference of %j', (object, fieldPath) => {
