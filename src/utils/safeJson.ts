@@ -40,12 +40,19 @@ interface InspectionState {
    * An `undefined` array element is still refused: it has no JSON meaning.
    */
   readonly allowUndefinedProperties?: boolean;
+  /**
+   * Inspect only this many levels of containers and leave each value below them for a walk of its own. The size limits
+   * then do not apply here: they bound the cost of one walk, which grows with the envelope alone.
+   */
+  readonly envelopeDepth?: number;
 }
 
 /** Options of {@link newJsonInspectionState}. */
-interface UnsafeJsonOptions {
+export interface UnsafeJsonOptions {
   /** See {@link InspectionState.allowUndefinedProperties}. Default `false`. */
   readonly allowUndefinedProperties?: boolean;
+  /** See {@link InspectionState.envelopeDepth}. Default: the whole value is inspected. */
+  readonly envelopeDepth?: number;
 }
 
 /** Start a walk's state with the given options. */
@@ -54,6 +61,7 @@ export function newJsonInspectionState(options: UnsafeJsonOptions = {}): Inspect
     ancestors: new WeakSet<object>(),
     visitedValues: 0,
     allowUndefinedProperties: options.allowUndefinedProperties === true,
+    envelopeDepth: options.envelopeDepth,
   };
 }
 
@@ -89,6 +97,32 @@ function issue(kind: UnsafeJsonKind, path: string, message: string, receivedValu
   return { kind, path, message, receivedValue };
 }
 
+/** Count one more visited value, and say whether it is still within the budget. */
+function visitValue(state: InspectionState): boolean {
+  state.visitedValues += 1;
+  return state.visitedValues <= MAX_JSON_VISITED_VALUES;
+}
+
+function tooManyValues(path: string, receivedValue: unknown): UnsafeJsonIssue {
+  return issue(
+    'too_many_values',
+    path,
+    `JSON value contains too many nested values: at most ${MAX_JSON_VISITED_VALUES} are allowed`,
+    receivedValue
+  );
+}
+
+const BUDGET_ISSUE_KINDS: ReadonlySet<UnsafeJsonKind> = new Set([
+  'array_too_large',
+  'too_many_properties',
+  'too_many_values',
+]);
+
+/** Whether an issue says that a value is too large to inspect, not that it is malformed. */
+export function isJsonBudgetIssue({ kind }: UnsafeJsonIssue): boolean {
+  return BUDGET_ISSUE_KINDS.has(kind);
+}
+
 function isObjectLike(value: unknown): value is object {
   return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
@@ -111,10 +145,9 @@ export function findUnsafeJsonIssue(
   state: InspectionState = newJsonInspectionState(),
   depth = 0
 ): UnsafeJsonIssue | undefined {
-  state.visitedValues += 1;
-  if (state.visitedValues > MAX_JSON_VISITED_VALUES) {
-    return issue('too_many_values', source, 'JSON value contains too many nested values', value);
-  }
+  const isEnvelopeOnly = state.envelopeDepth !== undefined;
+  if (state.envelopeDepth !== undefined && depth >= state.envelopeDepth) return undefined;
+  if (!isEnvelopeOnly && !visitValue(state)) return tooManyValues(source, value);
 
   if (value === undefined) return issue('undefined', source, 'JSON must not contain undefined', value);
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return undefined;
@@ -154,12 +187,14 @@ export function findUnsafeJsonIssue(
     if (Object.getOwnPropertyDescriptor(value, '0') === undefined) {
       return issue('sparse_array', `${source}[0]`, 'JSON arrays must be dense', undefined);
     }
-    return issue('array_too_large', source, `JSON arrays must not exceed ${MAX_JSON_ARRAY_LENGTH} items`, value);
+    if (!isEnvelopeOnly) {
+      return issue('array_too_large', source, `JSON arrays must not exceed ${MAX_JSON_ARRAY_LENGTH} items`, value);
+    }
   }
 
   const ownKeys = Reflect.ownKeys(value);
   const effectiveOwnKeyCount = ownKeys.length - (isArray && ownKeys.includes('length') ? 1 : 0);
-  if (effectiveOwnKeyCount > MAX_JSON_OWN_PROPERTIES) {
+  if (!isEnvelopeOnly && effectiveOwnKeyCount > MAX_JSON_OWN_PROPERTIES) {
     return issue(
       'too_many_properties',
       source,
@@ -216,10 +251,7 @@ export function findUnsafeJsonIssue(
       if (!isArray && descriptor.value === undefined && state.allowUndefinedProperties === true) {
         // A skipped property still counts toward the budget, or an object of undefined properties referenced many times
         // would cost unbounded work.
-        state.visitedValues += 1;
-        if (state.visitedValues > MAX_JSON_VISITED_VALUES) {
-          return issue('too_many_values', path, 'JSON value contains too many nested values', value);
-        }
+        if (!isEnvelopeOnly && !visitValue(state)) return tooManyValues(path, value);
         continue;
       }
       const nested = findUnsafeJsonIssue(descriptor.value, path, state, depth + 1);
