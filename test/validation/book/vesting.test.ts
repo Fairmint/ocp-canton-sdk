@@ -286,4 +286,78 @@ describe('explicit vestings', () => {
     expect(accelerated('10')).toEqual([]);
     expect(accelerated('12')).toEqual(['acceleration_exceeds_quantity']);
   });
+
+  describe('of shares that a split reduced', () => {
+    const LAST = '2022-01-01';
+    const reversed = (
+      make: typeof stock,
+      splitOn: string,
+      accelerations: Array<[quantity: string, date: string]>,
+      fields: OcfJson = {}
+    ) =>
+      findings([
+        make('s', { ...tranches(['2025-01-01', '100']), ...fields }),
+        stockSplit('sp', '1', '10', { date: splitOn }),
+        ...accelerations.map(([quantity, date], index) => acceleration(`a${index}`, 's', quantity, { date })),
+      ]);
+
+    it('are at most what the split left of stock, but a grant may keep its terms', () => {
+      expect(reversed(stock, '2020-06-01', [['10', D]])).toEqual([]);
+      expect(reversed(stock, '2020-06-01', [['20', D]])).toEqual(['acceleration_exceeds_quantity']);
+      for (const make of [option, warrant]) expect(reversed(make, '2020-06-01', [['100', D]])).toEqual([]);
+    });
+
+    it('count what was accelerated before the split', () => {
+      const before = '2020-05-01';
+      expect(
+        reversed(stock, '2020-06-01', [
+          ['90', before],
+          ['1', D],
+        ])
+      ).toEqual([]);
+      expect(
+        reversed(stock, '2020-06-01', [
+          ['90', before],
+          ['3', D],
+        ])
+      ).toEqual(['acceleration_exceeds_quantity']);
+    });
+
+    it('may be in the units of either side on the day of the split', () => {
+      expect(reversed(stock, D, [['100', D]])).toEqual([]);
+      expect(
+        reversed(stock, D, [
+          ['50', D],
+          ['5', D],
+        ])
+      ).toEqual([]);
+      expect(
+        reversed(stock, D, [
+          ['90', D],
+          ['1', LAST],
+        ])
+      ).toEqual([]);
+      expect(
+        reversed(stock, D, [
+          ['90', D],
+          ['3', LAST],
+        ])
+      ).toEqual(['acceleration_exceeds_quantity']);
+      expect(reversed(stock, D, [['100', LAST]], { date: D })).toEqual([]);
+    });
+
+    it('may be a grant that an earlier split had enlarged', () => {
+      const enlarged = (quantity: string) =>
+        findings([
+          option('o', tranches(['2025-01-01', '100'])),
+          stockSplit('sp', '10', '1', { date: '2020-06-01' }),
+          authorize('au', '900000000', { date: '2020-06-01' }),
+          stockSplit('sq', '1', '10'),
+          acceleration('a', 'o', quantity),
+          acceleration('b', 'o', '10', { date: LAST }),
+        ]);
+      expect(enlarged('900')).toEqual([]);
+      expect(enlarged('1002')).toContain('acceleration_exceeds_quantity');
+    });
+  });
 });

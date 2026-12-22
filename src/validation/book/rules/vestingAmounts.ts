@@ -2,8 +2,8 @@ import type { Book } from '../book';
 import { objectsOf, textOf, unitsOf } from '../records';
 import { indexPath, type Reporter } from '../report';
 import { hasFraction } from '../splits';
-import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { absolute, formatUnits, ONE, type Units } from '../units';
+import { partsOf, type SecurityStep, type SecurityTimeline } from '../timeline';
+import { absolute, formatUnits, largest, ONE, smallest, type Units } from '../units';
 import {
   accelerationsOf,
   hasVesting,
@@ -101,13 +101,6 @@ function checkTermsQuantity(security: SecurityTimeline, book: Book, report: Repo
   });
 }
 
-/** What the issuance is for on a date: scaled by splits, or as issued when a grant's terms were not adjusted. */
-function quantityOn({ issued, splits, issuedOn }: SecurityTimeline, date: string): Units | undefined {
-  if (issued === undefined || issued.units < 0n || splits.hasUnreadable) return undefined;
-  const scaled = splits.scale(issued.units, splits.countBefore(issuedOn), splits.countThrough(date));
-  return scaled > issued.units ? scaled : issued.units;
-}
-
 const movedUnits = ({ event }: SecurityStep): Units => event.quantity?.units ?? 0n;
 
 function checkAccelerations(
@@ -116,7 +109,7 @@ function checkAccelerations(
   book: Book,
   report: Reporter
 ): void {
-  const { securityId, issuance, issuedOn, splits } = security;
+  const { securityId, issuance, issued, issuedOn, splits } = security;
   const securityIds = [securityId];
   const accelerations = accelerationsOf(security);
   const [first] = accelerations;
@@ -132,14 +125,23 @@ function checkAccelerations(
     return;
   }
 
-  let [accelerated, day] = [0n, first.date];
+  if (issued === undefined || issued.units < 0n || splits.hasUnreadable) return;
+  const accelerate = partsOf(issued.units, splits, issuedOn);
+  // The terms of a grant or warrant may not have been adjusted for a split. Stock is always split.
+  const unadjusted = security.family === 'stock' ? 0n : issued.units;
+  let [accelerated, least, day] = [0n, 0n, first.date];
   let sameDay = { date: '', units: 0n };
   for (const step of accelerations) {
     const { date, event } = step;
-    const quantity = quantityOn(security, date);
-    if (quantity === undefined) return;
     const units = movedUnits(step);
-    [accelerated, day] = [splits.scaleBetween(accelerated, day, date), date];
+    const { whole, excess } = accelerate(units, date);
+    const quantity = largest([whole, unadjusted]);
+    if (date !== day) {
+      // What was accelerated on the day of a split may be in the units from before it.
+      const readings = [splits.countBefore(day), splits.countThrough(day)];
+      least = smallest(readings.map((from) => splits.scale(least, from, splits.countThrough(date))));
+      [accelerated, day] = [splits.scaleBetween(accelerated, day, date), date];
+    }
     const tolerance = roundingTolerance(security, quantity, units, vestings?.total ?? 0n);
     if (sameDay.date !== date) sameDay = { date, units: 0n };
 
@@ -147,12 +149,13 @@ function checkAccelerations(
     // against it, and earlier accelerations count once, whether or not the vestings show them.
     const before = (other: string): Units =>
       vestings?.isReadable === true ? splits.scaleBetween(vestings.before(other), issuedOn, date) : 0n;
-    const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + accelerated];
+    const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + least];
     const vested = byVestings > byEvents ? byVestings : byEvents;
-    const exceeds = accelerated + units > quantity + tolerance;
+    const exceeds = excess > tolerance && accelerated + units > unadjusted + tolerance;
     const isCertain = hasFixedQuantity(security) && book.unitsDoubt(security.family, issuedOn, date) === undefined;
     if (exceeds || units > quantity - vested + tolerance) {
-      const unvested = quantity > vested ? quantity - vested : 0n;
+      const most = quantity > vested ? quantity - vested : 0n;
+      const unvested = exceeds ? smallest([most, units - excess]) : most;
       report.add(exceeds && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
         record: event.record,
         message: `${event.record.subject} accelerates ${formatUnits(units)} shares of ${securityId}, but at most ${formatUnits(unvested)} were unvested`,
@@ -161,6 +164,7 @@ function checkAccelerations(
       });
     }
     accelerated += units;
+    least += units;
     sameDay = { date, units: sameDay.units + units };
   }
 }

@@ -9,7 +9,7 @@ import {
 } from './events';
 import { objectOf, objectsOf, textOf, type BookRecord } from './records';
 import { exactly, type ClassSplits, type RoundedUnits } from './splits';
-import { absolute, type Units } from './units';
+import { absolute, largest, smallest, type Units } from './units';
 
 /**
  * What one security holds over time.
@@ -207,6 +207,35 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
   };
 }
 
+/** A part of a quantity, in the units of the day it is taken. */
+export interface Part {
+  /** The most that the whole quantity can be on that day. */
+  readonly whole: Units;
+  /** How much the part takes beyond what those before it left, in the reading that fits best. */
+  readonly excess: Units;
+}
+
+/**
+ * Follows parts of a quantity, given in date order, that every split scales. A quantity of the day of a split can be in
+ * the units of either side.
+ */
+export function partsOf(quantity: Units, splits: ClassSplits, issuedOn: string): (units: Units, date: string) => Part {
+  const scaled = { splits, family: 'stock' } as const;
+  let whole = issuedHolding(scaled, quantity, issuedOn);
+  let left = whole;
+  return (units, date) => {
+    [whole, left] = [advance(whole, scaled, date), advance(left, scaled, date)];
+    const draws = waysToDraw(left, units, splits);
+    left = remaining(left, units, splits);
+    return {
+      whole: largest(whole.readings.map((reading) => reading.units)),
+      excess: draws.some((draw) => covers(draw.reading, draw.quantity))
+        ? 0n
+        : smallest(draws.map(({ remainder }) => -remainder)),
+    };
+  };
+}
+
 class IntervalList {
   readonly list: QuantityInterval[];
 
@@ -278,7 +307,7 @@ interface Holding {
   readonly isIncomplete: boolean;
 }
 
-function issuedHolding({ splits }: TimelineInput, units: Units, date: string): Holding {
+function issuedHolding({ splits }: Pick<TimelineInput, 'splits'>, units: Units, date: string): Holding {
   const [through, before] = [splits.countThrough(date), splits.countBefore(date)];
   const readings: QuantityReading[] = [{ ...exactly(units), nextSplit: through, kind: 'default' }];
   if (before < through) {
@@ -290,7 +319,11 @@ function issuedHolding({ splits }: TimelineInput, units: Units, date: string): H
 }
 
 /** Applies the splits up to a later day to every reading, and adds the readings that the day leaves open. */
-function advance(holding: Holding, { splits, family }: TimelineInput, date: string): Holding {
+function advance(
+  holding: Holding,
+  { splits, family }: Pick<TimelineInput, 'splits' | 'family'>,
+  date: string
+): Holding {
   if (date === holding.date) return holding;
   const own = splits.countThrough(holding.date);
   const readings = holding.readings.filter(({ kind, nextSplit }) => kind === 'unadjusted' || nextSplit >= own);
