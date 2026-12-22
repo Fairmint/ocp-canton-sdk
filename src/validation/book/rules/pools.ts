@@ -75,7 +75,7 @@ interface Lineage {
   /** The certificate they all come from, when it holds shares of several plans. Its grants are counted elsewhere. */
   readonly mixture: SecurityTimeline | undefined;
   readonly splits: ClassSplits;
-  /** In date order, like the returns. */
+  /** In date order, like the returns and the grants. */
   readonly released: readonly Released[];
   readonly returns: readonly PoolReturn[];
   /** Names the lineages that mixed certificates connect, or `undefined` when none has to do with this one. */
@@ -84,7 +84,10 @@ interface Lineage {
   readonly delivers: boolean;
   /** Whether shares were converted into another class. What became of them then is not followed. */
   readonly converts: boolean;
-  /** What the shares were granted as, in the units of each date. */
+  /**
+   * What the shares were granted as, in the units of each date. Performance units may pay out any number, and leave the
+   * rest of their target to be cancelled, so what they paid out counts on top.
+   */
   readonly granted: readonly Dated[];
   /** Whether some quantity cannot be read or told. */
   readonly isUncertain: boolean;
@@ -163,6 +166,7 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
     const mixture = securities.find(({ securityId }) => mixed.has(securityId));
     const released: Released[] = [];
     const returns: PoolReturn[] = [];
+    const paidOut: Dated[] = [];
     let [delivers, converts, isUncertain] = [mixture !== undefined, false, false];
     for (const security of securities) {
       isUncertain ||= security.issued === undefined || security.splits.hasUnreadable;
@@ -170,6 +174,8 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         const { action, record, quantity } = step.event;
         if (action === 'exercise' || action === 'release') delivers = true;
         if (action === 'conversion') converts = true;
+        if (action === 'release' && quantity !== undefined && quantity.units > 0n)
+          paidOut.push({ date: step.date, units: quantity.units });
         if (action === 'return_to_pool') {
           const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
           if (units === undefined) isUncertain = true;
@@ -196,11 +202,14 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
       mix: mixedRoots.has(mix) ? mix : undefined,
       delivers,
       converts,
-      granted: securities.flatMap(({ securityId, issued, issuedOn }) =>
-        issued === undefined || issued.units < 0n || derived.has(securityId)
-          ? []
-          : [{ date: issuedOn, units: issued.units }]
-      ),
+      granted: securities
+        .flatMap(({ securityId, issued, issuedOn }): Dated[] =>
+          issued === undefined || issued.units < 0n || derived.has(securityId)
+            ? []
+            : [{ date: issuedOn, units: issued.units }]
+        )
+        .concat(paidOut)
+        .sort((a, b) => compareText(a.date, b.date)),
       isUncertain,
     });
   }
@@ -271,7 +280,7 @@ function freedByDate(group: readonly Lineage[], end: string): Dated[] {
 }
 
 /** Every split may round every quantity. */
-function toleranceOf({ splits, returns, released }: Lineage): Units {
+function toleranceOf({ splits, returns, released }: Pick<Lineage, 'splits' | 'returns' | 'released'>): Units {
   return splits.splits.length > 0 ? ONE * BigInt(returns.length + released.length) : 0n;
 }
 
@@ -285,69 +294,136 @@ function totalOn(end: string, entries: readonly Dated[], splits: ClassSplits): U
 
 /** What returned to pools, against what the same shares' cancellations and repurchases set free. */
 function checkReturns(lineage: Lineage, mix: Mix | undefined, report: Reporter): void {
-  const { securities, returns, released, granted, splits, delivers, converts, isUncertain, planId } = lineage;
+  const { returns, released, delivers, converts, isUncertain, planId } = lineage;
   const [first] = returns;
   const last = returns[returns.length - 1];
   if (first === undefined || last === undefined) return;
-  const securityIds = [...new Set(returns.map(({ securityId }) => securityId))];
-  const { record } = last;
-  const recordIds = returns.map((entry) => entry.record.id);
 
   if (planId === undefined && lineage.mixture === undefined) {
     report.add('return_of_planless_security', {
       record: first.record,
       message: `${first.record.subject} returns shares of ${first.securityId}, which came from no stock plan`,
-      recordIds,
-      securityIds,
+      recordIds: returns.map(({ record }) => record.id),
+      securityIds: [...new Set(returns.map(({ securityId }) => securityId))],
     });
   }
 
+  // Shares may have been withheld from an exercise, or cancelled in a certificate of another class or with others.
+  const mayBeUnseen = delivers || converts || lineage.mix !== undefined;
   const end = lastDate([...released, last]);
-  const returned = totalOn(end, returns, splits);
-  const freed = totalOn(end, released, splits);
-  const tolerance = toleranceOf(lineage);
+  const addFinding = (rule: OcfBookRuleId, tally: Tally, message: string): void => {
+    const { returned, freed, outstanding } = tally;
+    const securityIds = [...new Set(tally.returns.map(({ securityId }) => securityId))];
+    report.add(rule, {
+      record: (tally.returns[tally.returns.length - 1] ?? last).record,
+      message: `${formatUnits(returned)} shares of ${nameSome(securityIds)} return to a pool, but only ${message}`,
+      recordIds: tally.returns.map(({ record }) => record.id),
+      securityIds,
+      details: { returned: formatUnits(returned), released: formatUnits(freed), outstanding: formatUnits(outstanding) },
+    });
+  };
+  const addExcess = (tally: Tally): void => {
+    const { freed, outstanding, grantedAtMost } = tally;
+    addFinding(
+      'return_exceeds_released',
+      tally,
+      `${formatUnits(mayBeUnseen ? grantedAtMost : freed + outstanding)} can`
+    );
+  };
+
+  // What is granted or set free later does not explain a return.
+  const early = isUncertain ? undefined : firstExcess(lineage, end);
+  if (early !== undefined) {
+    addExcess(early);
+    return;
+  }
+
+  const tally = tallyOn(end, lineage);
+  const { returned, freed, outstanding, least, most, grantedAtMost, tolerance } = tally;
   if (returned <= freed + tolerance) {
     checkReturnDates(lineage, mix, tolerance, report);
     return;
   }
-
-  // What the quantities amount to at least and at most, as sources write them on either side of a split.
-  const readings = (entries: readonly Dated[]): Units[][] =>
-    entries.map(({ date, units }) => splits.readingsBetween(exactly(units), date, end).map((reading) => reading.units));
-  const least = sum(readings(returns).map(smallest));
-  const most = sum(readings(released).map(largest));
-  // No more can return than was granted, whatever the records leave open.
-  const grantedAtMost = sum(readings(granted).map(largest));
   const isPossible = least <= grantedAtMost + tolerance;
-  const outstanding = sum(securities.map((security) => security.quantityOn(end) ?? 0n));
   // A mixed certificate can only have set free what is no longer in the grant.
   if (mix?.isBalanced === true && isPossible && returned + outstanding <= grantedAtMost + tolerance) {
     checkReturnDates(lineage, mix, tolerance, report);
     return;
   }
 
-  const addFinding = (rule: OcfBookRuleId, message: string): void => {
-    report.add(rule, {
-      record,
-      message: `${formatUnits(returned)} shares of ${nameSome(securityIds)} return to a pool, but only ${message}`,
-      recordIds,
-      securityIds,
-      details: { returned: formatUnits(returned), released: formatUnits(freed), outstanding: formatUnits(outstanding) },
-    });
-  };
-  // Shares may have been withheld from an exercise, or cancelled in a certificate of another class or with others.
-  const mayBeUnseen = delivers || converts || lineage.mix !== undefined;
-
   // The primitive ReturnToPool is itself 'a terminal transaction', so a source may record only the return.
   if (isUncertain || least <= most + tolerance || (mayBeUnseen && isPossible)) {
-    addFinding('return_quantity_uncertain', `${formatUnits(freed)} were cancelled`);
+    addFinding('return_quantity_uncertain', tally, `${formatUnits(freed)} were cancelled`);
   } else if (returned <= freed + outstanding + tolerance) {
-    addFinding('return_without_cancellation', `${formatUnits(freed)} were cancelled and the rest is still outstanding`);
+    const message = `${formatUnits(freed)} were cancelled and the rest is still outstanding`;
+    addFinding('return_without_cancellation', tally, message);
   } else if (least <= most + outstanding + tolerance) {
-    addFinding('return_quantity_uncertain', `${formatUnits(freed)} were cancelled`);
+    addFinding('return_quantity_uncertain', tally, `${formatUnits(freed)} were cancelled`);
   } else {
-    addFinding('return_exceeds_released', `${formatUnits(mayBeUnseen ? grantedAtMost : freed + outstanding)} can`);
+    addExcess(tally);
   }
+}
+
+/** What a lineage had granted, set free and returned at the end of a day, in the units of that day. */
+interface Tally {
+  readonly returns: readonly PoolReturn[];
+  readonly returned: Units;
+  readonly freed: Units;
+  readonly outstanding: Units;
+  /** What the returns amount to at least, as sources write quantities on either side of a split. */
+  readonly least: Units;
+  /** What was set free at most. */
+  readonly most: Units;
+  /** No more can return than was granted, whatever the records leave open. */
+  readonly grantedAtMost: Units;
+  readonly tolerance: Units;
+}
+
+/** Every way to read a quantity on another day. */
+const readingsOf = ({ date, units }: Dated, splits: ClassSplits, end: string): Units[] =>
+  splits.readingsBetween(exactly(units), date, end).map((reading) => reading.units);
+
+function tallyOn(end: string, { securities, splits, ...lineage }: Lineage): Tally {
+  const known = <T extends Dated>(entries: readonly T[]): T[] => entries.filter(({ date }) => date <= end);
+  const [returns, released, granted] = [known(lineage.returns), known(lineage.released), known(lineage.granted)];
+  const mostOf = (entries: readonly Dated[]): Units =>
+    sum(entries.map((entry) => largest(readingsOf(entry, splits, end))));
+  return {
+    returns,
+    returned: totalOn(end, returns, splits),
+    freed: totalOn(end, released, splits),
+    outstanding: sum(securities.map((security) => security.quantityOn(end) ?? 0n)),
+    least: sum(returns.map((entry) => smallest(readingsOf(entry, splits, end)))),
+    most: mostOf(released),
+    grantedAtMost: mostOf(granted),
+    tolerance: toleranceOf({ splits, returns, released }),
+  };
+}
+
+/** The first day by which more had returned than was granted, set free or outstanding until then, if there is one. */
+function firstExcess(lineage: Lineage, end: string): Tally | undefined {
+  const { returns, released, granted, splits } = lineage;
+  let [least, grantedAtMost, most] = [0n, 0n, 0n];
+  let [grant, release] = [0, 0];
+  for (const [index, entry] of returns.entries()) {
+    const { date } = entry;
+    least += smallest(readingsOf(entry, splits, end));
+    for (let next = granted[grant]; next !== undefined && next.date <= date; next = granted[grant]) {
+      grantedAtMost += largest(readingsOf(next, splits, end));
+      grant += 1;
+    }
+    for (let next = released[release]; next !== undefined && next.date <= date; next = released[release]) {
+      most += largest(readingsOf(next, splits, end));
+      release += 1;
+    }
+    const allowance = splits.splits.length > 0 ? ONE * BigInt(index + 1 + release) : 0n;
+    if (least <= grantedAtMost + allowance || least <= most + allowance) continue;
+    // What is outstanding can still be more, as when a balance is overstated.
+    const tally = tallyOn(date, lineage);
+    const possible = largest([tally.grantedAtMost, tally.most + tally.outstanding]);
+    return tally.least > possible + tally.tolerance ? tally : undefined;
+  }
+  return undefined;
 }
 
 function checkReturnDates(

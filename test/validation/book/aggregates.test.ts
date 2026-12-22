@@ -250,7 +250,7 @@ describe('stock plan pools', () => {
         optionExercise('f', 'p', '10', ['m']),
         stock('m', { date: D, quantity: '20' }),
       ]);
-    const known = ['return_quantity_uncertain?', 'successor_shared?'];
+    const known = ['return_exceeds_released', 'successor_shared?'];
     expect(history('100').sort()).toEqual(known);
     expect(history('101').sort()).toEqual(['plan_over_reserved?', ...known]);
   });
@@ -486,6 +486,46 @@ describe('returns to a pool that not every record explains', () => {
     ];
     expect(exercised('200', splits)).toEqual(['warning return_quantity_uncertain']);
     expect(exercised('250', splits)).toEqual(['error return_exceeds_released']);
+  });
+
+  it('are never more than what was granted by their day', () => {
+    const history = (returned: string, grantedOn: string, others: OcfJson[] = []) =>
+      found([
+        option('o', { stock_plan_id: 'pa' }),
+        optionExercise('eo', 'o', '10', ['m'], { date: LATER }),
+        poolReturn('r', 'o', returned, { stock_plan_id: 'pa', date: '2021-02-01' }),
+        // Its shares end in the same certificate.
+        option('p', { stock_plan_id: 'pa', date: grantedOn }),
+        optionExercise('ep', 'p', '10', ['m'], { date: LATER }),
+        stock('m', { date: LATER, quantity: '20' }),
+        ...others,
+      ]).filter((finding) => !finding.endsWith('successor_shared'));
+    expect(history('150', '2021-02-01')).toEqual(['warning return_quantity_uncertain']);
+    expect(history('150', '2021-02-02')).toEqual(['error return_exceeds_released']);
+    expect(history('100', '2021-02-02')).toEqual(['warning return_quantity_uncertain']);
+    const lapsed = [optionCancellation('x', 'p', '90', { date: LATER }), back('p', '90')];
+    expect(history('150', '2021-02-02', lapsed)).toEqual(['error return_exceeds_released']);
+  });
+
+  it('may include all that performance units paid out beyond their target', () => {
+    const history = (returned: string, cancelled: string) =>
+      found([
+        option('o', { stock_plan_id: 'pa', compensation_type: 'RSU', exercise_price: undefined }),
+        tx('TX_EQUITY_COMPENSATION_RELEASE', 'e', {
+          security_id: 'o',
+          quantity: '300',
+          release_price: usd('1'),
+          settlement_date: D,
+          resulting_security_ids: ['s'],
+        }),
+        // More than half is withheld for tax.
+        stock('s', { date: D, quantity: '140' }),
+        ...(cancelled === '0' ? [] : [optionCancellation('c', 'o', cancelled, { date: LATER })]),
+        back('o', returned),
+      ]).filter((finding) => finding.includes('return_'));
+    expect(history('160', '0')).toEqual(['warning return_quantity_uncertain']);
+    expect(history('220', '60')).toEqual(['warning return_quantity_uncertain']);
+    expect(history('401', '0')).toEqual(['error return_exceeds_released']);
   });
 
   /** Options of two plans, 30 of each exercised into one certificate `m`. */
