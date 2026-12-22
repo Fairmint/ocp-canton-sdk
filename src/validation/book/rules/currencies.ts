@@ -1,7 +1,7 @@
 import type { Book } from '../book';
 import { pushTo } from '../collections';
 import type { BookEvent } from '../events';
-import { forEachObject, objectOf, objectsOf, textOf, type BookRecord } from '../records';
+import { forEachObject, isJsonObject, objectOf, objectsOf, textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import type { SecurityTimeline } from '../timeline';
 
@@ -66,6 +66,7 @@ function checkBalancePrices(event: BookEvent, source: SecurityTimeline, book: Bo
   if (fields.length === 0) return;
   report.add('balance_price_currency', {
     record,
+    path: fields.join(','),
     message: `${record.subject} leaves a balance ${balance.securityId} whose ${fields.join(' and ')} is in another currency than that of ${source.securityId}`,
     securityIds: [source.securityId, balance.securityId],
     details: { fields },
@@ -90,25 +91,27 @@ function checkRepricings({ issuance, steps, securityId }: SecurityTimeline, repo
 }
 
 function checkConversionPrices(book: Book, report: Reporter): void {
-  const check = (record: BookRecord, stockClass: BookRecord, mechanism: Readonly<Record<string, unknown>>): void => {
+  const check = (record: BookRecord, stockClass: BookRecord, mechanism: unknown, path?: string): void => {
     const expected = currencyOf(stockClass, 'price_per_share');
-    const actual = textOf(objectOf(mechanism, 'conversion_price') ?? {}, 'currency');
+    const actual = isJsonObject(mechanism)
+      ? textOf(objectOf(mechanism, 'conversion_price') ?? {}, 'currency')
+      : undefined;
     if (expected === undefined || actual === undefined || expected === actual) return;
     report.add('conversion_price_currency', {
       record,
+      path,
       message: `${record.subject} has a conversion price in ${actual}, but the price per share of ${stockClass.subject} is in ${expected}`,
       details: { expected, actual },
     });
   };
   for (const stockClass of book.ofType('STOCK_CLASS')) {
-    for (const right of objectsOf(stockClass.data, 'conversion_rights')) {
-      check(stockClass, stockClass, objectOf(right, 'conversion_mechanism') ?? {});
-    }
+    objectsOf(stockClass.data, 'conversion_rights').forEach((right, index) => {
+      check(stockClass, stockClass, right.conversion_mechanism, `conversion_rights[${index}]`);
+    });
   }
   for (const record of book.ofType('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT')) {
     const stockClass = book.find('STOCK_CLASS', textOf(record.data, 'stock_class_id') ?? '');
-    if (stockClass !== undefined)
-      check(record, stockClass, objectOf(record.data, 'new_ratio_conversion_mechanism') ?? {});
+    if (stockClass !== undefined) check(record, stockClass, record.data.new_ratio_conversion_mechanism);
   }
 }
 
@@ -133,6 +136,7 @@ function checkOutliers(book: Book, report: Reporter): void {
     if (record === undefined || others.length > 0) continue;
     report.add('book_currency_outlier', {
       record,
+      path: currency,
       message: `${record.subject} is the only one of ${priced} priced records that uses ${currency}`,
       details: { currency },
     });

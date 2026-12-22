@@ -178,3 +178,8 @@ export function readEvent(record: BookRecord): BookEvent | undefined {
 function unique(ids: readonly string[]): string[] {
   return ids.length < 2 ? [...ids] : [...new Set(ids)];
 }
+
+/** Tells the findings on the sources of a consolidation apart. Every other event has one source. */
+export function sourcePath({ sourceIds }: BookEvent, securityId: string): string | undefined {
+  return sourceIds.length > 1 ? securityId : undefined;
+}

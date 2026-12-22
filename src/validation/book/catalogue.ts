@@ -13,7 +13,10 @@ const warning = (basis: OcfBookRule['basis'], description: string) =>
  */
 export const OCF_BOOK_RULES = {
   // Objects on their own
-  unreadable_object: error('keyword', 'An entry is not a JSON object with a known OCF object_type.'),
+  unreadable_object: error(
+    'keyword',
+    'An entry is not a JSON object with a known OCF object_type, or the input has a member that no manifest has.'
+  ),
   schema_violation: error('keyword', 'An object breaks a keyword of its OCF JSON schema.'),
 
   // Identity
@@ -108,7 +111,7 @@ export const OCF_BOOK_RULES = {
   reissuance_other_class: warning('accounting', 'A reissuance results in another class, so its sum cannot be checked.'),
   quantity_mismatch_uncertain: warning(
     'accounting',
-    'Quantities do not add up, but OCF does not fix the quantity of the source (estimates, interest, unreadable splits).'
+    'Quantities do not add up, but OCF does not fix the quantity of the source (estimates, interest, payouts, unreadable or missing splits).'
   ),
 
   // Successors
@@ -258,7 +261,7 @@ export const OCF_BOOK_RULES = {
   ),
   vestings_below_quantity: warning('accounting', 'The vestings of a security add up to less than its quantity.'),
   vestings_rounding: warning('accounting', 'The vestings of a security miss its quantity by less than a share.'),
-  zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero.'),
+  zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero, which is not kept on the ledger.'),
   vestings_and_terms_differ: warning(
     'accounting',
     'The vestings and the vesting terms of a security vest different totals.'
@@ -291,7 +294,10 @@ export const OCF_BOOK_RULES = {
     'accounting',
     'The share numbers of an issuance do not match its quantity, which has a fraction of a share.'
   ),
-  placeholder_share_range: warning('prose', 'A range of share numbers is 0 to 0, which names no share.'),
+  placeholder_share_range: warning(
+    'prose',
+    'A range of share numbers is 0 to 0, which names no share and is not kept on the ledger.'
+  ),
   share_numbers_reused: warning('prose', 'Two outstanding securities of a stock class have the same share number.'),
   successor_share_numbers: warning('prose', 'A successor has share numbers that its source did not have.'),
   share_numbers_lost: warning('prose', 'A source has share numbers, but none of its successors has any.'),
@@ -315,9 +321,16 @@ export const OCF_BOOK_RULES = {
   status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
   implausible_year: warning('accounting', 'A date is before 1900 or far in the future.'),
 
-  // Fields that contradict each other
-  option_grant_type_conflict: warning('prose', 'An option_grant_type is not what the compensation_type says.'),
-  relationship_conflict: warning('prose', 'A current_relationship is not among the current_relationships.'),
+  // Fields that contradict each other, or that the ledger does not keep as they are
+  empty_comment: warning('ledger', 'A comment is an empty string, which is not kept on the ledger.'),
+  option_grant_type_conflict: warning(
+    'prose',
+    'An option_grant_type is not what the compensation_type says. INTL never is, and is not kept on the ledger.'
+  ),
+  relationship_conflict: warning(
+    'prose',
+    'A current_relationship is not among the current_relationships. The ledger does not keep it beside an empty list.'
+  ),
 } as const;
 
 /** The stable id of a book rule. */

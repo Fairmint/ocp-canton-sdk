@@ -104,6 +104,7 @@ function checkBalanceTerms(
   if (fields.length > 0) {
     report.add('balance_terms_differ', {
       record,
+      path: fields.join(','),
       message: `${record.subject} leaves a balance ${balance.securityId} with another ${fields.join(' and ')} than ${source.securityId}`,
       securityIds,
       details: { fields },

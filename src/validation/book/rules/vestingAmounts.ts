@@ -1,6 +1,6 @@
 import type { Book } from '../book';
 import { objectsOf, textOf, unitsOf } from '../records';
-import type { Reporter } from '../report';
+import { indexPath, type Reporter } from '../report';
 import { hasFraction } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import { absolute, formatUnits, ONE, type Units } from '../units';
@@ -45,6 +45,7 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
   if (negative.length > 0) {
     report.add('negative_quantity', {
       record,
+      path: indexPath('vestings', negative),
       message: `${record.subject} has ${negative.length} vesting(s) with a negative amount`,
       securityIds,
       details: { field: 'vestings', indexes: negative },
@@ -54,7 +55,8 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
   if (zero.length > 0) {
     report.add('zero_vesting_amount', {
       record,
-      message: `${record.subject} has ${zero.length} vesting(s) with an amount of zero`,
+      path: indexPath('vestings', zero),
+      message: `${record.subject} has ${zero.length} vesting(s) with an amount of zero, which the ledger does not keep`,
       securityIds,
       details: { indexes: zero },
     });

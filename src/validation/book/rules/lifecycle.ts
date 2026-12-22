@@ -1,7 +1,7 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
 import { parseDate } from '../dates';
-import { isTerminal, type EventAction } from '../events';
+import { isTerminal, sourcePath, type EventAction } from '../events';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
@@ -39,6 +39,7 @@ function checkEventDates(book: Book, report: Reporter): void {
       if (rule === undefined || issuanceDate === undefined || date >= issuanceDate) continue;
       report.add(rule, {
         record,
+        path: sourcePath(event, security.securityId),
         message: `${record.subject} is dated ${date}, before ${security.securityId} was issued on ${issuanceDate}`,
         securityIds: [security.securityId],
         details: { issuanceDate },
@@ -153,6 +154,7 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
     } else if (terminal) {
       report.add('two_terminal_events', {
         record,
+        path: sourcePath(event, securityId),
         message: `${record.subject} ends a security again: ${ending}`,
         securityIds,
         details,
@@ -160,6 +162,7 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
     } else if (active) {
       report.add('event_after_end', {
         record,
+        path: sourcePath(event, securityId),
         message: `${record.subject} comes too late: ${ending}`,
         securityIds,
         details,

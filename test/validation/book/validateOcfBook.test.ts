@@ -10,6 +10,7 @@ import {
 import type { OcfManifest } from '../../../src/utils/cantonOcfExtractor';
 import {
   definitions,
+  exerciseTrigger,
   issuer,
   option,
   optionCancellation,
@@ -19,6 +20,8 @@ import {
   stockCancellation,
   stockClass,
   stockTransfer,
+  tx,
+  warrant,
 } from './bookFixtures';
 
 const refs = (violations: readonly OcfBookViolation[]): OcfBookViolationRef[] =>
@@ -111,7 +114,74 @@ describe('validateOcfBook on bad data', () => {
     }
   );
 
-  it('reports malformed fields once and derives nothing from them', () => {
+  it.each<[string, unknown, string[]]>([
+    ['a misspelled list', { issuer: issuer(), transaction: [stock('s')] }, ['transaction']],
+    ['a manifest file', { issuer: issuer(), stakeholders: [], ocf_version: '1.2.0' }, ['ocf_version']],
+    ['one object', stock('s'), ['input']],
+    ['an empty object', {}, ['input']],
+    ['only lists it does not know', { items: [stock('s')] }, ['input']],
+    [
+      'a list that cannot be read',
+      {
+        issuer: issuer(),
+        get transactions(): unknown {
+          throw new Error('no value');
+        },
+      },
+      ['transactions'],
+    ],
+  ])('never takes %s for a sound book', (_name, input, subjects) => {
+    for (const scope of ['full', 'partial'] as const) {
+      const report = validateOcfBook(input as OcfBookInput, { scope });
+      expect(report.ok).toBe(false);
+      expect(
+        report.violations.filter(({ rule }) => rule === 'unreadable_object').map(({ subject }) => subject)
+      ).toEqual(subjects);
+    }
+  });
+
+  it('takes a manifest member without a value as absent', () => {
+    const manifest = { issuer: issuer(), documents: undefined, items: undefined, notes: null };
+    expect(validateOcfBook(manifest as OcfBookInput).violations).toEqual([]);
+  });
+
+  it('compares copies of an object at any depth', () => {
+    const nested = (depth: number, end: string) => {
+      let value: unknown = end;
+      for (let level = 0; level < depth; level += 1) value = [value];
+      return stock('s', { extra: value });
+    };
+    // JSON.stringify itself gives up on much deeper ones, and that is reported as unreadable.
+    for (const depth of [10, 3_000]) {
+      const identical = (end: string) => {
+        const { violations } = validateOcfBook([...definitions(), nested(depth, 'a'), nested(depth, end)]);
+        return violations.find(({ rule }) => rule === 'duplicate_object_id')?.details.identical;
+      };
+      expect(identical('a')).toBe(true);
+      expect(identical('b')).toBe(false);
+    }
+    const [first, { quantity, ...rest }] = [stock('s'), stock('s')];
+    const reordered = validateOcfBook([...definitions(), first, { ...rest, quantity }]);
+    expect(reordered.violations).toMatchObject([{ rule: 'duplicate_object_id', details: { identical: true } }]);
+  });
+
+  it('takes the all-zero UUID of a database for no split', () => {
+    const reissued = (split: string) =>
+      validateOcfBook([
+        ...definitions(),
+        stock('s'),
+        tx('TX_STOCK_REISSUANCE', 'x', {
+          security_id: 's',
+          resulting_security_ids: ['t'],
+          split_transaction_id: split,
+        }),
+        stock('t', { date: '2021-01-01' }),
+      ]).violations.map(({ rule }) => rule);
+    expect(reissued('00000000-0000-0000-0000-000000000000')).toEqual([]);
+    expect(reissued('gone')).toEqual(['missing_split']);
+  });
+
+  it('reports every malformed field once and derives nothing from them', () => {
     const report = validateOcfBook([
       ...definitions(),
       stock('s', { quantity: 'many' }),
@@ -121,14 +191,18 @@ describe('validateOcfBook on bad data', () => {
       optionExercise('y', 'o', '1e3', ['u']),
       stock('u', { quantity: '', date: 'soon', stock_legend_ids: 'legend', vestings: [null, 7] }),
     ]);
-    expect(refs(report.violations)).toEqual([
-      { rule: 'schema_violation', subject: 'TX_STOCK_ISSUANCE:iss-s' },
-      { rule: 'schema_violation', subject: 'TX_STOCK_ISSUANCE:iss-t' },
-      { rule: 'schema_violation', subject: 'TX_EQUITY_COMPENSATION_EXERCISE:y' },
-      { rule: 'schema_violation', subject: 'TX_STOCK_ISSUANCE:iss-u' },
+    expect(new Set(report.violations.map(({ rule }) => rule))).toEqual(new Set(['schema_violation']));
+    expect(report.violations.map(({ subject }) => subject)).toEqual([
+      'TX_STOCK_ISSUANCE:iss-s/quantity',
+      'TX_STOCK_ISSUANCE:iss-t/date',
+      'TX_STOCK_ISSUANCE:iss-t/quantity',
+      'TX_EQUITY_COMPENSATION_EXERCISE:y/quantity',
+      'TX_STOCK_ISSUANCE:iss-u/date',
+      'TX_STOCK_ISSUANCE:iss-u/quantity',
+      'TX_STOCK_ISSUANCE:iss-u/vestings[0]',
+      'TX_STOCK_ISSUANCE:iss-u/vestings[1]',
+      'TX_STOCK_ISSUANCE:iss-u/stock_legend_ids',
     ]);
-    const { issues } = report.violations[1]?.details as { issues: Array<{ path: string }> };
-    expect(issues.map(({ path }) => path)).toEqual(expect.arrayContaining(['quantity', 'date']));
   });
 
   it('survives every field of every kind of object being of the wrong type', () => {
@@ -274,6 +348,71 @@ describe('validateOcfBook options', () => {
     expect(one.unusedAcknowledgements).toEqual([acknowledged('z')]);
 
     expect(validateOcfBook(book, { acknowledged: [acknowledged('x'), acknowledged('y')] }).ok).toBe(true);
+  });
+});
+
+describe('an acknowledgement', () => {
+  /** Acknowledges the first finding of a rule by copying it from the report, and returns what is left. */
+  const leftAfter = (rule: string, history: unknown[]): string[] => {
+    const input = [...definitions(), ...history];
+    const finding = validateOcfBook(input).violations.find((violation) => violation.rule === rule);
+    if (finding === undefined) throw new Error(`No ${rule} was found`);
+    const report = validateOcfBook(input, {
+      strict: true,
+      acknowledged: [{ rule: finding.rule, subject: finding.subject, reason: 'Reviewed' }],
+    });
+    expect(report.unusedAcknowledgements).toEqual([]);
+    return report.violations.filter(({ acknowledged }) => acknowledged === undefined).map(({ subject }) => subject);
+  };
+  const vest = (...amounts: string[]) => ({ vestings: amounts.map((amount) => ({ date: '2021-01-01', amount })) });
+  const issuance = 'TX_STOCK_ISSUANCE:iss-s';
+
+  it('covers one field of a record', () => {
+    expect(leftAfter('negative_quantity', [stock('s', { quantity: '-100', ...vest('1', '-1') })])).toEqual([
+      `${issuance}/vestings[1]`,
+    ]);
+    expect(leftAfter('schema_violation', [stock('s', { quantity: 5, extra: 1, share_price: undefined })])).toEqual([
+      `${issuance}/extra`,
+      `${issuance}/quantity`,
+    ]);
+    expect(leftAfter('empty_identifier', [stock('s', { stakeholder_id: '', id: '' })])).toEqual([
+      'STAKEHOLDER:',
+      'TX_STOCK_ISSUANCE:#7/stakeholder_id',
+    ]);
+  });
+
+  it('covers one part of a schema with alternatives', () => {
+    const trigger = (id: string, mechanism: unknown) => ({
+      ...exerciseTrigger(id),
+      conversion_right: { type: 'WARRANT_CONVERSION_RIGHT', conversion_mechanism: mechanism },
+    });
+    expect(
+      leftAfter('schema_violation', [
+        warrant('w', { exercise_triggers: [trigger('a', { type: 'FIXED' }), trigger('b', {}), exerciseTrigger('c')] }),
+      ])
+    ).toEqual(['TX_WARRANT_ISSUANCE:iss-w/exercise_triggers[1]']);
+  });
+
+  it('no longer covers a finding that grows', () => {
+    const report = validateOcfBook([...definitions(), stock('s', vest('0', '0', '100', '0'))]);
+    expect(refs(report.violations)).toEqual([{ rule: 'zero_vesting_amount', subject: `${issuance}/vestings[0-1,3]` }]);
+  });
+
+  it('covers one source of a consolidation', () => {
+    const merge = tx('TX_STOCK_CONSOLIDATION', 'x', {
+      security_ids: ['s', 't'],
+      resulting_security_id: 'm',
+      date: '2019-01-01',
+    });
+    const history = [stock('s'), stock('t'), merge, stock('m', { date: '2019-01-01', quantity: '200' })];
+    expect(leftAfter('event_before_issuance', history)).toEqual(['TX_STOCK_CONSOLIDATION:x/t']);
+  });
+
+  it('covers one of several copies', () => {
+    expect(leftAfter('schema_violation', [stock('s', { quantity: 5 }), stock('s', { quantity: 6 })])).toEqual([
+      `${issuance}/quantity#2`,
+      issuance,
+    ]);
   });
 });
 

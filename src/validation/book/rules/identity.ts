@@ -1,8 +1,7 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { Book } from '../book';
 import { groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
-import { textOf, unitsOf, type BookRecord } from '../records';
+import { isJsonObject, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { formatUnits } from '../units';
 
@@ -32,7 +31,7 @@ function checkObjectIds(book: Book, report: Reporter): void {
   )) {
     const [first] = records;
     if (first === undefined || records.length < 2) continue;
-    const identical = records.every(({ data }) => isDeepStrictEqual(data, first.data));
+    const identical = records.every(({ data }) => isSameJson(data, first.data));
     report.add('duplicate_object_id', {
       record: first,
       message:
@@ -52,14 +51,34 @@ function checkObjectIds(book: Book, report: Reporter): void {
     });
   }
   for (const record of book.allRecords) {
-    const fields = ['id', 'security_id', 'stakeholder_id'].filter((field) => record.data[field] === '');
-    if (fields.length === 0) continue;
-    report.add('empty_identifier', {
-      record,
-      message: `${record.subject} has an empty ${fields.join(' and ')}`,
-      details: { fields },
-    });
+    for (const field of ['id', 'security_id', 'stakeholder_id']) {
+      if (record.data[field] !== '') continue;
+      report.add('empty_identifier', {
+        record,
+        path: field,
+        message: `${record.subject} has an empty ${field}`,
+        details: { field },
+      });
+    }
   }
+}
+
+/** Whether two JSON values are equal, whatever the order of their members. Without recursion: they may nest deeply. */
+function isSameJson(a: unknown, b: unknown): boolean {
+  const pending: Array<[unknown, unknown]> = [[a, b]];
+  for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
+    const [left, right] = pair;
+    if (left === right) continue;
+    if (Array.isArray(left) && Array.isArray(right)) {
+      if (left.length !== right.length) return false;
+      left.forEach((value: unknown, index) => pending.push([value, right[index]]));
+    } else if (isJsonObject(left) && isJsonObject(right)) {
+      const keys = Object.keys(left);
+      if (keys.length !== Object.keys(right).length || !keys.every((key) => key in right)) return false;
+      for (const key of keys) pending.push([left[key], right[key]]);
+    } else return false;
+  }
+  return true;
 }
 
 function checkSecurityIds(book: Book, report: Reporter): void {

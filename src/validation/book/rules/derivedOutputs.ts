@@ -224,11 +224,17 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     if (delivered <= mostUnadjusted + tolerance) {
       report.add('split_units_ambiguous', {
         ...finding,
+        path: 'resulting_security_ids',
         message: `${message}, as if a split had not adjusted the grant`,
       });
     } else if (doubt !== undefined) {
       const details = { check: 'exercise_output_exceeds', uncertainty: doubt, ...finding.details };
-      report.add('quantity_mismatch_uncertain', { ...finding, message: `${message} (not certain: ${doubt})`, details });
+      report.add('quantity_mismatch_uncertain', {
+        ...finding,
+        path: 'exercise_output_exceeds',
+        message: `${message} (not certain: ${doubt})`,
+        details,
+      });
     } else {
       report.add('exercise_output_exceeds', { ...finding, message });
     }
@@ -248,6 +254,7 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
   if (leastUnadjusted < least && delivered >= leastUnadjusted - tolerance) {
     report.add('split_units_ambiguous', {
       ...finding,
+      path: 'resulting_security_ids',
       message: `${message}, as if a split had not adjusted the grant`,
     });
     return;

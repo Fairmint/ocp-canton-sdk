@@ -1,4 +1,4 @@
-import { statedTriggers, type Book } from '../book';
+import type { Book } from '../book';
 import { compareText } from '../collections';
 import { parseDate } from '../dates';
 import { isJsonObject, objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
@@ -31,6 +31,13 @@ export function checkTriggers(book: Book, report: Reporter): void {
   }
 }
 
+/** The triggers of an issuance, each with its place in the record. */
+function placedTriggers({ data }: BookRecord): Array<{ path: string; trigger: JsonObject }> {
+  return ['conversion_triggers', 'exercise_triggers'].flatMap((field) =>
+    objectsOf(data, field).map((trigger, index) => ({ path: `${field}[${index}]`, trigger }))
+  );
+}
+
 const securityIdsOf = ({ data }: BookRecord): string[] => {
   const id = textOf(data, 'security_id');
   return id === undefined ? [] : [id];
@@ -39,7 +46,7 @@ const securityIdsOf = ({ data }: BookRecord): string[] => {
 function checkTriggerList(record: BookRecord, report: Reporter): void {
   const seen = new Set<string>();
   const repeated = new Set<string>();
-  for (const trigger of statedTriggers(record)) {
+  for (const { path, trigger } of placedTriggers(record)) {
     const id = textOf(trigger, 'trigger_id');
     if (id !== undefined) {
       if (seen.has(id)) repeated.add(id);
@@ -49,6 +56,7 @@ function checkTriggerList(record: BookRecord, report: Reporter): void {
     if (start === undefined || end === undefined || start <= end) continue;
     report.add('trigger_range_reversed', {
       record,
+      path,
       message: `The trigger ${id} of ${record.subject} ends on ${end}, before it starts on ${start}`,
       securityIds: securityIdsOf(record),
       details: { triggerId: id, startDate: start, endDate: end },
@@ -57,6 +65,7 @@ function checkTriggerList(record: BookRecord, report: Reporter): void {
   for (const triggerId of repeated) {
     report.add('duplicate_trigger_id', {
       record,
+      path: triggerId,
       message: `Several triggers of ${record.subject} have the id ${triggerId}`,
       securityIds: securityIdsOf(record),
       details: { triggerId },
@@ -99,10 +108,8 @@ function mechanismsOf(record: BookRecord): Mechanism[] {
   objectsOf(data, 'conversion_rights').forEach((right, index) => {
     add(`conversion_rights[${index}]`, right.conversion_mechanism);
   });
-  for (const field of ['conversion_triggers', 'exercise_triggers']) {
-    objectsOf(data, field).forEach((trigger, index) => {
-      add(`${field}[${index}]`, objectOf(trigger, 'conversion_right')?.conversion_mechanism);
-    });
+  for (const { path, trigger } of placedTriggers(record)) {
+    add(path, objectOf(trigger, 'conversion_right')?.conversion_mechanism);
   }
   return found;
 }
@@ -116,21 +123,23 @@ function checkMechanisms(record: BookRecord, report: Reporter): void {
       if ((denominator === undefined || denominator > 0n) && (numerator === undefined || numerator >= 0n)) continue;
       report.add('conversion_ratio_invalid', {
         record,
+        path: `${path}.${field}`,
         message: `${record.subject} has a ${field} of ${String(ratio.numerator)}/${String(ratio.denominator)}`,
         securityIds,
         details: { path, field },
       });
     }
 
-    const periods = objectsOf(mechanism, 'interest_rates').flatMap((rate) => {
+    const periods = objectsOf(mechanism, 'interest_rates').flatMap((rate, index) => {
       const start = parseDate(rate.accrual_start_date);
       const end = parseDate(rate.accrual_end_date);
-      return start === undefined ? [] : [{ start, end }];
+      return start === undefined ? [] : [{ place: `${path}.interest_rates[${index}]`, start, end }];
     });
-    for (const { start, end } of periods) {
+    for (const { place, start, end } of periods) {
       if (end === undefined || start <= end) continue;
       report.add('interest_period_reversed', {
         record,
+        path: place,
         message: `Interest on ${record.subject} accrues from ${start} to ${end}`,
         securityIds,
         details: { path, startDate: start, endDate: end },
@@ -147,6 +156,7 @@ function checkMechanisms(record: BookRecord, report: Reporter): void {
     if (overlap === undefined) continue;
     report.add('interest_periods_overlap', {
       record,
+      path: overlap.place,
       message: `The interest period of ${record.subject} from ${overlap.start} begins before the one before it has ended`,
       securityIds,
       details: { path, startDate: overlap.start },

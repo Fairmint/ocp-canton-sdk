@@ -9,8 +9,11 @@ import type { OcfBookRuleId } from './catalogue';
  */
 export type OcfBookSeverity = 'error' | 'warning';
 
-/** What a rule rests on: a JSON Schema keyword, OCF's descriptions and explainers, or arithmetic over the book. */
-export type OcfBookRuleBasis = 'keyword' | 'prose' | 'accounting';
+/**
+ * What a rule rests on: a JSON Schema keyword, OCF's descriptions and explainers, arithmetic over the book, or what the
+ * SDK leaves out when it writes the object to the ledger.
+ */
+export type OcfBookRuleBasis = 'keyword' | 'prose' | 'accounting' | 'ledger';
 
 /** One rule of the book validator, as listed in `OCF_BOOK_RULES`. */
 export interface OcfBookRule {
@@ -19,9 +22,13 @@ export interface OcfBookRule {
   readonly description: string;
 }
 
-/** Names one finding: `rule` and `subject` stay the same between runs over the same data. */
+/** Names one finding: `rule` and `subject` stay the same between runs over the same data, and no two share both. */
 export interface OcfBookViolationRef {
   readonly rule: OcfBookRuleId;
+  /**
+   * What is at fault, such as `TX_STOCK_ISSUANCE:id` or `SECURITY:id`. Where a rule can find several faults in one
+   * object, the part follows: `TX_STOCK_ISSUANCE:id/vestings[2]`.
+   */
   readonly subject: string;
 }
 
@@ -72,7 +79,8 @@ export interface ValidateOcfBookOptions {
   /**
    * `partial` says that the input is only part of a book (one batch, for example): a missing issuer and references to
    * objects outside the input are then not reported, and rules that need the whole history, such as those on authorized
-   * shares and plan pools, are left out. Defaults to `full`.
+   * shares and plan pools, are left out. A quantity that a split outside the input could explain is a warning. Defaults
+   * to `full`.
    */
   readonly scope?: 'full' | 'partial';
   /** Warnings fail the book too. Defaults to `false`. */

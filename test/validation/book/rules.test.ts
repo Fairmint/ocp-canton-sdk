@@ -1071,6 +1071,7 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o', { expiration_date: '2201-01-01' })]
   ),
 
+  empty_comment: book([stock('s', { comments: ['Paid', ' '] })], [stock('s', { comments: ['Paid', ''] })]),
   option_grant_type_conflict: book(
     [option('o', { option_grant_type: 'NSO' })],
     [option('o', { option_grant_type: 'ISO' })]
@@ -1099,6 +1100,13 @@ describe('OCF_BOOK_RULES', () => {
     it('reports a broken one', () => {
       expect(rulesFound(fails, options).sort()).toEqual([rule, ...also].sort());
     });
+  });
+
+  it('tells all findings of a book apart by rule and subject', () => {
+    for (const { fails, options } of Object.values(CASES)) {
+      const names = validateOcfBook(fails, options).violations.map(({ rule, subject }) => `${rule} ${subject}`);
+      expect(new Set(names).size).toBe(names.length);
+    }
   });
 
   it('gives a violation the severity and basis of its rule', () => {

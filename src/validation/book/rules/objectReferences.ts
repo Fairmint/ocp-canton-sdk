@@ -1,5 +1,6 @@
 import { normalizeObjectType } from '../../../utils/planSecurityAliases';
 import type { Book } from '../book';
+import { pushTo } from '../collections';
 import { ISSUANCE_FAMILIES } from '../events';
 import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
@@ -25,7 +26,7 @@ function checkFinancings(book: Book, report: Reporter, missing: MissingTargets):
   const issuanceIds = new Set<string>();
   for (const type of ISSUANCE_FAMILIES.keys()) for (const { id } of book.ofType(type)) issuanceIds.add(id);
 
-  const financedBy = new Map<string, BookRecord>();
+  const financedBy = new Map<string, BookRecord[]>();
   for (const record of book.ofType('FINANCING')) {
     for (const id of new Set(textsOf(record.data, 'issuance_ids'))) {
       if (!issuanceIds.has(id)) {
@@ -42,17 +43,18 @@ function checkFinancings(book: Book, report: Reporter, missing: MissingTargets):
                 : `the id belongs to ${other.subject}`,
         });
       }
-      const earlier = financedBy.get(id);
-      if (earlier === undefined) financedBy.set(id, record);
-      else {
-        report.add('financing_shared_issuance', {
-          subject: `ISSUANCE:${id}`,
-          message: `The issuance ${id} belongs to both ${earlier.subject} and ${record.subject}`,
-          recordIds: [earlier.id, record.id, id],
-          ...(record.date === undefined ? {} : { date: record.date }),
-        });
-      }
+      pushTo(financedBy, id, record);
     }
+  }
+  for (const [id, financings] of financedBy) {
+    if (financings.length < 2) continue;
+    const date = financings[financings.length - 1]?.date;
+    report.add('financing_shared_issuance', {
+      subject: `ISSUANCE:${id}`,
+      message: `The issuance ${id} belongs to ${financings.length} financings: ${nameSome(financings.map(({ subject }) => subject))}`,
+      recordIds: [...financings.map((record) => record.id), id],
+      ...(date === undefined ? {} : { date }),
+    });
   }
 }
 

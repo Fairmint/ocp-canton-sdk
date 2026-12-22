@@ -48,6 +48,7 @@ function checkSecurities(event: BookEvent, book: Book, report: Reporter, missing
     if (expected === undefined || expected.includes(security.family)) return;
     report.add('wrong_security_family', {
       record,
+      path: `${field}/${securityId}`,
       message: `${record.subject} names ${securityId} in ${field}, but that security is ${FAMILY_NAMES[security.family]}`,
       securityIds: [securityId],
       details: { field, expected, actual: security.family },

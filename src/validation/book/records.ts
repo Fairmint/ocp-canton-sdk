@@ -1,6 +1,7 @@
 import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../../utils/planSecurityAliases';
 import { ZERO_UUID } from '../../utils/zeroUuidNormalization';
+import { pushTo } from './collections';
 import { parseDate } from './dates';
 import type { Reporter } from './report';
 import type { OcfBookInput, OcfBookManifest } from './types';
@@ -89,25 +90,40 @@ function isIterable(value: unknown): value is Iterable<unknown> {
 
 function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
   const entries: unknown[] = [];
-  const collect = (value: unknown, name: string): void => {
+  const refuse = (subject: string, reason: string): void => {
+    report.add('unreadable_object', { subject, message: `The ${subject} cannot be read as OCF objects: ${reason}` });
+  };
+  // Reading a property or the next entry can run code of the caller's, which may throw.
+  const read = (subject: string, valueOf: () => unknown): void => {
     try {
+      const value = valueOf();
+      if (value === undefined) return;
       if (!isIterable(value)) throw new TypeError('it is not a list');
       for (const entry of value) entries.push(entry);
     } catch (error) {
-      report.add('unreadable_object', {
-        subject: name,
-        message: `The ${name} cannot be read as a list of OCF objects: ${errorText(error)}`,
-      });
+      refuse(subject, errorText(error));
     }
   };
 
   if (!isJsonObject(input) || isIterable(input)) {
-    collect(input, 'input');
+    if (input === undefined) refuse('input', 'it is not a list');
+    read('input', () => input);
     return entries;
   }
-  if (input.issuer !== undefined && input.issuer !== null) entries.push(input.issuer);
-  for (const list of MANIFEST_LISTS) {
-    if (input[list] !== undefined) collect(input[list], list);
+  if ('object_type' in input || !['issuer', ...MANIFEST_LISTS].some((key) => key in input)) {
+    refuse('input', 'it is one object, and neither a list of them nor a manifest');
+    return entries;
+  }
+  read('issuer', () => (input.issuer === undefined || input.issuer === null ? undefined : [input.issuer]));
+  for (const list of MANIFEST_LISTS) read(list, () => input[list]);
+  // A misspelled list would otherwise go unchecked without a word.
+  for (const key of Object.keys(input)) {
+    if (key === 'issuer' || (MANIFEST_LISTS as readonly string[]).includes(key)) continue;
+    read(key, () => {
+      const value = (input as JsonObject)[key];
+      if (value === undefined || value === null) return undefined;
+      throw new TypeError('a manifest has no such member');
+    });
   }
   return entries;
 }
@@ -130,7 +146,12 @@ function plainCopy(entry: unknown): { value: unknown } | { failure: string } {
 }
 
 /** Optional references that databases fill with the all-zero UUID when nothing is referenced. */
-const PLACEHOLDER_REFERENCES = ['balance_security_id', 'stock_plan_id', 'vesting_terms_id'] as const;
+const PLACEHOLDER_REFERENCES = [
+  'balance_security_id',
+  'split_transaction_id',
+  'stock_plan_id',
+  'vesting_terms_id',
+] as const;
 
 /** Resolves deprecated spellings, so every rule reads one form. The schema check has already seen the original. */
 function normalize(type: string, source: JsonObject): JsonObject {
@@ -163,18 +184,61 @@ function normalize(type: string, source: JsonObject): JsonObject {
 }
 
 const MAX_ISSUES_IN_MESSAGE = 3;
+const UNKNOWN_PROPERTY = /must NOT have additional properties (\{.*\})$/s;
+const NO_ALTERNATIVE = /must match (?:exactly one|a) schema in (?:oneOf|anyOf)/;
+
+interface SchemaIssue {
+  readonly path: string;
+  readonly message: string;
+}
+
+/** Names a place in a record as `vestings[0].amount`. */
+function pathText(segments: readonly PropertyKey[]): string {
+  return segments.reduce<string>(
+    (path, segment) =>
+      typeof segment === 'number' ? `${path}[${segment}]` : `${path}${path === '' ? '' : '.'}${String(segment)}`,
+    ''
+  );
+}
+
+/**
+ * Groups the issues of an object by the place they are at. A value that fits none of several alternatives breaks a
+ * keyword of each, anywhere below it, so all of that is one group.
+ */
+function groupIssues(issues: ReadonlyArray<{ path: PropertyKey[]; message: string }>): Map<string, SchemaIssue[]> {
+  const alternatives = new Set(
+    issues
+      .filter(({ path, message }) => path.length > 0 && NO_ALTERNATIVE.test(message))
+      .map(({ path }) => pathText(path))
+  );
+  const groups = new Map<string, SchemaIssue[]>();
+  for (const { path, message } of issues) {
+    const unknown = UNKNOWN_PROPERTY.exec(message)?.[1];
+    const property =
+      unknown === undefined ? undefined : textOf(JSON.parse(unknown) as JsonObject, 'additionalProperty');
+    const segments = property === undefined ? path : [...path, property];
+    const above = segments.map((_, index) => pathText(segments.slice(0, index + 1)));
+    pushTo(groups, above.find((place) => alternatives.has(place)) ?? pathText(segments), {
+      path: pathText(segments),
+      message,
+    });
+  }
+  return groups;
+}
 
 function checkSchema(declaredType: string, record: BookRecord, source: JsonObject, report: Reporter): void {
   const result = getOcfSchema(declaredType).safeParse(source);
   if (result.success) return;
-  const issues = result.error.issues.map(({ path, message }) => ({ path: path.map(String).join('.'), message }));
-  const shown = issues.slice(0, MAX_ISSUES_IN_MESSAGE).map(({ message }) => message);
-  const hidden = issues.length - shown.length;
-  report.add('schema_violation', {
-    record,
-    message: `${record.subject} breaks its OCF schema: ${shown.join('; ')}${hidden > 0 ? `; and ${hidden} more` : ''}`,
-    details: { issues },
-  });
+  for (const [path, issues] of groupIssues(result.error.issues)) {
+    const shown = issues.slice(0, MAX_ISSUES_IN_MESSAGE).map(({ message }) => message);
+    const hidden = issues.length - shown.length;
+    report.add('schema_violation', {
+      record,
+      path,
+      message: `${record.subject} breaks its OCF schema: ${shown.join('; ')}${hidden > 0 ? `; and ${hidden} more` : ''}`,
+      details: { path, issues },
+    });
+  }
 }
 
 function isKnownObjectType(value: unknown): value is keyof typeof OCF_OBJECT_SCHEMA_PATHS {

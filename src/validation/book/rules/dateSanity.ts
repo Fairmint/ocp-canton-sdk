@@ -34,7 +34,7 @@ const LATEST_YEAR = 2200;
 
 function checkYears(record: BookRecord, asOf: string | undefined, report: Reporter): void {
   const latest = asOf === undefined ? LATEST_YEAR : Number(asOf.slice(0, 4)) + YEARS_AHEAD;
-  const wrong: Array<{ field: string; value: string }> = [];
+  const wrong = new Map<string, { field: string; value: string }>();
   forEachObject(record.data, (object) => {
     for (const [field, value] of Object.entries(object)) {
       if (!field.endsWith('date')) continue;
@@ -42,16 +42,19 @@ function checkYears(record: BookRecord, asOf: string | undefined, report: Report
       if (date === undefined) continue;
       const year = Number(date.slice(0, 4));
       // Companies older than this exist.
-      if (year > latest || (year < EARLIEST_YEAR && field !== 'formation_date')) wrong.push({ field, value: date });
+      if (year > latest || (year < EARLIEST_YEAR && field !== 'formation_date')) {
+        wrong.set(`${field}=${date}`, { field, value: date });
+      }
     }
   });
-  const [first] = wrong;
-  if (first === undefined) return;
-  report.add('implausible_year', {
-    record,
-    message: `${record.subject} has the ${first.field} ${first.value}${wrong.length > 1 ? ` (and ${wrong.length - 1} more)` : ''}`,
-    details: { dates: wrong },
-  });
+  for (const [path, { field, value }] of wrong) {
+    report.add('implausible_year', {
+      record,
+      path,
+      message: `${record.subject} has the ${field} ${value}`,
+      details: { field, value },
+    });
+  }
 }
 
 function checkApprovals(record: BookRecord, date: string, report: Reporter): void {
@@ -60,17 +63,16 @@ function checkApprovals(record: BookRecord, date: string, report: Reporter): voi
   const isOfPlan = textOf(data, 'stock_plan_id') !== undefined || type === 'TX_STOCK_PLAN_POOL_ADJUSTMENT';
   const latest = { board_approval_date: date, stockholder_approval_date: date };
   if (isOfPlan) latest.stockholder_approval_date = addPeriod(date, 1, 'YEARS') ?? date;
-  const late = Object.entries(latest).flatMap(([field, limit]) => {
+  for (const [field, limit] of Object.entries(latest)) {
     const approvedOn = parseDate(data[field]);
-    return approvedOn !== undefined && approvedOn > limit ? [{ field, approvedOn }] : [];
-  });
-  const [first] = late;
-  if (first === undefined) return;
-  report.add('approval_after_transaction', {
-    record,
-    message: `${record.subject} is dated ${date}, but its ${first.field} is ${first.approvedOn}`,
-    details: { approvals: late },
-  });
+    if (approvedOn === undefined || approvedOn <= limit) continue;
+    report.add('approval_after_transaction', {
+      record,
+      path: field,
+      message: `${record.subject} is dated ${date}, but its ${field} is ${approvedOn}`,
+      details: { field, approvedOn },
+    });
+  }
 }
 
 function checkFormation(book: Book, report: Reporter): void {

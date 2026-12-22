@@ -14,6 +14,8 @@ export interface Finding {
   /** The record at fault. It gives the subject, date and record id unless they are set. */
   readonly record?: BookRecord;
   readonly subject?: string;
+  /** The part of the subject at fault, for a rule that can find several faults in one: `vestings[2]`, for example. */
+  readonly path?: string | undefined;
   readonly recordIds?: readonly string[];
   readonly securityIds?: readonly string[];
   readonly date?: string;
@@ -32,17 +34,29 @@ export function nameSome(names: readonly string[]): string {
   return hidden > 0 ? `${names.slice(0, MAX_NAMES_IN_MESSAGE).join(', ')} and ${hidden} more` : names.join(', ');
 }
 
+/** Names places in a list: `vestings[0-2,5]`. */
+export function indexPath(field: string, indexes: readonly number[]): string {
+  const ranges: Array<[number, number]> = [];
+  for (const index of indexes) {
+    const last = ranges[ranges.length - 1];
+    if (last !== undefined && last[1] === index - 1) last[1] = index;
+    else ranges.push([index, index]);
+  }
+  return `${field}[${ranges.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(',')}]`;
+}
+
 const refKey = ({ rule, subject }: OcfBookViolationRef): string => `${rule}\n${subject}`;
 
 /** Collects the findings of all rule groups. */
 export class Reporter {
   private readonly violations: OcfBookViolation[] = [];
   private readonly causes = new Map<string, OcfBookViolationRef>();
+  private readonly timesUsed = new Map<string, number>();
 
   add(rule: OcfBookRuleId, finding: Finding): OcfBookViolationRef {
     const { severity, basis } = OCF_BOOK_RULES[rule];
     const { record, securityIds = [] } = finding;
-    const subject = finding.subject ?? record?.subject ?? 'input';
+    const subject = this.uniqueSubject(rule, finding);
     const date = finding.date ?? record?.date;
     const causedBy = finding.causedBy ?? this.causeOf(rule, subject, securityIds);
     this.violations.push({
@@ -58,6 +72,19 @@ export class Reporter {
       details: finding.details ?? {},
     });
     return { rule, subject };
+  }
+
+  /**
+   * Names the finding. Rules tell their findings on one record apart by `path`. Two that still have one name, such as
+   * those on copies of an object, are numbered, so that an acknowledgement never covers more than one.
+   */
+  private uniqueSubject(rule: OcfBookRuleId, { subject, record, path }: Finding): string {
+    const whole = subject ?? record?.subject ?? 'input';
+    const name = path === undefined || path === '' ? whole : `${whole}/${path}`;
+    const key = refKey({ rule, subject: name });
+    const times = (this.timesUsed.get(key) ?? 0) + 1;
+    this.timesUsed.set(key, times);
+    return times === 1 ? name : `${name}#${times}`;
   }
 
   /**

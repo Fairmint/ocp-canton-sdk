@@ -204,7 +204,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
 }
 
 /** The triggers of a warrant or convertible issuance, in input order. */
-export function statedTriggers({ data }: BookRecord): Array<Readonly<Record<string, unknown>>> {
+function statedTriggers({ data }: BookRecord): Array<Readonly<Record<string, unknown>>> {
   return [...objectsOf(data, 'exercise_triggers'), ...objectsOf(data, 'conversion_triggers')];
 }
 

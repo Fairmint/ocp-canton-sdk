@@ -55,6 +55,7 @@ function checkSign(record: BookRecord, report: Reporter): void {
     if (units === undefined || units >= 0n) continue;
     report.add('negative_quantity', {
       record,
+      path: field,
       message: `${record.subject} has a negative ${field}: ${formatUnits(units)}`,
       securityIds,
       details: { field, value: formatUnits(units) },
@@ -98,14 +99,19 @@ function reportMismatch(rule: SumRule, mismatch: Mismatch, report: Reporter): Re
   }
   return report.add('quantity_mismatch_uncertain', {
     record: event.record,
+    path: rule,
     message: `${message} (not certain: ${uncertainty})`,
     securityIds,
     details: { check: rule satisfies OcfBookRuleId, uncertainty, ...numbers },
   });
 }
 
+/** What of an event is compared with its security: one event can raise the same question about each. */
+type ComparedField = 'quantity' | 'balance_security_id' | 'resulting_security_ids';
+
 function reportRounding(
   event: BookEvent,
+  field: ComparedField,
   expected: Units,
   actual: Units,
   securityIds: readonly string[],
@@ -113,6 +119,7 @@ function reportRounding(
 ): void {
   report.add('split_rounding', {
     record: event.record,
+    path: field,
     message: `${event.record.subject} is off by less than a share after a split: ${formatUnits(actual)} instead of ${formatUnits(expected)}`,
     securityIds,
     details: { expected: formatUnits(expected), actual: formatUnits(actual) },
@@ -121,12 +128,14 @@ function reportRounding(
 
 function reportOtherReading(
   event: BookEvent,
+  field: ComparedField,
   securityIds: readonly string[],
   report: Reporter,
   details: Record<string, unknown>
 ): void {
   report.add('split_units_ambiguous', {
     record: event.record,
+    path: field,
     message: `The quantities of ${event.record.subject} only fit in units from before a split`,
     securityIds,
     details,
@@ -179,14 +188,14 @@ function checkDraw(
   }
 
   if (reading.kind !== 'default') {
-    reportOtherReading(event, [securityId], report, {
+    reportOtherReading(event, 'quantity', [securityId], report, {
       reading: reading.kind,
       held: formatUnits(available),
       heldByDefault: formatUnits(step.before?.[0]?.units ?? available),
     });
   }
   if (!isTerminal(action) || balanceId === securityId) {
-    if (remainder < 0n) reportRounding(event, available, quantity, [securityId], report);
+    if (remainder < 0n) reportRounding(event, 'quantity', available, quantity, [securityId], report);
     return;
   }
 
@@ -201,7 +210,7 @@ function checkDraw(
     } else if (held !== undefined && !equalWithin(held, remainder, reading.tolerance)) {
       reportBalance(event, security, draw, held, uncertainty, report);
     } else if (held !== undefined && held !== remainder) {
-      reportRounding(event, available, quantity + held, [securityId], report);
+      reportRounding(event, 'balance_security_id', available, quantity + held, [securityId], report);
     }
     return;
   }
@@ -232,6 +241,7 @@ function checkDraw(
     if (candidate !== undefined) {
       report.add('unlinked_successor', {
         record: candidate.issuance,
+        path: record.id,
         message: `${candidate.issuance.subject} looks like the balance that ${record.subject} does not name`,
         recordIds: [candidate.issuance.id, record.id],
         securityIds: [candidate.securityId, securityId],
@@ -249,12 +259,12 @@ function checkDraw(
   if (fitting === undefined) {
     reportBalance(event, security, { ...draw, remainder: byDefault.units }, held, uncertainty, report);
   } else if (fitting !== byDefault && reading.kind === 'default') {
-    reportOtherReading(event, [securityId, balanceId], report, {
+    reportOtherReading(event, 'balance_security_id', [securityId, balanceId], report, {
       balance: formatUnits(held),
       expected: formatUnits(byDefault.units),
     });
   } else if (held !== fitting.units) {
-    reportRounding(event, fitting.units, held, [securityId], report);
+    reportRounding(event, 'balance_security_id', fitting.units, held, [securityId], report);
   }
 }
 
@@ -324,11 +334,14 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
     equalWithin(actual, units, units !== quantity.units && hasFraction(units) ? ONE : 0n)
   );
   if (fitting === expected) {
-    reportRounding(event, expected, actual, ids, report);
+    reportRounding(event, 'resulting_security_ids', expected, actual, ids, report);
     return;
   }
   if (fitting !== undefined) {
-    reportOtherReading(event, ids, report, { quantity: formatUnits(quantity.units), results: formatUnits(actual) });
+    reportOtherReading(event, 'resulting_security_ids', ids, report, {
+      quantity: formatUnits(quantity.units),
+      results: formatUnits(actual),
+    });
     return;
   }
 
@@ -387,12 +400,15 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
   const ids = [...sourceIds, ...resultIds];
   if (actual === expected) return;
   if (equalWithin(actual, expected, tolerance)) {
-    reportRounding(event, expected, actual, ids, report);
+    reportRounding(event, 'resulting_security_ids', expected, actual, ids, report);
     return;
   }
   const mixed = compareMixedUnits(lots, actual, tolerance, (units) => splits.readingsBetween(units, date, issuedOn));
   if (mixed === 'fits') {
-    reportOtherReading(event, ids, report, { heldByDefault: formatUnits(expected), result: formatUnits(actual) });
+    reportOtherReading(event, 'resulting_security_ids', ids, report, {
+      heldByDefault: formatUnits(expected),
+      result: formatUnits(actual),
+    });
     return;
   }
   if (mixed === 'unknown')
@@ -508,12 +524,12 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
       report
     );
   } else if (matching !== first) {
-    reportOtherReading(event, ids, report, {
+    reportOtherReading(event, 'resulting_security_ids', ids, report, {
       held: formatUnits(matching.units),
       heldByDefault: formatUnits(first.units),
     });
   } else if (matching.units !== actual) {
-    reportRounding(event, matching.units, actual, ids, report);
+    reportRounding(event, 'resulting_security_ids', matching.units, actual, ids, report);
   }
 }
 

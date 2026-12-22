@@ -45,8 +45,8 @@ for (const { severity, rule, subject, message, causedBy } of report.violations) 
 
 It checks:
 
-- **Objects and references:** the OCF schemas, unique ids, and that every id names an object of the
-  right kind.
+- **Objects and references:** the OCF schemas, unique ids, that every id names an object of the
+  right kind, and values that the ledger does not keep, such as empty comments.
 - **Order and quantities:** events before the issuance or after the end of a security, balances,
   transfers, consolidations and reissuances that do not add up, and stock splits.
 - **Terms:** what balances, exercises and conversions take over from their source, conversion
@@ -58,7 +58,8 @@ It checks:
 
 An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
 is legal OCF that a truthful history rarely contains, such as more shares outstanding than are
-authorized. `OCF_BOOK_RULES` lists every rule with its severity, its basis and a description.
+authorized, or numbers that only fit when a quantity is read in the units from before a split.
+`OCF_BOOK_RULES` lists every rule with its severity, its basis and a description.
 
 **In a report**, show every violation, and start with those that have no `causedBy`: the others
 follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
@@ -84,13 +85,17 @@ assertValidOcfBook(ocfObjects, {
 ```
 
 **A known historical defect** that cannot be corrected is acknowledged by the `rule` and `subject`
-of its violation, with a reason. It stays in the report but no longer fails the book, and any other
-defect still does. `unusedAcknowledgements` lists entries that match nothing, so that they can be
-removed once the data is fixed.
+of its violation, copied from the report, with a reason. It stays in the report but no longer fails
+the book, and any other defect still does. No two violations share both: where one object can have
+several faults, the `subject` also names the part, as in `TX_STOCK_ISSUANCE:id/vestings[2]`. A
+violation that sums up many records, such as the cancellations of a plan without a return to its
+pool, is acknowledged as a whole. `unusedAcknowledgements` lists entries that match nothing, so that
+they can be removed once the data is fixed.
 
 Use `scope: 'partial'` for data that is only part of a book. References to objects outside it are
 then not reported, and neither is anything that needs the whole history, such as authorized shares
-and pools.
+and pools. Quantities of different dates that do not match are only a warning, because the part may
+lack a stock split.
 
 ## Repository setup and checks
 

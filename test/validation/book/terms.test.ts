@@ -3,6 +3,7 @@ import { addPeriod } from '../../../src/validation/book/dates';
 import { findings } from './bookFindings';
 import {
   authorize,
+  definitions,
   exerciseTrigger,
   option,
   optionCancellation,
@@ -369,6 +370,61 @@ describe('dates', () => {
       stakeholder('alice'),
     ];
     expect(validateOcfBook([first, ...others]).violations).toEqual([]);
+  });
+});
+
+describe('what the ledger does not keep', () => {
+  it.each<[string, OcfJson, string, RegExp]>([
+    ['an empty comment', stock('s', { comments: ['', 'Paid', ''] }), 'TX_STOCK_ISSUANCE:iss-s/comments[0,2]', /ledger/],
+    [
+      'an international option',
+      option('o', { option_grant_type: 'INTL', compensation_type: 'OPTION' }),
+      'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o',
+      /ledger keeps only OPTION/,
+    ],
+    [
+      'an international option of another type',
+      option('o', { option_grant_type: 'INTL' }),
+      'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o',
+      /takes INTL only with OPTION/,
+    ],
+    [
+      'a vesting of zero',
+      stock('s', {
+        vestings: [
+          { date: D, amount: '100' },
+          { date: D, amount: '0' },
+        ],
+      }),
+      'TX_STOCK_ISSUANCE:iss-s/vestings[1]',
+      /ledger does not keep/,
+    ],
+    [
+      'the share numbers 0 to 0',
+      stock('s', { share_numbers_issued: [{ starting_share_number: '0', ending_share_number: '0' }] }),
+      'TX_STOCK_ISSUANCE:iss-s/share_numbers_issued[0]',
+      /ledger does not keep/,
+    ],
+    [
+      'a relationship beside an empty list',
+      stakeholder('carol', { current_relationship: 'ADVISOR', current_relationships: [] }),
+      'STAKEHOLDER:carol',
+      /ledger keeps the empty list/,
+    ],
+  ])('is reported: %s', (_name, record, subject, message) => {
+    expect(validateOcfBook([...definitions(), record]).violations).toMatchObject([
+      { severity: 'warning', subject, message: expect.stringMatching(message) },
+    ]);
+  });
+
+  it('is not what it does keep', () => {
+    const kept = [
+      stock('s', { comments: [' ', 'Paid'], vestings: [{ date: D, amount: '100' }] }),
+      option('o', { option_grant_type: 'NSO' }),
+      stakeholder('carol', { current_relationship: 'ADVISOR' }),
+      stakeholder('dave', { current_relationship: 'ADVISOR', current_relationships: ['FOUNDER', 'ADVISOR'] }),
+    ];
+    expect(findings(kept)).toEqual([]);
   });
 });
 
