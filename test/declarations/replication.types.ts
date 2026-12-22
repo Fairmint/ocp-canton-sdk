@@ -39,6 +39,7 @@ import {
   ocfDeepEqual,
   parseOcfEntityInput,
   parseOcfObject,
+  planCapTableCreateBatches,
   replicationComparison,
   SCHEMA_DEFAULT_EQUIVALENCE_RULES,
   SECURITY_ID_FIELD_TO_ENTITY_TYPE,
@@ -56,6 +57,7 @@ import {
   type OcfExtractionReport,
   type OcfManifest,
   type OcfMismatchError,
+  type PlannedCreateBatch,
   type ReplicationDiff,
   type ReplicationItem,
   type SchemaDefaultEquivalencePathMatcher,
@@ -132,6 +134,8 @@ void deletes;
 void conflicts;
 void total;
 void duplicates;
+const plannedBatches: PlannedCreateBatch[] = planCapTableCreateBatches([]);
+void plannedBatches;
 
 // computeReplicationDiff accepts ComputeReplicationDiffOptions
 const opts: ComputeReplicationDiffOptions = { cantonOcfData: cantonDataMap, reportDifferences: true };

@@ -43,6 +43,7 @@ describe('replication subpath exports', () => {
       'ocfDeepEqual',
       'parseOcfEntityInput',
       'parseOcfObject',
+      'planCapTableCreateBatches',
       'replicationComparison',
       'sortTransactions',
       'stripInternalFields',

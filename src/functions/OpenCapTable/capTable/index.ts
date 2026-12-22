@@ -39,6 +39,7 @@ export {
 } from './CapTableBatch';
 export { buildOcfCreateData, buildOcfDeleteData, buildOcfEditData } from './generatedBatchOperations';
 export { convertToDaml } from './ocfToDaml';
+export { planCapTableCreateBatches, type PlanCreateBatchesOptions, type PlannedCreateBatch } from './planCreateBatches';
 
 // DAML to OCF conversion (read operations)
 export {
