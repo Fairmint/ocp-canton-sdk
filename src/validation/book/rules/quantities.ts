@@ -11,7 +11,7 @@ import {
 } from '../events';
 import { textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
-import { exactly, type ClassSplits, type RoundedUnits } from '../splits';
+import { exactly, MANY, type ClassSplits, type RoundedUnits } from '../splits';
 import {
   balanceReadings,
   equalWithin,
@@ -353,9 +353,6 @@ function compareResults(
   }
   return { expected, actual, fit: 'none' };
 }
-
-/** So many shares that no split leaves a fraction of them worth counting. */
-const MANY: Units = ONE ** 3n;
 
 /** Compares a quantity with results that may each be in other units, by the part of it that each can stand for. */
 function compareEach(

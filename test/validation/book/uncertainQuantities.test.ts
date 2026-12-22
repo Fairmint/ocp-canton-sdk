@@ -1,4 +1,4 @@
-import { validateOcfBook } from '../../../src';
+import { validateOcfBook, type ValidateOcfBookOptions } from '../../../src';
 import { findings } from './bookFindings';
 import {
   acceleration,
@@ -102,6 +102,125 @@ describe('an exercise of a grant that a split did not adjust', () => {
       ]);
     expect(history('600')).toEqual(['split_units_ambiguous?', 'split_units_ambiguous?']);
     expect(history('601')).toEqual(['exercise_output_exceeds', 'split_units_ambiguous?']);
+  });
+});
+
+describe('certificates from both sides of a split', () => {
+  const LATE = 'output_after_event?';
+  const exercised = (
+    certificates: Array<[quantity: string, date: string]>,
+    splits = split(10, '2021-01-10'),
+    grant: OcfJson = {},
+    options?: ValidateOcfBookOptions
+  ) =>
+    findings(
+      [
+        option('o', grant),
+        optionExercise(
+          'x',
+          'o',
+          '100',
+          certificates.map((_, index) => `s${index}`)
+        ),
+        ...splits,
+        ...certificates.map(([quantity, date], index) => stock(`s${index}`, { quantity, date })),
+      ],
+      options
+    );
+
+  it('are counted in the same shares', () => {
+    const both = (before: string, after: string, options?: ValidateOcfBookOptions) =>
+      exercised(
+        [
+          [before, D],
+          [after, '2021-01-20'],
+        ],
+        undefined,
+        undefined,
+        options
+      );
+    // The second may repeat the number from before the split.
+    for (const right of ['600', '60']) expect(both('40', right)).toEqual([LATE]);
+    for (const wrong of ['601', '700']) expect(both('40', wrong)).toEqual(['exercise_output_exceeds', LATE]);
+    expect(both('40', '700', { scope: 'partial' })).toEqual([LATE, 'quantity_mismatch_uncertain?']);
+    expect(both('0', '1000')).not.toContain('exercise_output_exceeds');
+    expect(both('0', '1001')).toContain('exercise_output_exceeds');
+    expect(both('40', '59')).toEqual([LATE, 'exercise_output_less?']);
+  });
+
+  it('are counted so after a reverse split', () => {
+    const both = (before: string, after: string) =>
+      exercised(
+        [
+          [before, D],
+          [after, '2021-01-20'],
+        ],
+        [stockSplit('r', '1', '10', { date: '2021-01-10' })]
+      );
+    for (const right of ['6', '60']) expect(both('40', right)).toEqual([LATE]);
+    expect(both('40', '61')).toEqual(['exercise_output_exceeds', LATE]);
+    expect(both('40', '3')).toEqual([LATE, 'exercise_output_less?']);
+  });
+
+  it('may each have the units of either side on the day of the split', () => {
+    const day = '2021-01-10';
+    const both = (first: string, second: string) =>
+      exercised([
+        [first, day],
+        [second, day],
+      ]);
+    expect(both('40', '600')).toEqual([LATE]);
+    expect(both('400', '601')).toEqual(['exercise_output_exceeds', LATE]);
+  });
+
+  it('may be rounded each', () => {
+    const both = (after: string) =>
+      exercised(
+        [
+          ['33', D],
+          [after, '2021-01-20'],
+        ],
+        [stockSplit('split', '3', '2', { date: '2021-01-10' }), authorize('auth', '20000000', { date: '2021-01-10' })]
+      );
+    expect(both('101')).toEqual([LATE]);
+    expect(both('103')).toEqual(['exercise_output_exceeds', LATE]);
+  });
+
+  it('may be of a grant that an earlier split did not adjust', () => {
+    const splits = [...split(10, '2020-06-01'), ...split(10, '2021-01-10')];
+    const both = (after: string) =>
+      exercised(
+        [
+          ['400', D],
+          [after, '2021-01-20'],
+        ],
+        splits
+      );
+    expect(both('6000')).toEqual([LATE, 'split_units_ambiguous?']);
+    expect(both('6001')).toEqual(['exercise_output_exceeds', LATE]);
+  });
+
+  it('are counted in the same shares when several transfers deliver them', () => {
+    const sold = (first: string, second: string, splits: OcfJson[], date = D) =>
+      findings([
+        stock('a'),
+        stock('b'),
+        stockTransfer('x', 'a', '100', ['m', 'n']),
+        stockTransfer('y', 'b', '100', ['m', 'n']),
+        ...splits,
+        stock('m', { date, quantity: first, stakeholder_id: 'bob' }),
+        stock('n', { date: '2021-01-20', quantity: second, stakeholder_id: 'bob' }),
+      ]).filter((rule) => rule !== LATE && rule !== 'successor_shared?');
+    const forward = split(10, '2021-01-10');
+    for (const right of ['1200', '120']) expect(sold('80', right, forward)).toEqual([]);
+    for (const wrong of ['1201', '1700']) expect(sold('80', wrong, forward)).toEqual(['transfer_results']);
+    const reverse = [stockSplit('r', '1', '10', { date: '2021-01-10' })];
+    for (const right of ['12', '120']) expect(sold('80', right, reverse)).toEqual([]);
+    expect(sold('80', '5', reverse)).toEqual(['transfer_results']);
+    // Of 200 shares, 67 and 133 become 100.5 and 199.5.
+    const uneven = [stockSplit('u', '3', '2', { date: '2021-01-10' }), authorize('auth', '20000000')];
+    expect(sold('101', '200', uneven, '2021-01-20')).toEqual([]);
+    expect(sold('101', '204', uneven, '2021-01-20')).toEqual(['transfer_results']);
   });
 });
 

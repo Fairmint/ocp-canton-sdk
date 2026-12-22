@@ -1,6 +1,6 @@
 import { compareText, countPrefix } from './collections';
 import { objectOf, textOf, unitsOf, type BookRecord } from './records';
-import { ONE, scaleUnits, type Units } from './units';
+import { largest, ONE, scaleUnits, smallest, type Units } from './units';
 
 /** A usable split of one class: dated, with a positive ratio. */
 export interface ClassSplit {
@@ -16,6 +16,14 @@ export interface RoundedUnits {
   /** Differences below this are whole-share rounding: zero until a split leaves a fraction of a share. */
   readonly tolerance: Units;
 }
+
+/** So many shares that no split leaves a fraction of them worth counting. */
+export const MANY: Units = ONE ** 3n;
+
+/** Counts a quantity that is stated on a day, so that those of several days can be added up. */
+export type Counting = (units: Units, on: string) => Units;
+
+export const asStated: Counting = (units) => units;
 
 /** A quantity as a record states it. */
 export const exactly = (units: Units): RoundedUnits => ({ units, tolerance: 0n });
@@ -146,6 +154,25 @@ export class ClassSplits {
     const readings = this.readingsOn(to, quantity, through);
     if (before < through) readings.push(...this.readingsOn(to, quantity, before));
     return readings;
+  }
+
+  /**
+   * Counts quantities in shares of the given days: as the fewest and as the most that they may truthfully stand for.
+   * The results are rounded down.
+   */
+  countingsIn(...days: string[]): [fewest: Counting, most: Counting] {
+    const byDay = new Map<string, Units[]>();
+    const countBy =
+      (choose: (units: readonly Units[]) => Units): Counting =>
+      (units, on) => {
+        const readings =
+          byDay.get(on) ??
+          days.flatMap((day) => this.readingsBetween(exactly(MANY), day, on)).map((reading) => reading.units);
+        byDay.set(on, readings);
+        const perMany = choose(readings);
+        return perMany === 0n ? 0n : scaleUnits(units, MANY, perMany);
+      };
+    return [countBy(largest), countBy(smallest)];
   }
 }
 

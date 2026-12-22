@@ -2,9 +2,9 @@ import type { Book, SuccessorClaim } from '../book';
 import { findCycles, groupBy, pushTo } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type EventAction } from '../events';
 import { nameSome, type Reporter } from '../report';
-import { exactly } from '../splits';
+import { asStated, exactly } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { formatUnits, largest, smallest, sum, type Units } from '../units';
+import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
@@ -99,13 +99,29 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
           book.issuances.get(securityId)?.length === 1
       );
     if (!isComparable) continue;
-    const range = rangeTransferred(group, results, book);
-    const held = sum(results.map(({ issued }) => issued?.units ?? 0n));
-    if (range === undefined || (range.least <= held && range.most >= held)) continue;
+    const [firstResult] = results;
+    const date = record.date ?? firstResult?.issuedOn;
+    if (firstResult === undefined || date === undefined) continue;
+    // Certificates from both sides of a split only add up when they are counted in the same shares.
+    const isOneDay = results.every(({ issuedOn }) => issuedOn === firstResult.issuedOn);
+    // Counting in other units rounds every number down.
+    const slack = BigInt(2 * (group.length + 1) * results.length);
+    const mismatch = [asStated, ...(isOneDay ? [] : firstResult.splits.countingsIn(date))]
+      .map((count) => {
+        const held = sum(results.map(({ issued, issuedOn }) => count(issued?.units ?? 0n, issuedOn)));
+        return { held, range: rangeTransferred(group, results, book, count), isCounted: count !== asStated };
+      })
+      .find(
+        ({ held, range, isCounted }) =>
+          range !== undefined && largest([range.least - held, held - range.most]) > (isCounted ? slack : 0n)
+      );
+    if (mismatch?.range === undefined) continue;
+    const { held, range, isCounted } = mismatch;
     const expected = formatUnits(held > range.most ? range.most : range.least);
+    const units = isCounted ? `, counted in shares of ${date}` : '';
     report.add('transfer_results', {
       record,
-      message: `${nameSome(group.map((event) => event.record.subject))} transfer ${expected} together, but their results hold ${formatUnits(held)}`,
+      message: `${nameSome(group.map((event) => event.record.subject))} transfer ${expected} together, but their results hold ${formatUnits(held)}${units}`,
       recordIds: group.map((event) => event.record.id),
       securityIds: [...group.flatMap(({ sourceIds }) => sourceIds), ...resultIds],
       details: { expected, actual: formatUnits(held) },
@@ -117,7 +133,8 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
 function rangeTransferred(
   transfers: readonly BookEvent[],
   results: readonly SecurityTimeline[],
-  book: Book
+  book: Book,
+  count = asStated
 ): { least: Units; most: Units } | undefined {
   let [least, most] = [0n, 0n];
   const [first] = results;
@@ -130,14 +147,22 @@ function rangeTransferred(
     if (quantity === undefined || quantity.currency !== first.issued?.currency || source.mayVary) return undefined;
     const date = record.date ?? first.issuedOn;
     if (book.unitsDoubt(first.family, date, ...days) !== undefined) return undefined;
-    const readings = days.flatMap((day) => source.splits.readingsBetween(exactly(quantity.units), date, day));
-    // Every certificate may be rounded to whole shares.
-    const count = BigInt(results.length);
+    // Every certificate may be rounded to whole shares, also when a split leaves none of them all a fraction.
+    const certificates = BigInt(results.length);
+    const ranges = days.map((day) => {
+      const readings = source.splits.readingsBetween(exactly(quantity.units), date, day);
+      const shares = certificates > 1n ? source.splits.readingsBetween(exactly(ONE), date, day) : [];
+      const rounding = largest([...readings, ...shares].map(({ tolerance }) => tolerance));
+      return {
+        least: count(smallest(readings.map(({ units }) => units)), day),
+        most: count(largest(readings.map(({ units }) => units)), day),
+        rounding: count(rounding, day) * certificates,
+      };
+    });
+    const rounding = largest(ranges.map((range) => range.rounding));
     // Another result of the transfer may have got any part of it.
-    if (resultIds.length === results.length) {
-      least += smallest(readings.map(({ units, tolerance }) => units - tolerance * count));
-    }
-    most += largest(readings.map(({ units, tolerance }) => units + tolerance * count));
+    if (resultIds.length === results.length) least += smallest(ranges.map((range) => range.least)) - rounding;
+    most += largest(ranges.map((range) => range.most)) + rounding;
   }
   return { least, most };
 }

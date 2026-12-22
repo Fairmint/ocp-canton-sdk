@@ -3,7 +3,7 @@ import { compareText, countPrefix, DisjointSets, pushTo } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { exactly, hasFraction, type Fraction, type RoundedUnits } from '../splits';
+import { asStated, exactly, hasFraction, type Counting, type Fraction, type RoundedUnits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
 import { absolute, formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 
@@ -145,6 +145,14 @@ const rangeOf = (readings: readonly RoundedUnits[]): Range => {
   return [smallest(units), largest(units)];
 };
 
+/** What an event may have brought to one of its certificates, in the units of that certificate. */
+interface Part {
+  readonly on: string;
+  readonly stated: Range;
+  /** The same when a split may not have adjusted the grant. */
+  readonly unadjusted: Range;
+}
+
 const addRanges = (ranges: readonly Range[]): Range => [
   sum(ranges.map(([least]) => least)),
   sum(ranges.map(([, most]) => most)),
@@ -195,15 +203,18 @@ function roundingOf(taken: RoundedUnits, readings: readonly RoundedUnits[], held
 function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book: Book, report: Reporter): void {
   const settlement = settlementOf(group, book);
   if (settlement === undefined) return;
-  const { events, results, delivered, securityIds } = settlement;
-  const quantities: Array<{ stated: Range; unadjusted: Range }> = [];
+  const { events, results, securityIds } = settlement;
+  const [first] = events;
+  const [firstResult] = results;
+  if (first === undefined || firstResult === undefined) return;
+  const partsOfEvents: Part[][] = [];
+  const held = results.map(({ issued, issuedOn }) => ({ on: issuedOn, units: issued?.units ?? 0n }));
   // Every fraction is cut to ten decimals.
-  let tolerance = BigInt(results.filter(({ issued }) => hasFraction(issued?.units ?? 0n)).length);
+  const roundings = held.map(({ on, units }) => ({ on, units: hasFraction(units) ? 1n : 0n }));
   let doubt: string | undefined;
   for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
-    const stated: RoundedUnits[] = [];
-    const unadjusted: RoundedUnits[] = [];
+    const parts: Part[] = [];
     const grantedOn = origins.dateOf(source);
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
@@ -214,35 +225,56 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       const taken = { units: quantity, tolerance: hasFraction(quantity) ? ONE : 0n };
       const byDate = splits.readingsBetween(taken, date, issuedOn);
       const byGrant = splits.readingsBetween(taken, grantedOn, issuedOn);
-      stated.push(...byDate);
-      unadjusted.push(...byGrant);
+      parts.push({ on: issuedOn, stated: rangeOf(byDate), unadjusted: rangeOf([...byDate, ...byGrant]) });
       // A split may leave each of several certificates a fraction, even when it leaves none of them all.
       const shares = event.resultIds.length > 1 ? [date, grantedOn] : [];
-      tolerance += largest([
+      const rounding = largest([
         roundingOf(taken, [...byDate, ...byGrant], issued?.units ?? 0n),
         ...shares
           .flatMap((from) => splits.readingsBetween(exactly(ONE), from, issuedOn))
           .map((share) => share.tolerance),
       ]);
+      roundings.push({ on: issuedOn, units: rounding });
       doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
     }
-    quantities.push({ stated: rangeOf(stated), unadjusted: rangeOf([...stated, ...unadjusted]) });
+    partsOfEvents.push(parts);
   }
-  const [least, most] = addRanges(quantities.map(({ stated }) => stated));
-  const [leastUnadjusted, mostUnadjusted] = addRanges(quantities.map(({ unadjusted }) => unadjusted));
 
-  const [first] = events;
-  if (first === undefined) return;
+  const compare = (reading: 'stated' | 'unadjusted', count: Counting) => {
+    const [least, most] = addRanges(
+      partsOfEvents.map((parts): Range => [
+        smallest(parts.map((part) => count(part[reading][0], part.on))),
+        largest(parts.map((part) => count(part[reading][1], part.on))),
+      ])
+    );
+    const delivered = sum(held.map(({ units, on }) => count(units, on)));
+    // Counting in other units rounds every number down.
+    const slack = count === asStated ? 0n : BigInt(2 * roundings.length);
+    const tolerance = sum(roundings.map(({ units, on }) => count(units, on))) + slack;
+    const units = count === asStated ? '' : `, counted in shares of ${first.date}`;
+    const isMore = exceeds(delivered, most, tolerance);
+    return { least, most, delivered, units, isMore, isLess: exceeds(least, delivered, tolerance) };
+  };
+  // Certificates from both sides of a split only add up when they are counted in the same shares.
+  const isOneDay = results.every(({ issuedOn }) => issuedOn === firstResult.issuedOn);
+  const countingsIn = (...days: string[]): Counting[] =>
+    isOneDay ? [asStated] : [asStated, ...firstResult.splits.countingsIn(...days)];
+  const comparisons = countingsIn(first.date).map((count) => compare('stated', count));
+  const unadjusted = (): typeof comparisons =>
+    countingsIn(first.date, origins.dateOf(first.source)).map((count) => compare('unadjusted', count));
+
   const names = nameSome(group.map(({ record }) => record.subject));
-  const finding = {
+  const findingOf = ({ most, delivered }: (typeof comparisons)[number]) => ({
     record: first.event.record,
     recordIds: group.map(({ record }) => record.id),
     securityIds,
     details: { taken: formatUnits(most), delivered: formatUnits(delivered) },
-  };
-  if (exceeds(delivered, most, tolerance)) {
-    const message = `${names} take ${formatUnits(most)} shares, but result in ${formatUnits(delivered)}`;
-    if (!exceeds(delivered, mostUnadjusted, tolerance)) {
+  });
+  const more = comparisons.find(({ isMore }) => isMore);
+  if (more !== undefined) {
+    const finding = findingOf(more);
+    const message = `${names} take ${formatUnits(more.most)} shares, but result in ${formatUnits(more.delivered)}${more.units}`;
+    if (!unadjusted().some(({ isMore }) => isMore)) {
       report.add('split_units_ambiguous', {
         ...finding,
         path: 'resulting_security_ids',
@@ -261,7 +293,8 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     }
     return;
   }
-  if (!exceeds(least, delivered, tolerance)) return;
+  const less = comparisons.find(({ isLess }) => isLess);
+  if (less === undefined) return;
   // Shares are withheld for tax on a release, and an appreciation right delivers only the gain.
   const isPlainExercise = events.every(
     ({ event, source }) =>
@@ -270,9 +303,10 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       !NET_SETTLEMENT.test(textOf(event.record.data, 'consideration_text') ?? '')
   );
   if (!isPlainExercise) return;
-  const message = `${names} take ${formatUnits(least)} shares, but result in only ${formatUnits(delivered)}`;
+  const finding = findingOf(less);
+  const message = `${names} take ${formatUnits(less.least)} shares, but result in only ${formatUnits(less.delivered)}${less.units}`;
   // After a reverse split, a grant that it did not adjust delivers fewer shares.
-  if (leastUnadjusted < least && !exceeds(leastUnadjusted, delivered, tolerance)) {
+  if (!unadjusted().some(({ isLess }) => isLess)) {
     report.add('split_units_ambiguous', {
       ...finding,
       path: 'resulting_security_ids',
