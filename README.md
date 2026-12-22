@@ -137,7 +137,8 @@ that has not changed, because it now sees differences that it used to miss:
 
 - **`vestings` are compared.** If your source computes them instead of recording them, pass
   `ignoredFields: ['vestings']`. `DEFAULT_INTERNAL_FIELDS` no longer has the field, so
-  `stripInternalFields` keeps it.
+  `stripInternalFields` keeps it. An edit that another field causes still writes the vestings of the
+  source: put the ones on the ledger into it first if those are the record.
 - **`stock_class_id` is compared** on every type but a stock plan. The way back is
   `ignoredFields: ['stock_class_id']`.
 - **Text and decimals are compared exactly**, in `ocfCompare`, `ocfDeepEqual` and `diffOcfObjects`
