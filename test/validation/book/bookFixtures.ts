@@ -41,20 +41,20 @@ export const stockClass = (id: string, overrides: OcfJson = {}): OcfJson =>
     overrides
   );
 
-export const ratioRight = (toClassId?: string): OcfJson =>
+export const ratioRight = (toClassId?: string, ratio?: OcfJson): OcfJson =>
   build(
     {
       type: 'STOCK_CLASS_CONVERSION_RIGHT',
-      conversion_mechanism: ratioMechanism(),
+      conversion_mechanism: ratioMechanism(ratio),
       converts_to_stock_class_id: toClassId,
     },
     {}
   );
 
-export const ratioMechanism = (): OcfJson => ({
+export const ratioMechanism = (ratio: OcfJson = { numerator: '1', denominator: '1' }): OcfJson => ({
   type: 'RATIO_CONVERSION',
   conversion_price: usd('1'),
-  ratio: { numerator: '1', denominator: '1' },
+  ratio,
   rounding_type: 'NORMAL',
 });
 
@@ -66,6 +66,8 @@ export const stockPlan = (id: string, overrides: OcfJson = {}): OcfJson =>
       plan_name: `Plan ${id}`,
       initial_shares_reserved: '1000000',
       stock_class_ids: ['common'],
+      // So that a cancelled grant needs no return to the pool.
+      default_cancellation_behavior: 'RETIRE',
     },
     overrides
   );
@@ -77,20 +79,25 @@ export const legend = (id: string): OcfJson => ({
   text: 'Restricted.',
 });
 
-export const vestingTerms = (id: string): OcfJson => ({
+/** A vesting condition that vests everything when it is met. */
+export const condition = (id: string, trigger: OcfJson, next: string[], overrides: OcfJson = {}): OcfJson =>
+  build({ id, portion: { numerator: '1', denominator: '1' }, trigger, next_condition_ids: next }, overrides);
+
+export const ON_START: OcfJson = { type: 'VESTING_START_DATE' };
+export const ON_EVENT: OcfJson = { type: 'VESTING_EVENT' };
+export const monthsAfter = (conditionId: string, length = 1, occurrences = 1): OcfJson => ({
+  type: 'VESTING_SCHEDULE_RELATIVE',
+  period: { type: 'MONTHS', length, occurrences, day_of_month: 'VESTING_START_DAY_OR_LAST_DAY_OF_MONTH' },
+  relative_to_condition_id: conditionId,
+});
+
+export const vestingTerms = (id: string, conditions = [condition('start', ON_START, [])]): OcfJson => ({
   object_type: 'VESTING_TERMS',
   id,
   name: `Terms ${id}`,
   description: 'All at start',
   allocation_type: 'CUMULATIVE_ROUNDING',
-  vesting_conditions: [
-    {
-      id: 'start',
-      portion: { numerator: '1', denominator: '1' },
-      trigger: { type: 'VESTING_START_DATE' },
-      next_condition_ids: [],
-    },
-  ],
+  vesting_conditions: conditions,
 });
 
 /** Any transaction: its id is `id`, and only `date` has a default. */
@@ -207,6 +214,24 @@ export const stockRetraction = (id: string, from: string, fields: OcfJson = {}):
 
 export const stockSplit = (id: string, numerator: string, denominator: string, fields: OcfJson = {}): OcfJson =>
   tx('TX_STOCK_CLASS_SPLIT', id, { stock_class_id: 'common', split_ratio: { numerator, denominator }, ...fields });
+
+export const vestingStart = (id: string, securityId: string, fields: OcfJson = {}): OcfJson =>
+  tx('TX_VESTING_START', id, { date: '2020-01-01', security_id: securityId, vesting_condition_id: 'start', ...fields });
+
+export const vestingEvent = (id: string, securityId: string, conditionId: string, fields: OcfJson = {}): OcfJson =>
+  tx('TX_VESTING_EVENT', id, { security_id: securityId, vesting_condition_id: conditionId, ...fields });
+
+export const acceleration = (id: string, securityId: string, quantity: string, fields: OcfJson = {}): OcfJson =>
+  tx('TX_VESTING_ACCELERATION', id, { security_id: securityId, quantity, reason_text: 'Sale', ...fields });
+
+export const poolReturn = (id: string, securityId: string, quantity: string, fields: OcfJson = {}): OcfJson =>
+  tx('TX_STOCK_PLAN_RETURN_TO_POOL', id, {
+    security_id: securityId,
+    stock_plan_id: 'plan',
+    quantity,
+    reason_text: 'Cancelled',
+    ...fields,
+  });
 
 /** An authorization that goes with a split on the same day, so that the split raises no question by itself. */
 export const authorize = (id: string, shares: string, fields: OcfJson = {}): OcfJson =>

@@ -1,4 +1,7 @@
+import { OcpErrorCodes } from '../../errors/codes';
+import { OcpValidationError } from '../../errors/OcpValidationError';
 import { buildBook } from './book';
+import { parseDate } from './dates';
 import { OcpBookValidationError } from './OcpBookValidationError';
 import { readRecords } from './records';
 import { Reporter } from './report';
@@ -13,8 +16,17 @@ import type { OcfBookInput, OcfBookReport, ValidateOcfBookOptions } from './type
  * contract version. Bad data never makes it throw: it is reported, and the checks go on.
  *
  * See `OCF_BOOK_RULES` for the rules, their severity and what each rests on.
+ *
+ * @throws OcpValidationError when `options.asOf` is not a date, because the caller would miss the checks it asked for
  */
 export function validateOcfBook(input: OcfBookInput, options: ValidateOcfBookOptions = {}): OcfBookReport {
+  if (options.asOf !== undefined && parseDate(options.asOf) === undefined) {
+    throw new OcpValidationError('options.asOf', 'It must be a calendar date', {
+      code: OcpErrorCodes.INVALID_FORMAT,
+      expectedType: 'YYYY-MM-DD',
+      receivedValue: options.asOf,
+    });
+  }
   const report = new Reporter();
   const { records, objects } = readRecords(input, report);
   const book = buildBook(records, options.scope !== 'partial');
@@ -26,6 +38,7 @@ export function validateOcfBook(input: OcfBookInput, options: ValidateOcfBookOpt
  * Validates a book and throws when it is not `ok`, so that a caller can refuse to go on. Returns the report otherwise.
  *
  * @throws OcpBookValidationError with the full report
+ * @throws OcpValidationError when `options.asOf` is not a date
  */
 export function assertValidOcfBook(input: OcfBookInput, options: ValidateOcfBookOptions = {}): OcfBookReport {
   const report = validateOcfBook(input, options);

@@ -1,3 +1,4 @@
+import { DisjointSets, pushTo } from './collections';
 import { ISSUANCE_FAMILIES, issuedQuantity, readEvent, type BookEvent, type SecurityFamily } from './events';
 import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from './records';
 import { indexSplits, NO_SPLITS, type ClassSplits } from './splits';
@@ -42,17 +43,16 @@ export interface Book {
   /** Per security, the events that name it as their balance or result. An event never claims its own source. */
   readonly claims: ReadonlyMap<string, readonly SuccessorClaim[]>;
   readonly splitsOf: (classId: string | undefined) => ClassSplits;
+  /**
+   * The security that stands for all those made of the same shares: by transfers, balances, reissuances,
+   * consolidations, exercises and releases. A conversion makes other shares, so it starts a new lineage.
+   */
+  readonly lineageOf: (securityId: string) => string;
 }
 
 /** The number of shares an authorization allows, or `undefined` for `UNLIMITED`, `NOT APPLICABLE` and bad values. */
 export function finiteAuthorization(value: unknown): Units | undefined {
   return parseUnits(value);
-}
-
-function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
-  const values = map.get(key);
-  if (values === undefined) map.set(key, [value]);
-  else values.push(value);
 }
 
 function firstOfEach(allRecords: readonly BookRecord[]): BookRecord[] {
@@ -73,13 +73,13 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
   const issuances = new Map<string, BookRecord[]>();
   const events: BookEvent[] = [];
   for (const record of records) {
-    push(byType, record.type, record);
+    pushTo(byType, record.type, record);
     if (record.id !== '') {
       bySubject.set(record.subject, record);
       if (!byId.has(record.id)) byId.set(record.id, record);
     }
     const securityId = textOf(record.data, 'security_id');
-    if (ISSUANCE_FAMILIES.has(record.type) && securityId !== undefined) push(issuances, securityId, record);
+    if (ISSUANCE_FAMILIES.has(record.type) && securityId !== undefined) pushTo(issuances, securityId, record);
     const event = readEvent(record);
     if (event !== undefined) events.push(event);
   }
@@ -96,7 +96,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     for (const sourceId of event.sourceIds) {
       const issuance = issuances.get(sourceId)?.[0];
       const family = issuance === undefined ? undefined : ISSUANCE_FAMILIES.get(issuance.type);
-      if (family !== undefined && event.families.includes(family)) push(eventsOn, sourceId, event);
+      if (family !== undefined && event.families.includes(family)) pushTo(eventsOn, sourceId, event);
     }
   }
 
@@ -127,7 +127,14 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
 
   const effects = new Map<BookEvent, EventEffect[]>();
   for (const security of securities.values()) {
-    for (const step of security.steps) push(effects, step.event, { security, step });
+    for (const step of security.steps) pushTo(effects, step.event, { security, step });
+  }
+
+  const lineages = new DisjointSets<string>();
+  for (const [securityId, claimed] of claims) {
+    for (const { event } of claimed) {
+      if (event.action !== 'conversion') for (const id of event.sourceIds) lineages.merge(id, securityId);
+    }
   }
 
   return {
@@ -143,6 +150,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     effectsOf: (event) => effects.get(event) ?? [],
     claims,
     splitsOf,
+    lineageOf: (securityId) => lineages.find(securityId),
   };
 }
 
@@ -150,9 +158,10 @@ function indexClaims(events: readonly BookEvent[]): Map<string, SuccessorClaim[]
   const claims = new Map<string, SuccessorClaim[]>();
   for (const event of events) {
     const { balanceId, resultIds, sourceIds } = event;
-    if (balanceId !== undefined && !sourceIds.includes(balanceId)) push(claims, balanceId, { event, role: 'balance' });
+    if (balanceId !== undefined && !sourceIds.includes(balanceId))
+      pushTo(claims, balanceId, { event, role: 'balance' });
     for (const resultId of resultIds) {
-      if (resultId !== balanceId && !sourceIds.includes(resultId)) push(claims, resultId, { event, role: 'result' });
+      if (resultId !== balanceId && !sourceIds.includes(resultId)) pushTo(claims, resultId, { event, role: 'result' });
     }
   }
   return claims;

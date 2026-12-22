@@ -116,7 +116,7 @@ describe('validateOcfBook on bad data', () => {
       ...definitions(),
       stock('s', { quantity: 'many' }),
       stockTransfer('x', 's', '50', ['t']),
-      stock('t', { quantity: 50, date: '2021-02-30' }),
+      stock('t', { quantity: 50, date: '2021-02-30', stakeholder_id: 'bob' }),
       option('o'),
       optionExercise('y', 'o', '1e3', ['u']),
       stock('u', { quantity: '', date: 'soon', stock_legend_ids: 'legend', vestings: [null, 7] }),

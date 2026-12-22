@@ -1,9 +1,10 @@
-import { OCF_BOOK_RULES, validateOcfBook, type ValidateOcfBookOptions } from '../../../src';
+import { validateOcfBook } from '../../../src';
 import { buildBook } from '../../../src/validation/book/book';
 import { readRecords } from '../../../src/validation/book/records';
 import { Reporter } from '../../../src/validation/book/report';
 import type { SecurityTimeline } from '../../../src/validation/book/timeline';
 import { formatUnits } from '../../../src/validation/book/units';
+import { findings } from './bookFindings';
 import {
   authorize,
   definitions,
@@ -27,13 +28,6 @@ import {
 
 const D = '2021-01-01';
 const LATER = '2022-01-01';
-
-/** The rules a history breaks on top of the standard definitions, warnings marked by a question mark. */
-function findings(history: OcfJson[], options?: ValidateOcfBookOptions): string[] {
-  return validateOcfBook([...definitions(), ...history], options).violations.map(
-    ({ rule }) => `${rule}${OCF_BOOK_RULES[rule].severity === 'warning' ? '?' : ''}`
-  );
-}
 
 const forward = (id = 'split', fields: OcfJson = {}): OcfJson[] => [
   stockSplit(id, '2', '1', fields),
@@ -116,7 +110,7 @@ describe('splits', () => {
       stock('s'),
       ...forward(),
       stockTransfer('x', 's', '50', ['t'], { date: LATER, balance_security_id: 'b' }),
-      stock('t', { date: LATER, quantity: '50' }),
+      stock('t', { date: LATER, quantity: '50', stakeholder_id: 'bob' }),
     ];
     expect(findings([...history, stock('b', { date: LATER, quantity: '150' })])).toEqual([]);
     expect(findings([...history, stock('b', { date: LATER, quantity: '50' })])).toEqual(['balance_quantity']);
@@ -247,7 +241,7 @@ describe('warrants', () => {
         warrantExercise('y', 'w', ['t'], { date: LATER }),
         stock('t', { date: LATER, quantity: '60' }),
       ])
-    ).toEqual([]);
+    ).toEqual(['warrant_second_exercise?']);
   });
 
   it('may grow by their own terms, but do not shrink', () => {
@@ -261,7 +255,7 @@ describe('warrants', () => {
       findings([
         warrant('w', open),
         tx('TX_WARRANT_TRANSFER', 'x', { security_id: 'w', quantity: '10', resulting_security_ids: ['v'] }),
-        warrant('v', { ...open, date: D }),
+        warrant('v', { ...open, date: D, stakeholder_id: 'bob' }),
       ])
     ).toEqual([]);
   });
@@ -271,9 +265,9 @@ describe('warrants', () => {
       ...definitions(),
       warrant('w'),
       tx('TX_WARRANT_TRANSFER', 'x', { security_id: 'w', quantity: '100', resulting_security_ids: ['v'] }),
-      warrant('v', { date: D, exercise_triggers: [exerciseTrigger('t2')] }),
+      warrant('v', { date: D, stakeholder_id: 'bob', exercise_triggers: [exerciseTrigger('t2')] }),
       warrantExercise('y', 'v', ['s'], { date: LATER }),
-      stock('s', { date: LATER }),
+      stock('s', { date: LATER, stakeholder_id: 'bob' }),
     ]);
     expect(violations).toMatchObject([{ rule: 'unknown_trigger', details: { predecessorSecurityId: 'w' } }]);
   });
@@ -293,14 +287,14 @@ describe('convertibles', () => {
       findings([
         safe('c'),
         convertibleTransfer('x', 'c', '40', ['d']),
-        safe('d', { date: D, investment_amount: usd('40') }),
+        safe('d', { date: D, investment_amount: usd('40'), stakeholder_id: 'bob' }),
       ])
     ).toEqual(['partial_without_balance']);
   });
 
   it('may transfer more than the principal only where interest can accrue', () => {
     const transfer = (from: OcfJson, to: OcfJson) => findings([from, convertibleTransfer('x', 'c', '110', ['d']), to]);
-    const grown = { date: D, investment_amount: usd('110') };
+    const grown = { date: D, investment_amount: usd('110'), stakeholder_id: 'bob' };
     expect(transfer(safe('c'), safe('d', grown))).toEqual(['overdraw']);
     expect(transfer(note('c'), note('d', grown))).toEqual(['quantity_mismatch_uncertain?']);
   });
@@ -310,9 +304,9 @@ describe('convertibles', () => {
       findings([
         safe('c'),
         convertibleTransfer('x', 'c', '9', ['d'], { amount: { amount: '9', currency: 'EUR' } }),
-        safe('d', { date: D, investment_amount: { amount: '7', currency: 'GBP' } }),
+        safe('d', { date: D, investment_amount: { amount: '7', currency: 'GBP' }, stakeholder_id: 'bob' }),
       ])
-    ).toEqual([]);
+    ).toEqual(['convertible_currency_changed?']);
   });
 
   it('may convert together into one certificate, whoever held them and whenever they convert', () => {
@@ -326,7 +320,7 @@ describe('convertibles', () => {
       ]);
     expect(converted('alice', D)).toEqual(['successor_shared?']);
     // Affiliates may hold through one of them.
-    expect(converted('bob', D)).toEqual(['successor_shared?']);
+    expect(converted('bob', D)).toEqual(['successor_shared?', 'output_other_holder?']);
     expect(converted('alice', '2020-12-31')).toEqual(['output_after_event?', 'successor_shared?']);
   });
 

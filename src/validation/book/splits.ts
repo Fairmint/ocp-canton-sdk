@@ -56,10 +56,39 @@ export class ClassSplits {
     return scaled;
   }
 
+  /** How many shares one share before split number `from` has become before split number `to`, as a reduced fraction. */
+  factor(from: number, to: number): Fraction {
+    const prefixes = (this.prefixes ??= this.cumulate());
+    const [start, end] = [prefixes[from], prefixes[to]];
+    if (start === undefined || end === undefined) return [1n, 1n];
+    return reduce(end[0] * start[1], end[1] * start[0]);
+  }
+
+  private prefixes: Fraction[] | undefined;
+
+  private cumulate(): Fraction[] {
+    let product: Fraction = [1n, 1n];
+    const prefixes = [product];
+    for (const { numerator, denominator } of this.splits) {
+      product = reduce(product[0] * numerator, product[1] * denominator);
+      prefixes.push(product);
+    }
+    return prefixes;
+  }
+
   /** The quantity on `to` of a quantity stated on `from`. */
   scaleBetween(units: Units, from: string, to: string): Units {
     return this.scale(units, this.countThrough(from), this.countThrough(to));
   }
+}
+
+/** Numerator and denominator, both positive. */
+export type Fraction = readonly [Units, Units];
+
+function reduce(numerator: Units, denominator: Units): Fraction {
+  let [a, b] = [numerator, denominator];
+  while (b !== 0n) [a, b] = [b, a % b];
+  return [numerator / a, denominator / a];
 }
 
 export const NO_SPLITS = new ClassSplits([], false);

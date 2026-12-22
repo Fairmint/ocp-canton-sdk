@@ -21,7 +21,7 @@ declare const manifest: Awaited<ReturnType<typeof extractCantonOcfManifest>>;
 declare const objects: readonly OcfObject[];
 
 const report: OcfBookReport = validateOcfBook(manifest);
-assertValidOcfBook(objects, { scope: 'partial', strict: true, splitAuthorizationWindowDays: 30 });
+assertValidOcfBook(objects, { scope: 'partial', strict: true, splitAuthorizationWindowDays: 30, asOf: '2025-01-01' });
 
 const acknowledged: OcfBookAcknowledgement = {
   rule: 'partial_without_balance',

@@ -33,3 +33,46 @@ export function dayNumber(date: string): number {
 export function laterDate(a: string, b: string): string {
   return a > b ? a : b;
 }
+
+export type PeriodUnit = 'DAYS' | 'MONTHS' | 'YEARS';
+
+/** The date of a day number. */
+function dateOfDay(day: number): string {
+  // Count from 1 March of year 0 in eras of 400 years, which all have the same number of days.
+  const days = day - 1;
+  const era = Math.floor(days / 146_097);
+  const dayOfEra = days - era * 146_097;
+  const yearOfEra = Math.floor(
+    (dayOfEra - Math.floor(dayOfEra / 1_460) + Math.floor(dayOfEra / 36_524) - Math.floor(dayOfEra / 146_096)) / 365
+  );
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const shifted = Math.floor((5 * dayOfYear + 2) / 153);
+  const month = shifted < 10 ? shifted + 3 : shifted - 9;
+  return dateText(
+    yearOfEra + era * 400 + (month <= 2 ? 1 : 0),
+    month,
+    dayOfYear - Math.floor((153 * shifted + 2) / 5) + 1
+  );
+}
+
+function dateText(year: number, month: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * The date a period after another one. A month without the day gives its last day. `undefined` when the result is not a
+ * date with a four-digit year, which would not sort as text.
+ */
+export function addPeriod(date: string, length: number, unit: PeriodUnit): string | undefined {
+  const start = parts(date);
+  if (start === undefined || !Number.isSafeInteger(length)) return undefined;
+  if (unit === 'DAYS') {
+    // Out of range long before the arithmetic of `dateOfDay` stops being exact.
+    return Math.abs(length) > 4_000_000 ? undefined : parseDate(dateOfDay(dayNumber(date) + length));
+  }
+  const months = start.year * 12 + start.month - 1 + (unit === 'YEARS' ? length * 12 : length);
+  const year = Math.floor(months / 12);
+  if (year < 0 || year > 9999) return undefined;
+  const month = months - year * 12 + 1;
+  return dateText(year, month, Math.min(start.day, daysInMonth(year, month)));
+}

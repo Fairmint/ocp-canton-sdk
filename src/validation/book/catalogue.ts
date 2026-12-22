@@ -135,6 +135,99 @@ export const OCF_BOOK_RULES = {
     'prose',
     'A forward split of a class with a finite authorization has no authorized-shares adjustment near it.'
   ),
+
+  // What successors carry over
+  balance_other_holder: error('prose', 'A balance security belongs to another stakeholder than its source.'),
+  balance_other_class: error('prose', 'A balance security is of another stock class than its source.'),
+  balance_terms_differ: warning('prose', 'A balance security has another type, plan or price than its source.'),
+  balance_without_plan: warning('accounting', 'A balance security has no stock plan although its source has one.'),
+  transfer_other_class: warning('prose', 'A transfer results in a security of another stock class.'),
+  transfer_to_self: warning('prose', 'All results of a transfer belong to the holder who transferred.'),
+  consolidation_mixed_holders: warning('prose', 'A consolidation joins securities of several stakeholders.'),
+  consolidation_mixed_classes: warning('prose', 'A consolidation joins securities of several stock classes.'),
+  successor_vesting_lost: warning(
+    'prose',
+    'Successors without vesting, and so fully vested, hold more shares than had vested in their source.'
+  ),
+
+  // What exercises, releases and stock conversions deliver
+  exercise_output_exceeds: error('accounting', 'Exercises or releases result in more shares than they take.'),
+  exercise_output_less: warning('accounting', 'Option exercises result in fewer shares than they take.'),
+  cash_settled_with_securities: warning('prose', 'A cash-settled appreciation right results in a security.'),
+  output_other_holder: warning('prose', 'A conversion, exercise or release results in a security of another holder.'),
+  output_other_class: warning('prose', 'An exercise or release results in another stock class than the grant is for.'),
+  stock_conversion_ratio: warning(
+    'accounting',
+    'A stock conversion does not result in the shares that the conversion ratio in force gives.'
+  ),
+  stock_conversion_target: warning('prose', 'Stock converts into a class that its conversion rights do not name.'),
+
+  // Warrants
+  warrant_second_exercise: warning('prose', 'A warrant is exercised more than once.'),
+  warrant_results_exceed: warning('accounting', 'Exercises of a warrant result in more shares than it is for.'),
+  warrant_used_after_full_exercise: warning(
+    'accounting',
+    'A warrant is transferred or cancelled after exercises for its whole quantity.'
+  ),
+
+  // Conversion triggers and terms
+  duplicate_trigger_id: error('prose', 'Two triggers of one security share a trigger_id.'),
+  trigger_range_reversed: error('prose', 'An elective conversion range ends before it starts.'),
+  trigger_outside_range: warning('prose', 'A conversion or exercise is dated outside the range of its trigger.'),
+  trigger_date_mismatch: warning('prose', 'An automatic conversion is not dated on the day of its trigger.'),
+  interest_period_reversed: error('prose', 'Interest stops accruing before it starts.'),
+  interest_periods_overlap: warning('prose', 'Two interest periods of one conversion mechanism overlap.'),
+  conversion_ratio_invalid: error(
+    'accounting',
+    'A ratio in a conversion right has a negative part or a zero denominator.'
+  ),
+
+  // Expiration
+  expiration_before_issuance: error('prose', 'A security expires before it is issued.'),
+  exercise_after_expiration: warning('prose', 'A security is exercised after its expiration date.'),
+  exercise_after_termination_window: warning(
+    'prose',
+    'A grant is exercised after the window that its terms give a holder who has left.'
+  ),
+  expired_outstanding: warning('prose', 'A security has expired by the asOf date, but nothing ends it.'),
+
+  // Share numbers
+  share_range_reversed: error('prose', 'A range of share numbers ends before it starts.'),
+  share_range_below_one: error('prose', 'A range of share numbers starts below 1.'),
+  share_range_not_integer: error('prose', 'A share number has a fraction.'),
+  share_ranges_overlap: error('prose', 'Two share-number ranges of one issuance overlap.'),
+  share_ranges_sum: error('accounting', 'The share numbers of an issuance are more or fewer than its shares.'),
+  share_ranges_sum_uncertain: warning(
+    'accounting',
+    'The share numbers of an issuance do not match its quantity, which has a fraction of a share.'
+  ),
+  placeholder_share_range: warning('prose', 'A range of share numbers is 0 to 0, which names no share.'),
+  share_numbers_reused: warning('prose', 'Two outstanding securities of a stock class have the same share number.'),
+  successor_share_numbers: warning('prose', 'A successor has share numbers that its source did not have.'),
+  share_numbers_lost: warning('prose', 'A source has share numbers, but none of its successors has any.'),
+
+  // Currencies
+  convertible_currency_changed: warning('prose', 'A convertible changes its currency in a transfer or cancellation.'),
+  repricing_currency: warning('prose', 'A repricing is in another currency than the price it replaces.'),
+  balance_price_currency: warning('prose', 'A balance security has a price in another currency than its source.'),
+  conversion_price_currency: warning(
+    'prose',
+    "A conversion price is in another currency than the class's price per share."
+  ),
+  book_currency_outlier: warning('accounting', 'One record uses a currency that nothing else in the book uses.'),
+
+  // Dates
+  transaction_after_as_of: warning('prose', 'A transaction is dated after the asOf date.'),
+  before_formation: warning('prose', 'Transactions are dated before the issuer was formed.'),
+  approval_after_transaction: warning('prose', 'A transaction was approved after its own date.'),
+  issued_before_class_approval: warning('prose', 'Stock was issued before the board approved its class.'),
+  repricing_without_price: warning('prose', 'A repricing is of compensation that has no exercise price.'),
+  status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
+  implausible_year: warning('accounting', 'A date is before 1900 or far in the future.'),
+
+  // Fields that contradict each other
+  option_grant_type_conflict: warning('prose', 'An option_grant_type is not what the compensation_type says.'),
+  relationship_conflict: warning('prose', 'A current_relationship is not among the current_relationships.'),
 } as const;
 
 /** The stable id of a book rule. */

@@ -1,8 +1,11 @@
-import { OCF_BOOK_RULES, validateOcfBook, type OcfBookRuleId } from '../../../src';
+import { OCF_BOOK_RULES, validateOcfBook, type OcfBookRuleId, type ValidateOcfBookOptions } from '../../../src';
 import {
   authorize,
+  condition,
   definitions,
+  exerciseTrigger,
   issuer,
+  ON_EVENT,
   option,
   optionCancellation,
   optionExercise,
@@ -20,6 +23,9 @@ import {
   stockTransfer,
   tx,
   usd,
+  vestingEvent,
+  vestingStart,
+  vestingTerms,
   warrant,
 } from './bookFixtures';
 
@@ -29,6 +35,7 @@ interface RuleCase {
   readonly fails: unknown[];
   /** Other rules that the failing book cannot help breaking. */
   readonly also?: readonly OcfBookRuleId[];
+  readonly options?: ValidateOcfBookOptions;
 }
 
 /** A case on top of the standard definitions. */
@@ -86,6 +93,76 @@ const capitalization = (fields: Record<string, unknown>) => ({
 const on = (date: string) => ({ date });
 const bob = { stakeholder_id: 'bob' };
 const D = '2021-01-01';
+const half60 = { date: D, quantity: '60' };
+const half50 = { date: D, quantity: '50' };
+const inClassB = { date: D, stock_class_id: 'b' };
+const eur = (amount: string) => ({ amount, currency: 'EUR' });
+const unvested = { vestings: [{ date: '2025-01-01', amount: '100' }] };
+/** A grant that can be exercised for three months after its holder leaves, and the day that happens. */
+const leaver = (date: string) => [
+  option('o', {
+    termination_exercise_windows: [{ reason: 'VOLUNTARY_OTHER', period: 3, period_type: 'MONTHS' }],
+  }),
+  status('left', 'TERMINATION_VOLUNTARY_OTHER', date),
+];
+const status = (id: string, newStatus: string, date: string) =>
+  tx('CE_STAKEHOLDER_STATUS', id, { stakeholder_id: 'alice', new_status: newStatus, date });
+
+const appreciation = { compensation_type: 'CSAR', exercise_price: undefined, base_price: usd('1') };
+const preferredLot = () => [
+  stockClass('preferred', { class_type: 'PREFERRED', conversion_rights: [ratioRight('common')] }),
+  stock('p', { stock_class_id: 'preferred' }),
+];
+const convertStock = (id: string, from: string, quantity: string, to: string[]) =>
+  tx('TX_STOCK_CONVERSION', id, { security_id: from, quantity_converted: quantity, resulting_security_ids: to });
+const exerciseWarrant = (id: string, from: string, to: string[]) =>
+  tx('TX_WARRANT_EXERCISE', id, { security_id: from, trigger_id: 't1', resulting_security_ids: to });
+const cancelWarrant = (id: string, from: string, quantity: string, fields: Record<string, unknown>) =>
+  tx('TX_WARRANT_CANCELLATION', id, { security_id: from, quantity, reason_text: 'Lapsed', ...fields });
+const inRange = (start: string, end: string) => ({
+  ...exerciseTrigger('t1'),
+  type: 'ELECTIVE_IN_RANGE',
+  start_date: start,
+  end_date: end,
+});
+const onDate = (date: string) => ({ ...safeTrigger('c1'), type: 'AUTOMATIC_ON_DATE', trigger_date: date });
+/** A convertible note with these interest periods. */
+const note = (...periods: Array<[start: string, end?: string]>) => {
+  const mechanism = {
+    type: 'CONVERTIBLE_NOTE_CONVERSION',
+    interest_rates: periods.map(([start, end]) => ({
+      rate: '0.05',
+      accrual_start_date: start,
+      ...(end === undefined ? {} : { accrual_end_date: end }),
+    })),
+    day_count_convention: 'ACTUAL_365',
+    interest_payout: 'DEFERRED',
+    interest_accrual_period: 'ANNUAL',
+    compounding_type: 'SIMPLE',
+  };
+  const trigger = safeTrigger('c1');
+  return safe('c', {
+    convertible_type: 'NOTE',
+    conversion_triggers: [
+      { ...trigger, conversion_right: { type: 'CONVERTIBLE_CONVERSION_RIGHT', conversion_mechanism: mechanism } },
+    ],
+  });
+};
+const transferSafe = (id: string, from: string, amount: Record<string, unknown>, to: string[]) =>
+  tx('TX_CONVERTIBLE_TRANSFER', id, { security_id: from, amount, resulting_security_ids: to });
+const reprice = (id: string, from: string, price: Record<string, unknown>) =>
+  tx('TX_EQUITY_COMPENSATION_REPRICING', id, { security_id: from, new_exercise_price: price });
+const numbers = (...ranges: Array<[start: number, end: number]>) => ({
+  share_numbers_issued: ranges.map(([start, end]) => ({
+    starting_share_number: `${start}`,
+    ending_share_number: `${end}`,
+  })),
+});
+/** Ten priced lots, of which the last is in the given currency. */
+const pricedLots = (currency: string) =>
+  Array.from({ length: 10 }, (_, index) =>
+    stock(`s${index}`, { share_price: { amount: '1', currency: index === 9 ? currency : 'USD' } })
+  );
 
 const CASES: Record<OcfBookRuleId, RuleCase> = {
   unreadable_object: book([], [42]),
@@ -112,7 +189,7 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   missing_stock_class: book([stock('s')], [stock('s', { stock_class_id: 'ghost' })]),
   missing_stock_plan: book([option('o')], [option('o', { stock_plan_id: 'ghost' })]),
   missing_vesting_terms: book(
-    [option('o', { vesting_terms_id: 'terms' })],
+    [option('o', { vesting_terms_id: 'terms' }), vestingStart('v', 'o')],
     [option('o', { vesting_terms_id: 'ghost' })]
   ),
   ignored_vesting_terms_missing: book(
@@ -128,8 +205,8 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [safe('c', { conversion_triggers: [safeTrigger('c1', 'ghost')] })]
   ),
   issuer_mismatch: book(
-    [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '5' })],
-    [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'other', new_shares_authorized: '5' })]
+    [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '10000000' })],
+    [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'other', new_shares_authorized: '10000000' })]
   ),
   plan_excludes_class: book(
     [
@@ -264,18 +341,16 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), accept('a', 's', on('2019-12-31'))]
   ),
   vesting_event_before_issuance: book(
+    [option('o', { vesting_terms_id: 'terms' }), vestingStart('v', 'o', on('2019-06-01'))],
     [
-      option('o', { vesting_terms_id: 'terms' }),
-      tx('TX_VESTING_START', 'v', { security_id: 'o', vesting_condition_id: 'start', date: '2019-06-01' }),
-    ],
-    [
-      option('o', { vesting_terms_id: 'terms' }),
-      tx('TX_VESTING_EVENT', 'v', { security_id: 'o', vesting_condition_id: 'start', date: '2019-06-01' }),
+      vestingTerms('milestone', [condition('launch', ON_EVENT, [])]),
+      option('o', { vesting_terms_id: 'milestone' }),
+      vestingEvent('v', 'o', 'launch', on('2019-06-01')),
     ]
   ),
   output_before_event: book(
-    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on(D))],
-    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on('2020-12-31'))]
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: '2020-12-31' })]
   ),
   output_after_event: book(
     // Released shares may arrive up to the settlement date.
@@ -346,7 +421,7 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   ),
   retraction_with_live_outputs: book(
     [stock('s'), stockRetraction('x', 's')],
-    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on(D)), stockRetraction('y', 't')]
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D }), stockRetraction('y', 't')]
   ),
 
   negative_quantity: book([stock('s', { quantity: '+1' })], [stock('s', { quantity: '-1' })]),
@@ -384,14 +459,14 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [
       stock('s'),
       stockTransfer('x', 's', '100', ['t', 'u']),
-      stock('t', { date: D, quantity: '30' }),
-      stock('u', { date: D, quantity: '70' }),
+      stock('t', { ...bob, date: D, quantity: '30' }),
+      stock('u', { ...bob, date: D, quantity: '70' }),
     ],
     [
       stock('s'),
       stockTransfer('x', 's', '100', ['t', 'u']),
-      stock('t', { date: D, quantity: '30' }),
-      stock('u', { date: D, quantity: '71' }),
+      stock('t', { ...bob, date: D, quantity: '30' }),
+      stock('u', { ...bob, date: D, quantity: '71' }),
     ]
   ),
   consolidation_sum: book(
@@ -418,21 +493,22 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   ),
 
   successor_is_source: book(
-    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on(D))],
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
     [stock('s'), stockTransfer('x', 's', '100', ['s'])]
   ),
   balance_also_result: book(
     [
       stock('s'),
       stockTransfer('x', 's', '50', ['t'], { balance_security_id: 'b' }),
-      stock('t', { date: D, quantity: '50' }),
+      stock('t', { ...bob, date: D, quantity: '50' }),
       stock('b', { date: D, quantity: '50', custom_id: 'CS-b' }),
     ],
     [
       stock('s'),
       stockTransfer('x', 's', '50', ['t'], { balance_security_id: 't' }),
-      stock('t', { date: D, quantity: '50' }),
-    ]
+      stock('t', { ...bob, date: D, quantity: '50' }),
+    ],
+    ['balance_other_holder']
   ),
   successor_claimed_twice: book(
     [
@@ -493,10 +569,258 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stockSplit('x', '2', '1'), authorize('a', '20000000', on('2021-03-31'))],
     [stockSplit('x', '2', '1'), authorize('a', '20000000', on('2021-06-01'))]
   ),
+
+  balance_other_holder: book(
+    [stock('s'), stockCancellation('x', 's', '40', { balance_security_id: 'b' }), stock('b', half60)],
+    [stock('s'), stockCancellation('x', 's', '40', { balance_security_id: 'b' }), stock('b', { ...bob, ...half60 })]
+  ),
+  balance_other_class: book(
+    [stock('s'), stockCancellation('x', 's', '40', { balance_security_id: 'b' }), stock('b', half60)],
+    [
+      stockClass('b'),
+      stock('s'),
+      stockCancellation('x', 's', '40', { balance_security_id: 'b' }),
+      stock('b', { ...half60, stock_class_id: 'b' }),
+    ]
+  ),
+  balance_terms_differ: book(
+    [option('o'), optionCancellation('x', 'o', '40', { balance_security_id: 'b' }), option('b', half60)],
+    [
+      option('o'),
+      optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+      option('b', { ...half60, compensation_type: 'OPTION_ISO' }),
+    ]
+  ),
+  balance_without_plan: book(
+    [option('o'), optionCancellation('x', 'o', '40', { balance_security_id: 'b' }), option('b', half60)],
+    [
+      option('o'),
+      optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+      option('b', { ...half60, stock_plan_id: undefined }),
+    ]
+  ),
+  transfer_other_class: book(
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
+    [stockClass('b'), stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, ...inClassB })]
+  ),
+  transfer_to_self: book(
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on(D))]
+  ),
+  consolidation_mixed_holders: book(
+    [stock('s'), stock('t'), consolidate('x', ['s', 't'], 'u'), stock('u', { date: D, quantity: '200' })],
+    [stock('s'), stock('t', bob), consolidate('x', ['s', 't'], 'u'), stock('u', { date: D, quantity: '200' })]
+  ),
+  consolidation_mixed_classes: book(
+    [stock('s'), stock('t'), consolidate('x', ['s', 't'], 'u'), stock('u', { date: D, quantity: '200' })],
+    [
+      stockClass('b'),
+      stock('s'),
+      stock('t', { stock_class_id: 'b' }),
+      consolidate('x', ['s', 't'], 'u'),
+      stock('u', { date: D, quantity: '200' }),
+    ]
+  ),
+  successor_vesting_lost: book(
+    [stock('s', unvested), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D, ...unvested })],
+    [stock('s', unvested), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })]
+  ),
+
+  exercise_output_exceeds: book(
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', { date: D, quantity: '101' })]
+  ),
+  exercise_output_less: book(
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', { date: D, quantity: '99' })]
+  ),
+  cash_settled_with_securities: book(
+    [option('o', appreciation), optionExercise('x', 'o', '100', [])],
+    [option('o', appreciation), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))]
+  ),
+  output_other_holder: book(
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', { ...bob, date: D })]
+  ),
+  output_other_class: book(
+    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [stockClass('b'), option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', inClassB)]
+  ),
+  stock_conversion_ratio: book(
+    [...preferredLot(), convertStock('x', 'p', '100', ['s']), stock('s', on(D))],
+    [...preferredLot(), convertStock('x', 'p', '100', ['s']), stock('s', { date: D, quantity: '200' })]
+  ),
+  stock_conversion_target: book(
+    [...preferredLot(), convertStock('x', 'p', '100', ['s']), stock('s', on(D))],
+    [stockClass('b'), ...preferredLot(), convertStock('x', 'p', '100', ['s']), stock('s', inClassB)]
+  ),
+
+  warrant_second_exercise: book(
+    [warrant('w'), exerciseWarrant('x', 'w', ['s', 't']), stock('s', half50), stock('t', half50)],
+    [
+      warrant('w'),
+      exerciseWarrant('x', 'w', ['s']),
+      stock('s', half50),
+      { ...exerciseWarrant('y', 'w', ['t']), date: '2021-01-02' },
+      stock('t', { ...half50, date: '2021-01-02' }),
+    ]
+  ),
+  warrant_results_exceed: book(
+    [warrant('w'), exerciseWarrant('x', 'w', ['s']), stock('s', on(D))],
+    [warrant('w'), exerciseWarrant('x', 'w', ['s']), stock('s', { date: D, quantity: '101' })]
+  ),
+  warrant_used_after_full_exercise: book(
+    [
+      warrant('w'),
+      exerciseWarrant('x', 'w', ['s']),
+      stock('s', half50),
+      cancelWarrant('y', 'w', '50', on('2021-01-02')),
+    ],
+    [warrant('w'), exerciseWarrant('x', 'w', ['s']), stock('s', on(D)), cancelWarrant('y', 'w', '50', on('2021-01-02'))]
+  ),
+
+  duplicate_trigger_id: book(
+    [warrant('w', { exercise_triggers: [exerciseTrigger('t1'), exerciseTrigger('t2')] })],
+    [warrant('w', { exercise_triggers: [exerciseTrigger('t1'), exerciseTrigger('t1')] })]
+  ),
+  trigger_range_reversed: book(
+    [warrant('w', { exercise_triggers: [inRange('2020-06-01', '2020-06-01')] })],
+    [warrant('w', { exercise_triggers: [inRange('2020-06-02', '2020-06-01')] })]
+  ),
+  trigger_outside_range: book(
+    [
+      warrant('w', { exercise_triggers: [inRange('2020-06-01', D)] }),
+      exerciseWarrant('x', 'w', ['s']),
+      stock('s', on(D)),
+    ],
+    [
+      warrant('w', { exercise_triggers: [inRange('2020-06-01', '2020-12-31')] }),
+      exerciseWarrant('x', 'w', ['s']),
+      stock('s', on(D)),
+    ]
+  ),
+  trigger_date_mismatch: book(
+    [safe('c', { conversion_triggers: [onDate(D)] }), convert('x', 'c', ['s']), stock('s', on(D))],
+    [safe('c', { conversion_triggers: [onDate('2021-01-02')] }), convert('x', 'c', ['s']), stock('s', on(D))]
+  ),
+  interest_period_reversed: book([note(['2020-01-01', '2020-01-01'])], [note(['2020-01-02', '2020-01-01'])]),
+  interest_periods_overlap: book(
+    // The first period has no end, so it lasts until the next one begins.
+    [note(['2020-01-01'], ['2021-01-01', '2021-12-31'], ['2022-01-01'])],
+    [note(['2020-01-01', '2021-01-01'], ['2021-01-01', '2021-12-31'])]
+  ),
+  conversion_ratio_invalid: book(
+    [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '0', denominator: '1' })] })],
+    [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '1', denominator: '0' })] })]
+  ),
+
+  expiration_before_issuance: book(
+    [option('o', { expiration_date: '2020-01-01' })],
+    [option('o', { expiration_date: '2019-12-31' })]
+  ),
+  exercise_after_expiration: book(
+    [option('o', { expiration_date: D }), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [option('o', { expiration_date: '2020-12-31' }), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))]
+  ),
+  exercise_after_termination_window: book(
+    [...leaver('2020-10-01'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
+    [...leaver('2020-09-30'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))]
+  ),
+  expired_outstanding: {
+    ...book([option('o', { expiration_date: D })], [option('o', { expiration_date: '2020-12-31' })]),
+    options: { asOf: D },
+  },
+
+  share_range_reversed: book([stock('s', numbers([1, 100]))], [stock('s', numbers([100, 1]))]),
+  share_range_below_one: book([stock('s', numbers([1, 100]))], [stock('s', numbers([0, 99]))]),
+  share_range_not_integer: book([stock('s', numbers([1, 100]))], [stock('s', numbers([0.5, 99.5]))]),
+  share_ranges_overlap: book([stock('s', numbers([1, 50], [51, 100]))], [stock('s', numbers([1, 50], [50, 99]))]),
+  share_ranges_sum: book([stock('s', numbers([1, 50], [101, 150]))], [stock('s', numbers([1, 101]))]),
+  share_ranges_sum_uncertain: book(
+    // The last certificate of a fractional holding covers the fraction.
+    [stock('s', { ...numbers([1, 101]), quantity: '100.5' })],
+    [stock('s', { ...numbers([1, 102]), quantity: '100.5' })]
+  ),
+  placeholder_share_range: book([stock('s', numbers([1, 100]))], [stock('s', numbers([0, 0]))]),
+  share_numbers_reused: book(
+    [stock('s', numbers([1, 100])), stock('t', numbers([101, 200]))],
+    [stock('s', numbers([1, 100])), stock('t', numbers([100, 199]))]
+  ),
+  successor_share_numbers: book(
+    [
+      stock('s', numbers([1, 100])),
+      stockTransfer('x', 's', '100', ['t']),
+      stock('t', { ...bob, date: D, ...numbers([1, 100]) }),
+    ],
+    [
+      stock('s', numbers([1, 100])),
+      stockTransfer('x', 's', '100', ['t']),
+      stock('t', { ...bob, date: D, ...numbers([2, 101]) }),
+    ]
+  ),
+  share_numbers_lost: book(
+    [
+      stock('s', numbers([1, 100])),
+      stockTransfer('x', 's', '100', ['t']),
+      stock('t', { ...bob, date: D, ...numbers([1, 100]) }),
+    ],
+    [stock('s', numbers([1, 100])), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })]
+  ),
+
+  convertible_currency_changed: book(
+    [safe('c'), transferSafe('x', 'c', usd('100'), ['d']), safe('d', { ...bob, date: D })],
+    [safe('c'), transferSafe('x', 'c', eur('90'), ['d']), safe('d', { ...bob, date: D, investment_amount: eur('90') })]
+  ),
+  repricing_currency: book([option('o'), reprice('x', 'o', usd('2'))], [option('o'), reprice('x', 'o', eur('2'))]),
+  balance_price_currency: book(
+    [stock('s'), stockCancellation('x', 's', '40', { balance_security_id: 'b' }), stock('b', half60)],
+    [
+      stock('s'),
+      stockCancellation('x', 's', '40', { balance_security_id: 'b' }),
+      stock('b', { ...half60, share_price: eur('1') }),
+    ]
+  ),
+  conversion_price_currency: book(
+    [stockClass('preferred', { conversion_rights: [ratioRight('common')], price_per_share: usd('1') })],
+    [stockClass('preferred', { conversion_rights: [ratioRight('common')], price_per_share: eur('1') })]
+  ),
+  book_currency_outlier: book(pricedLots('USD'), pricedLots('EUR')),
+
+  transaction_after_as_of: { ...book([stock('s', on(D))], [stock('s', on('2021-01-02'))]), options: { asOf: D } },
+  before_formation: book([stock('s', on('2015-01-01'))], [stock('s', on('2014-12-31'))]),
+  approval_after_transaction: book(
+    [stock('s', { board_approval_date: '2020-01-01' })],
+    [stock('s', { board_approval_date: '2020-01-02' })]
+  ),
+  issued_before_class_approval: book(
+    [stockClass('b', { board_approval_date: '2020-01-01' }), stock('s', { stock_class_id: 'b' })],
+    [stockClass('b', { board_approval_date: '2020-01-02' }), stock('s', { stock_class_id: 'b' })]
+  ),
+  repricing_without_price: book(
+    [option('o'), reprice('x', 'o', usd('2'))],
+    [option('o', { compensation_type: 'RSU', exercise_price: undefined }), reprice('x', 'o', usd('2'))]
+  ),
+  status_unchanged: book(
+    [status('a', 'LEAVE_OF_ABSENCE', D), status('b', 'ACTIVE', '2021-02-01')],
+    [status('a', 'ACTIVE', D), status('b', 'ACTIVE', '2021-02-01')]
+  ),
+  implausible_year: book(
+    [option('o', { expiration_date: '2200-12-31' })],
+    [option('o', { expiration_date: '2201-01-01' })]
+  ),
+
+  option_grant_type_conflict: book(
+    [option('o', { option_grant_type: 'NSO' })],
+    [option('o', { option_grant_type: 'ISO' })]
+  ),
+  relationship_conflict: book(
+    [stakeholder('carol', { current_relationship: 'ADVISOR', current_relationships: ['ADVISOR', 'INVESTOR'] })],
+    [stakeholder('carol', { current_relationship: 'ADVISOR', current_relationships: ['INVESTOR'] })]
+  ),
 };
 
-const rulesFound = (input: unknown[]): string[] => [
-  ...new Set(validateOcfBook(input).violations.map(({ rule }) => rule)),
+const rulesFound = (input: unknown[], options?: ValidateOcfBookOptions): string[] => [
+  ...new Set(validateOcfBook(input, options).violations.map(({ rule }) => rule)),
 ];
 
 describe('OCF_BOOK_RULES', () => {
@@ -505,19 +829,19 @@ describe('OCF_BOOK_RULES', () => {
     expect(description).toMatch(/^[A-Z].*\.$/);
   });
 
-  describe.each(Object.entries(CASES))('%s', (rule, { passes, fails, also = [] }) => {
+  describe.each(Object.entries(CASES))('%s', (rule, { passes, fails, also = [], options }) => {
     it('accepts a sound book', () => {
-      expect(validateOcfBook(passes).violations).toEqual([]);
+      expect(validateOcfBook(passes, options).violations).toEqual([]);
     });
 
     it('reports a broken one', () => {
-      expect(rulesFound(fails).sort()).toEqual([rule, ...also].sort());
+      expect(rulesFound(fails, options).sort()).toEqual([rule, ...also].sort());
     });
   });
 
   it('gives a violation the severity and basis of its rule', () => {
-    for (const { fails } of Object.values(CASES)) {
-      const report = validateOcfBook(fails);
+    for (const { fails, options } of Object.values(CASES)) {
+      const report = validateOcfBook(fails, options);
       for (const { rule, severity, basis } of report.violations) {
         expect({ severity, basis }).toEqual({
           severity: OCF_BOOK_RULES[rule].severity,

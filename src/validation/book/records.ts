@@ -55,6 +55,22 @@ export function unitsOf(data: JsonObject, field: string): Units | undefined {
   return parseUnits(data[field]);
 }
 
+/** Visits every nested object with the field it came from, without recursion: input may be nested to any depth. */
+export function forEachObject(data: JsonObject, visit: (object: JsonObject, field: string) => void): void {
+  const pending: Array<{ value: unknown; field: string }> = [{ value: data, field: '' }];
+  for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
+    const { value, field } = entry;
+    if (Array.isArray(value)) {
+      for (const item of value) if (typeof item === 'object') pending.push({ value: item, field });
+    } else if (isJsonObject(value)) {
+      visit(value, field);
+      for (const [name, item] of Object.entries(value)) {
+        if (typeof item === 'object') pending.push({ value: item, field: name });
+      }
+    }
+  }
+}
+
 const MANIFEST_LISTS = [
   'stakeholders',
   'stockClasses',

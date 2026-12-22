@@ -1,0 +1,116 @@
+import type { Book } from '../book';
+import { compareText, groupBy } from '../collections';
+import { addPeriod, parseDate } from '../dates';
+import { objectsOf, textOf, type BookRecord } from '../records';
+import type { Reporter } from '../report';
+import type { SecurityStep, SecurityTimeline } from '../timeline';
+import type { ValidateOcfBookOptions } from '../types';
+import { formatUnits } from '../units';
+
+/** Expiration dates and the windows for exercises after a termination. */
+export function checkExpirations(book: Book, report: Reporter, options: ValidateOcfBookOptions): void {
+  const statuses = groupBy(
+    book.ofType('CE_STAKEHOLDER_STATUS').filter(({ date }) => date !== undefined),
+    ({ data }) => textOf(data, 'stakeholder_id')
+  );
+  for (const changes of statuses.values()) changes.sort((a, b) => compareText(a.date ?? '', b.date ?? ''));
+
+  for (const security of book.securities.values()) {
+    const { data } = security.issuance;
+    const expiresOn = parseDate(data.expiration_date) ?? parseDate(data.warrant_expiration_date);
+    const exercises = security.steps.filter(({ event }) => event.action === 'exercise');
+    if (expiresOn !== undefined) {
+      checkExpiration(security, expiresOn, exercises, book, report);
+      if (options.asOf !== undefined && book.full) checkExpired(security, expiresOn, options.asOf, report);
+    }
+    if (security.family === 'equity_compensation' && exercises.length > 0) {
+      const changes = statuses.get(security.stakeholderId ?? '') ?? [];
+      if (changes.length > 0) checkTerminationWindows(security, exercises, changes, report);
+    }
+  }
+}
+
+function checkExpiration(
+  { securityId, issuance }: SecurityTimeline,
+  expiresOn: string,
+  exercises: readonly SecurityStep[],
+  book: Book,
+  report: Reporter
+): void {
+  // A balance or transferred security keeps the date of its source, even when that has passed.
+  if (issuance.date !== undefined && expiresOn < issuance.date && !book.claims.has(securityId)) {
+    report.add('expiration_before_issuance', {
+      record: issuance,
+      message: `${issuance.subject} is issued on ${issuance.date}, but expires on ${expiresOn}`,
+      securityIds: [securityId],
+      details: { expirationDate: expiresOn },
+    });
+  }
+  for (const { event } of exercises) {
+    const { record } = event;
+    if (record.date === undefined || record.date <= expiresOn) continue;
+    // OCF has no event that extends a term, so a truthful extension looks exactly like this.
+    report.add('exercise_after_expiration', {
+      record,
+      message: `${record.subject} exercises ${securityId} on ${record.date}, after it expired on ${expiresOn}`,
+      securityIds: [securityId],
+      details: { expirationDate: expiresOn },
+    });
+  }
+}
+
+function checkExpired(security: SecurityTimeline, expiresOn: string, asOf: string, report: Reporter): void {
+  const { family, securityId, issuance, issuedOn, steps } = security;
+  if (expiresOn >= asOf || issuedOn > asOf) return;
+  const held = security.quantityOn(asOf);
+  // Nobody can tell whether an exercised warrant has a remainder.
+  if (held === 0n || (family === 'warrant' && steps.some(({ event }) => event.action === 'exercise'))) return;
+  report.add('expired_outstanding', {
+    record: issuance,
+    message: `${securityId} expired on ${expiresOn}, but ${held === undefined ? 'nothing' : `${formatUnits(held)} of it is outstanding: no event`} ends it`,
+    securityIds: [securityId],
+    details: { expirationDate: expiresOn, asOf, ...(held === undefined ? {} : { outstanding: formatUnits(held) }) },
+  });
+}
+
+const PERIOD_UNITS = ['DAYS', 'MONTHS', 'YEARS'] as const;
+
+function checkTerminationWindows(
+  { securityId, issuance }: SecurityTimeline,
+  exercises: readonly SecurityStep[],
+  changes: readonly BookRecord[],
+  report: Reporter
+): void {
+  const windows = objectsOf(issuance.data, 'termination_exercise_windows');
+  if (windows.length === 0) return;
+  for (const { event } of exercises) {
+    const { record } = event;
+    const { date } = record;
+    if (date === undefined) continue;
+    // The status in force: a holder who came back has no window running.
+    const change = changes.filter((candidate) => (candidate.date ?? '') <= date).pop();
+    const status = textOf(change?.data ?? {}, 'new_status');
+    if (change?.date === undefined || status === undefined) continue;
+    const terminatedOn = change.date;
+
+    let closesOn: string | undefined;
+    for (const window of windows) {
+      if (`TERMINATION_${textOf(window, 'reason')}` !== status) continue;
+      const unit = PERIOD_UNITS.find((candidate) => candidate === window.period_type);
+      const end = unit === undefined ? undefined : addPeriod(terminatedOn, Number(window.period), unit);
+      // An unreadable or endless window never closes. Several windows for one reason leave the longest.
+      if (end === undefined) {
+        closesOn = undefined;
+        break;
+      }
+      if (closesOn === undefined || end > closesOn) closesOn = end;
+    }
+    if (closesOn === undefined || date <= closesOn) continue;
+    report.add('exercise_after_termination_window', {
+      record,
+      message: `${record.subject} exercises ${securityId} on ${date}, but its holder left on ${terminatedOn} and could do so until ${closesOn}`,
+      securityIds: [securityId],
+      details: { status, terminatedOn, closesOn },
+    });
+  }
+}

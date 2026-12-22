@@ -1,14 +1,23 @@
 import type { Book } from '../book';
 import type { Reporter } from '../report';
 import type { ValidateOcfBookOptions } from '../types';
+import { checkCurrencies } from './currencies';
+import { checkDateSanity } from './dateSanity';
 import { checkDefinitionReferences } from './definitionReferences';
+import { checkDerivedOutputs } from './derivedOutputs';
+import { checkExpirations } from './expirations';
+import { checkFieldConflicts } from './fieldConflicts';
 import { checkIdentity } from './identity';
 import { checkLifecycle } from './lifecycle';
 import { checkObjectReferences } from './objectReferences';
 import { checkQuantities } from './quantities';
 import { checkSecurityReferences } from './securityReferences';
+import { checkShareNumbers } from './shareNumbers';
 import { checkSplits } from './splits';
 import { checkSuccessors } from './successors';
+import { checkSuccessorTerms } from './successorTerms';
+import { checkTriggers } from './triggers';
+import { checkWarrants } from './warrants';
 
 /** One family of rules. It reads the book, reports what it finds and changes nothing. */
 export type RuleGroup = (book: Book, report: Reporter, options: ValidateOcfBookOptions) => void;
@@ -22,8 +31,17 @@ export const RULE_GROUPS: readonly RuleGroup[] = [
   checkQuantities,
   checkLifecycle,
   checkSuccessors,
+  checkSuccessorTerms,
+  checkDerivedOutputs,
+  checkWarrants,
   checkDefinitionReferences,
   checkSecurityReferences,
   checkObjectReferences,
+  checkTriggers,
   checkSplits,
+  checkExpirations,
+  checkShareNumbers,
+  checkCurrencies,
+  checkDateSanity,
+  checkFieldConflicts,
 ];

@@ -71,7 +71,8 @@ export type OcfBookInput = OcfBookManifest | Iterable<unknown>;
 export interface ValidateOcfBookOptions {
   /**
    * `partial` says that the input is only part of a book (one batch, for example): a missing issuer and references to
-   * objects outside the input are then not reported. Defaults to `full`.
+   * objects outside the input are then not reported, and rules that need the whole history, such as those on authorized
+   * shares and plan pools, are left out. Defaults to `full`.
    */
   readonly scope?: 'full' | 'partial';
   /** Warnings fail the book too. Defaults to `false`. */
@@ -83,6 +84,11 @@ export interface ValidateOcfBookOptions {
    * `split_without_authorized_adjustment` is reported. Defaults to 90.
    */
   readonly splitAuthorizationWindowDays?: number;
+  /**
+   * The day the book claims to describe, as `YYYY-MM-DD` (an OCF manifest's `as_of`). The validator reads no clock, so
+   * `transaction_after_as_of` and `expired_outstanding` are only checked when it is given.
+   */
+  readonly asOf?: string;
 }
 
 export interface OcfBookCounts {
