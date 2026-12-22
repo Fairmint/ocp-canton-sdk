@@ -1,6 +1,6 @@
 import { validateOcfBook } from '../../../src';
 import type { OcfJson } from './bookFixtures';
-import { Random, randomBook, withMistake, type Mistake } from './randomBook';
+import { Random, randomBook, renamed, shuffled, withMistake, type Mistake } from './randomBook';
 
 const SEEDS = Array.from({ length: 150 }, (_, index) => index + 1);
 const KINDS = [
@@ -14,6 +14,27 @@ describe('books made at random', () => {
   it.each(KINDS)('have no error when they are legal: %o', (options) => {
     const errors = SEEDS.flatMap((seed) =>
       validateOcfBook(randomBook(seed, options))
+        .violations.filter(({ severity }) => severity === 'error')
+        .map(({ message }) => `${seed}: ${message}`)
+    );
+    expect(errors).toEqual([]);
+  });
+
+  const MISTAKES: readonly Mistake[] = ['wrong balance', 'over-draw', 'over-authorized'];
+
+  it.each(KINDS)('have the same report in any order, legal or not: %o', (options) => {
+    for (const seed of SEEDS) {
+      const random = new Random(seed);
+      const legal = randomBook(seed, options);
+      for (const book of [legal, ...MISTAKES.flatMap((mistake) => [withMistake(legal, mistake, random) ?? []])]) {
+        expect(validateOcfBook(shuffled(book, random))).toEqual(validateOcfBook(book));
+      }
+    }
+  });
+
+  it.each(KINDS)('have no error when the ids give another order within each day: %o', (options) => {
+    const errors = SEEDS.flatMap((seed) =>
+      validateOcfBook(renamed(randomBook(seed, options), new Random(seed)))
         .violations.filter(({ severity }) => severity === 'error')
         .map(({ message }) => `${seed}: ${message}`)
     );

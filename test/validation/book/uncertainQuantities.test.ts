@@ -7,8 +7,10 @@ import {
   option,
   optionCancellation,
   optionExercise,
+  ratioRight,
   stock,
   stockCancellation,
+  stockClass,
   stockSplit,
   stockTransfer,
   tx,
@@ -409,5 +411,303 @@ describe('a quantity that a split rounded', () => {
       ]);
     expect(history('4')).toEqual(['split_rounding?', 'output_after_event?']);
     expect(history('20')).toEqual(['balance_quantity', 'output_after_event?']);
+  });
+});
+
+describe('performance units after a release', () => {
+  const after = (cancelled: string, balance?: string, splits: OcfJson[] = []) =>
+    findings([
+      option('o', unit),
+      release('r', 'o', '1', 's'),
+      stock('s', { date: D, quantity: '1' }),
+      ...splits,
+      optionCancellation('x', 'o', cancelled, { date: LATER, balance_security_id: balance && 'b' }),
+      ...(balance === undefined ? [] : [option('b', { ...unit, date: LATER, quantity: balance })]),
+    ]);
+
+  it('are never more than were granted', () => {
+    expect(after('100')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(after('10', '90')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(after('101')).toEqual(['overdraw']);
+    expect(after('10000')).toEqual(['overdraw']);
+    expect(after('10', '91')).toEqual(['balance_quantity']);
+    expect(after('10', '5000')).toEqual(['balance_quantity']);
+  });
+
+  it('are as many more as a split makes them', () => {
+    const splits = split(2, '2021-06-01');
+    expect(after('200', undefined, splits)).toEqual(['quantity_mismatch_uncertain?']);
+    expect(after('10', '190', splits)).toEqual(['quantity_mismatch_uncertain?']);
+    expect(after('201', undefined, splits)).toEqual(['overdraw']);
+    expect(after('10', '191', splits)).toEqual(['balance_quantity']);
+  });
+});
+
+describe('results that are dated after their event', () => {
+  const sp = split(10, '2021-01-10');
+  const reissued = (results: Array<[quantity: string, date: string]>) =>
+    findings([
+      stock('s'),
+      tx('TX_STOCK_REISSUANCE', 'x', { security_id: 's', resulting_security_ids: results.map((_, i) => `t${i}`) }),
+      ...sp,
+      ...results.map(([quantity, date], i) => stock(`t${i}`, { date, quantity })),
+    ]);
+  const LATE = 'output_after_event?';
+
+  it('are in the units of their own date for a reissuance', () => {
+    for (const date of ['2021-01-10', '2021-01-20']) {
+      expect(reissued([['1000', date]])).toEqual([LATE]);
+      expect(reissued([['100', date]])).toEqual(['split_units_ambiguous?', LATE]);
+      for (const wrong of ['101', '999', '1001', '10000']) {
+        expect(reissued([[wrong, date]])).toEqual(['reissuance_sum', LATE]);
+      }
+    }
+    expect(reissued([['1000', D]])).toEqual(['reissuance_sum']);
+  });
+
+  it('may be from both sides of a split', () => {
+    const history = (first: string, second: string) =>
+      reissued([
+        [first, D],
+        [second, '2021-01-20'],
+      ]);
+    expect(history('40', '600')).toEqual([LATE]);
+    expect(history('40', '60')).toEqual(['split_units_ambiguous?', LATE]);
+    for (const wrong of ['601', '61', '65']) expect(history('40', wrong)).toEqual(['reissuance_sum', LATE]);
+    expect(history('40', '5')).toEqual(['reissuance_sum', LATE]);
+    expect(history('40', '6000')).toEqual(['reissuance_sum', LATE]);
+    const sold = (first: string, second: string) =>
+      findings([
+        stock('s'),
+        stockTransfer('x', 's', '100', ['t', 'u']),
+        ...sp,
+        stock('t', { date: D, quantity: first, stakeholder_id: 'bob' }),
+        stock('u', { date: '2021-01-20', quantity: second, stakeholder_id: 'bob' }),
+      ]);
+    expect(sold('40', '600')).toEqual([LATE]);
+    expect(sold('40', '60')).toEqual(['split_units_ambiguous?', LATE]);
+    expect(sold('40', '6000')).toEqual(['transfer_results', LATE]);
+  });
+
+  it('may be from both sides of a split of their own day', () => {
+    // Of 1,000: 40 from before the split, and 600 from after it.
+    const history = (second: string) =>
+      reissued([
+        ['40', '2021-01-10'],
+        [second, '2021-01-10'],
+      ]);
+    expect(history('960')).toEqual([LATE]);
+    expect(history('600')).toEqual(['split_units_ambiguous?', LATE]);
+    expect(history('601')).toEqual(['reissuance_sum', LATE]);
+    // With too many mixes to try, only the least and the most are certain.
+    const many = (least: number) =>
+      reissued(Array.from({ length: 12 }, (_, index) => [`${least * 2 ** index}`, '2021-01-10']));
+    expect(many(1 / 16)).toEqual(['split_units_ambiguous?', LATE]);
+    expect(many(1 / 64)).toEqual(['reissuance_sum', LATE]);
+    expect(many(1)).toEqual(['reissuance_sum', LATE]);
+  });
+
+  it('may repeat the number for a consolidation', () => {
+    const joined = (quantity: string) =>
+      findings([
+        stock('a'),
+        stock('b'),
+        consolidation(['a', 'b'], 'm', D),
+        ...sp,
+        stock('m', { date: LATER, quantity }),
+      ]);
+    expect(joined('2000')).toEqual([LATE]);
+    expect(joined('200')).toEqual(['split_units_ambiguous?', LATE]);
+    expect(joined('300')).toEqual(['consolidation_sum', LATE]);
+  });
+
+  it('may do so for several transfers into one certificate', () => {
+    const shared = (quantity: string, date: string) =>
+      findings([
+        stock('a'),
+        stock('b'),
+        stockTransfer('x', 'a', '100', ['m']),
+        stockTransfer('y', 'b', '100', ['m']),
+        ...sp,
+        stock('m', { date, quantity, stakeholder_id: 'bob' }),
+      ]);
+    for (const date of ['2021-01-10', '2021-01-20']) {
+      for (const right of ['200', '2000']) expect(shared(right, date)).toEqual([LATE, LATE, 'successor_shared?']);
+      for (const wrong of ['199', '2001']) {
+        expect(shared(wrong, date)).toEqual(['successor_claimed_twice', LATE, LATE]);
+      }
+    }
+    expect(shared('2000', D)).toEqual(['successor_claimed_twice']);
+  });
+
+  it('hold no more than transfers with several results can bring', () => {
+    const history = (quantity: string) =>
+      findings([
+        stock('a'),
+        stock('b'),
+        stockTransfer('x', 'a', '100', ['m', 'n']),
+        stockTransfer('y', 'b', '100', ['m']),
+        stock('m', { date: D, quantity, stakeholder_id: 'bob' }),
+        stock('n', { date: D, quantity: '50', stakeholder_id: 'bob' }),
+      ]);
+    expect(history('150')).toEqual(['successor_shared?']);
+    expect(history('99')).toEqual(['successor_claimed_twice']);
+    expect(history('201')).toEqual(['successor_claimed_twice']);
+  });
+
+  it('are in the units of their own date for a stock conversion', () => {
+    const converted = (quantity: string) =>
+      findings([
+        stockClass('preferred', { class_type: 'PREFERRED', conversion_rights: [ratioRight('common')] }),
+        stock('p', { stock_class_id: 'preferred' }),
+        tx('TX_STOCK_CONVERSION', 'x', {
+          security_id: 'p',
+          quantity_converted: '100',
+          resulting_security_ids: ['s'],
+        }),
+        ...sp,
+        stock('s', { date: '2021-01-20', quantity }),
+      ]);
+    expect(converted('1000')).toEqual([LATE]);
+    expect(converted('100')).toEqual([LATE]);
+    expect(converted('500')).toEqual([LATE, 'stock_conversion_ratio?']);
+  });
+
+  it('are in the units of their own date for a warrant', () => {
+    const exercised = (quantity: string) =>
+      findings([
+        warrant('w'),
+        tx('TX_WARRANT_EXERCISE', 'x', { security_id: 'w', trigger_id: 't1', resulting_security_ids: ['s'] }),
+        ...sp,
+        stock('s', { date: '2021-01-20', quantity }),
+      ]);
+    expect(exercised('1000')).toEqual([LATE]);
+    expect(exercised('1001')).toEqual([LATE, 'warrant_results_exceed?']);
+  });
+
+  it('hold what had vested, in the units of their own date', () => {
+    const reduced = (quantity: string) =>
+      findings([
+        stock('s', {
+          vestings: [
+            { date: '2020-06-01', amount: '50' },
+            { date: '2030-01-01', amount: '50' },
+          ],
+        }),
+        repurchase('x', 's', '50', { balance_security_id: 'b' }),
+        ...sp,
+        stock('b', { date: '2021-01-20', quantity }),
+      ]);
+    expect(reduced('500')).toEqual([LATE]);
+    expect(reduced('510')).toEqual(['balance_quantity', LATE, 'successor_vesting_lost?']);
+  });
+});
+
+describe('exercises on the day of a split', () => {
+  const history = (quantities: string[], cancelled: string, more: OcfJson[] = split(2)) =>
+    findings([
+      option('o'),
+      ...more,
+      ...quantities.flatMap((quantity, index) => [
+        optionExercise(`x${index}`, 'o', quantity, [`s${index}`]),
+        stock(`s${index}`, { date: D, quantity }),
+      ]),
+      optionCancellation('y', 'o', cancelled, { date: LATER }),
+    ]);
+
+  it('may be on either side of it in any order', () => {
+    for (const quantities of [
+      ['50', '40'],
+      ['40', '50'],
+    ]) {
+      // Of 200: both after the split, either one before it, or both.
+      expect(history(quantities, '110')).toEqual([]);
+      for (const left of ['60', '70', '20']) expect(history(quantities, left)).toEqual(['split_units_ambiguous?']);
+      for (const left of ['61', '19', '100']) expect(history(quantities, left)).toEqual(['partial_without_balance']);
+      expect(history(quantities, '111')).toEqual(['overdraw']);
+    }
+  });
+
+  it('may be on either side of a reverse split', () => {
+    const reverse = [stockSplit('sp', '1', '2', { date: D })];
+    // Of 50: 10 in new units and 20 in old ones are 20.
+    expect(history(['10', '20'], '30', reverse)).toEqual(['split_units_ambiguous?']);
+    expect(history(['20', '10'], '30', reverse)).toEqual(['split_units_ambiguous?']);
+    expect(history(['20', '10'], '71', reverse)).toEqual(['overdraw']);
+  });
+
+  it('may be so many that only their range is certain', () => {
+    const quantities = Array.from({ length: 40 }, (_, index) => `${1000 + 2 ** (index % 10)}`);
+    const taken = quantities.reduce((sum, quantity) => sum + Number(quantity), 0);
+    const most = 2_000_000 - taken;
+    const least = 2_000_000 - 2 * taken;
+    const outcome = (cancelled: number) =>
+      findings([
+        option('o', { quantity: '1000000' }),
+        ...split(2),
+        ...quantities.flatMap((quantity, index) => [
+          optionExercise(`x${index}`, 'o', quantity, [`s${index}`]),
+          stock(`s${index}`, { date: D, quantity }),
+        ]),
+        optionCancellation('y', 'o', `${cancelled}`, { date: LATER }),
+      ]);
+    expect(outcome(most)).toEqual([]);
+    expect(outcome(least)).toEqual(['split_units_ambiguous?']);
+    expect(outcome(most - 5)).toEqual(['quantity_mismatch_uncertain?']);
+    expect(outcome(most + 1)).toEqual(['overdraw']);
+    expect(outcome(least - 1)).toEqual(['partial_without_balance']);
+  });
+});
+
+describe('a certificate that was reissued ahead of its split', () => {
+  const EARLY = '2021-01-05';
+  const reissuance = (id: string, from: string, to: string, fields: OcfJson = {}) =>
+    tx('TX_STOCK_REISSUANCE', id, { security_id: from, resulting_security_ids: [to], ...fields });
+  const history = (more: OcfJson[]) =>
+    findings([
+      stock('a'),
+      reissuance('x', 'a', 'm', { date: EARLY, split_transaction_id: 'split-2021-01-10' }),
+      stock('m', { date: EARLY, quantity: '200' }),
+      ...split(2, '2021-01-10'),
+      ...more,
+    ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+  const NEXT = '2021-01-07';
+  const cancelled = (from: string, quantity: string) => stockCancellation('z', from, quantity, { date: LATER });
+
+  it('leaves balances and further certificates in the units after it', () => {
+    const balance = (quantity: string) =>
+      history([
+        stockCancellation('y', 'm', '50', { date: NEXT, balance_security_id: 'b' }),
+        stock('b', { date: NEXT, quantity: '150' }),
+        cancelled('b', quantity),
+      ]);
+    expect(balance('150')).toEqual([]);
+    expect(balance('300')).toEqual(['overdraw']);
+    const again = (quantity: string) =>
+      history([
+        reissuance('y', 'm', 'n', { date: NEXT }),
+        stock('n', { date: NEXT, quantity: '200' }),
+        cancelled('n', quantity),
+      ]);
+    expect(again('200')).toEqual([]);
+    expect(again('400')).toEqual(['overdraw']);
+  });
+
+  it('goes on so through transfers, also into certificates of a later day', () => {
+    const sold = (date: string, quantity: string) =>
+      history([
+        stockTransfer('y', 'm', '200', ['n'], { date: NEXT }),
+        stock('n', { date, quantity, stakeholder_id: 'bob' }),
+        cancelled('n', quantity),
+      ]);
+    expect(sold(NEXT, '200')).toEqual([]);
+    expect(sold('2021-01-20', '200')).toEqual(['output_after_event?']);
+    expect(sold('2021-01-20', '400')).toEqual(['transfer_results', 'output_after_event?']);
+  });
+
+  it('cannot be compared with lots in the units before it', () => {
+    const joined = (quantity: string) =>
+      history([stock('b'), consolidation(['m', 'b'], 'n', NEXT), stock('n', { date: '2021-01-20', quantity })]);
+    expect(joined('400')).toEqual(['quantity_mismatch_uncertain?', 'output_after_event?']);
   });
 });

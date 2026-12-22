@@ -132,20 +132,21 @@ function checkAccelerations(
     return;
   }
 
-  let accelerated = 0n;
+  let [accelerated, day] = [0n, first.date];
   let sameDay = { date: '', units: 0n };
   for (const step of accelerations) {
     const { date, event } = step;
     const quantity = quantityOn(security, date);
     if (quantity === undefined) return;
     const units = movedUnits(step);
+    [accelerated, day] = [splits.scaleBetween(accelerated, day, date), date];
     const tolerance = roundingTolerance(security, quantity, units, vestings?.total ?? 0n);
     if (sameDay.date !== date) sameDay = { date, units: 0n };
 
     // Some sources write the vestings as they stand after the acceleration, so those of its own day do not count
     // against it, and earlier accelerations count once, whether or not the vestings show them.
-    const before = (day: string): Units =>
-      vestings?.isReadable === true ? splits.scaleBetween(vestings.before(day), issuedOn, date) : 0n;
+    const before = (other: string): Units =>
+      vestings?.isReadable === true ? splits.scaleBetween(vestings.before(other), issuedOn, date) : 0n;
     const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + accelerated];
     const vested = byVestings > byEvents ? byVestings : byEvents;
     const exceeds = accelerated + units > quantity + tolerance;

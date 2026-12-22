@@ -1,6 +1,7 @@
 import { validateOcfBook } from '../../../src';
 import { findings } from './bookFindings';
 import {
+  authorize,
   exerciseTrigger,
   option,
   optionExercise,
@@ -157,6 +158,17 @@ describe('one list for thousands of events', () => {
       const start = performance.now();
       expect(findings(history)).toEqual(expected);
       expect(performance.now() - start).toBeLessThan(LIMIT_MS);
+    },
+    LIMIT_MS * 2
+  );
+
+  it(
+    'takes more changes of one authorization than a function takes arguments',
+    () => {
+      const changes = Array.from({ length: 150_000 }, (_, index) =>
+        authorize(`a${index}`, `${index}`, { date: day(index % 700) })
+      );
+      expect(findings(changes)).toEqual([]);
     },
     LIMIT_MS * 2
   );

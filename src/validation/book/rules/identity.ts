@@ -2,7 +2,7 @@ import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
-import { textOf, unitsOf, type BookRecord } from '../records';
+import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { formatUnits } from '../units';
 
@@ -37,8 +37,12 @@ function checkObjectIds(book: Book, report: Reporter): void {
       record: first,
       message:
         `${records.length} ${identical ? 'identical' : 'different'} objects have the id of ${subject}; ` +
-        'only the first is followed',
-      details: { count: records.length, identical, positions: records.map(({ position }) => position) },
+        'only one is followed',
+      details: {
+        count: records.length,
+        identical,
+        positions: records.map(({ position }) => position).sort((a, b) => a - b),
+      },
     });
   }
   for (const [id, records] of groupBy(book.records, (record) => (record.id === '' ? undefined : record.id))) {
@@ -148,6 +152,8 @@ function eventKey(record: BookRecord): string | undefined {
     date,
     // Two issuances of one event have different security ids.
     ...IDENTIFYING_FIELDS.map((field) => (issuance && field === 'security_id' ? null : (textOf(data, field) ?? null))),
+    // Only a consolidation has several sources, and nothing else tells two of them apart.
+    textsOf(data, 'security_ids').sort(),
     total === undefined ? null : formatUnits(total),
     quantity?.currency ?? null,
   ]);

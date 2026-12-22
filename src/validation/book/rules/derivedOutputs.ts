@@ -3,9 +3,9 @@ import { compareText, countPrefix, DisjointSets, pushTo } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { hasFraction, type Fraction } from '../splits';
+import { exactly, hasFraction, type Fraction, type RoundedUnits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { absolute, formatUnits, ONE, sum, type Units } from '../units';
+import { absolute, formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 
 /** What exercises, releases and stock conversions deliver, against the terms of what they take. */
 export function checkDerivedOutputs(book: Book, report: Reporter): void {
@@ -140,10 +140,10 @@ const NET_SETTLEMENT = /\bnet\b|cash-?less|withh|surrender|tax/i;
 
 type Range = readonly [least: Units, most: Units];
 
-const rangeOf = (units: readonly Units[]): Range => [
-  units.reduce((a, b) => (a < b ? a : b)),
-  units.reduce((a, b) => (a > b ? a : b)),
-];
+const rangeOf = (readings: readonly RoundedUnits[]): Range => {
+  const units = readings.map((reading) => reading.units);
+  return [smallest(units), largest(units)];
+};
 
 const addRanges = (ranges: readonly Range[]): Range => [
   sum(ranges.map(([least]) => least)),
@@ -190,8 +190,8 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
   let doubt: string | undefined;
   for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
-    const stated = [quantity];
-    const unadjusted = [quantity];
+    const stated: RoundedUnits[] = [];
+    const unadjusted: RoundedUnits[] = [];
     const grantedOn = origins.dateOf(source);
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
@@ -199,11 +199,14 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       const { splits, issuedOn } = result;
       // Shares of another class, or in units that no known split explains, cannot be compared.
       if (splits.hasUnreadable || isOtherClass(source, result)) return;
-      stated.push(...splits.readingsBetween(quantity, date, issuedOn));
-      unadjusted.push(...splits.readingsBetween(quantity, grantedOn, issuedOn));
+      stated.push(...splits.readingsBetween(exactly(quantity), date, issuedOn));
+      unadjusted.push(...splits.readingsBetween(exactly(quantity), grantedOn, issuedOn));
       doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
     }
-    if ([...stated, ...unadjusted].some(hasFraction)) tolerance += ONE;
+    tolerance += largest([
+      hasFraction(quantity) ? ONE : 0n,
+      ...[...stated, ...unadjusted].map((reading) => reading.tolerance),
+    ]);
     quantities.push({ stated: rangeOf(stated), unadjusted: rangeOf([...stated, ...unadjusted]) });
   }
   if (tolerance === 0n && results.some(({ issued }) => hasFraction(issued?.units ?? 0n))) tolerance = ONE;
@@ -297,15 +300,19 @@ function checkConverted(
   const { events, results, delivered, securityIds } = settlement;
   const [{ date } = { date: '' }] = events;
   if (events.some((other) => other.source.classId !== classId || other.date !== date)) return;
-  if (results.some((result) => result.classId !== right.targetId || result.issuedOn !== date)) return;
+  const [first] = results;
+  if (results.some(({ classId: to, issuedOn }) => to !== right.targetId || issuedOn !== first?.issuedOn)) return;
 
   const converted = sum(events.map(({ quantity }) => quantity));
   // Fractions are rounded per certificate or per holder, up or down.
   const tolerance = ONE * BigInt(events.length + results.length);
   const ratios = ratiosInForce(right, classId, adjustments.get(classId) ?? [], date, book);
-  const expected = ratios.map(([numerator, denominator]) => (converted * numerator) / denominator);
-  if (expected.some((shares) => absolute(shares - delivered) < tolerance)) return;
-  const [byDefault = 0n] = expected;
+  const expected = ratios.flatMap(([numerator, denominator]) => {
+    const shares = exactly((converted * numerator) / denominator);
+    return first === undefined ? [shares] : first.splits.readingsBetween(shares, date, first.issuedOn);
+  });
+  if (expected.some((shares) => absolute(shares.units - delivered) < tolerance + shares.tolerance)) return;
+  const byDefault = expected[0]?.units ?? 0n;
   report.add('stock_conversion_ratio', {
     record: event.record,
     message:

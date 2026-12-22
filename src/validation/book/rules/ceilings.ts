@@ -43,7 +43,8 @@ export function checkCeilings(book: Book, report: Reporter): void {
       if (total !== previous) issuedInAll.push({ date, units: total - previous });
       previous = total;
     }
-    authorizedInAll.push(...steps(limits, firstUse(stockClass, changes, adjustments.get(classId) ?? []) ?? lastDate));
+    const start = firstUse(stockClass, changes, adjustments.get(classId) ?? []) ?? lastDate;
+    for (const change of steps(limits, start)) authorizedInAll.push(change);
   }
   checkIssuer(book, issuedInAll, authorizedInAll, report);
 }

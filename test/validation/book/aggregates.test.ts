@@ -357,9 +357,79 @@ describe('stock plan pools', () => {
       expect(repurchased('100', '100')).toEqual([]);
       expect(repurchased('100', '101')).toEqual(['plan_over_reserved STOCK_PLAN:pa/2021-04-01']);
       expect(repurchased('500', '151')).toEqual([
-        'return_quantity_uncertain TX_STOCK_PLAN_RETURN_TO_POOL:r',
+        'return_exceeds_released TX_STOCK_PLAN_RETURN_TO_POOL:r',
         'plan_over_reserved STOCK_PLAN:pa/2021-04-01',
       ]);
     });
+  });
+});
+
+describe('returns to a pool that not every record explains', () => {
+  const plans = [
+    ...definitions().filter(({ id }) => id !== 'plan'),
+    ...['pa', 'pb'].map((id) => stockPlan(id, { default_cancellation_behavior: 'RETURN_TO_POOL' })),
+  ];
+  const found = (history: OcfJson[]) => violations(history, plans).map(({ rule, severity }) => `${severity} ${rule}`);
+  const back = (from: string, quantity: string, plan = 'pa') =>
+    poolReturn(`back-${from}`, from, quantity, { stock_plan_id: plan, date: LATER });
+
+  /** Plan stock and stock of another plan or none in one certificate, some of which is bought back. */
+  const mixed = (otherPlan: string | undefined, repurchased: string, returns: OcfJson[]) =>
+    found([
+      stock('r', { stock_plan_id: 'pa' }),
+      stock('p', { quantity: '50', stock_plan_id: otherPlan }),
+      tx('TX_STOCK_CONSOLIDATION', 'c', { security_ids: ['r', 'p'], resulting_security_id: 'm' }),
+      stock('m', { date: D, quantity: '150' }),
+      tx('TX_STOCK_REPURCHASE', 'x', {
+        security_id: 'm',
+        quantity: repurchased,
+        price: usd('1'),
+        date: LATER,
+        balance_security_id: repurchased === '150' ? undefined : 'b',
+      }),
+      ...(repurchased === '150' ? [] : [stock('b', { date: LATER, quantity: `${150 - Number(repurchased)}` })]),
+      ...returns,
+    ]);
+
+  it('may name the grant whose shares were cancelled in a mixed certificate', () => {
+    expect(mixed(undefined, '150', [back('r', '100')])).toEqual([]);
+    expect(mixed(undefined, '40', [back('r', '40')])).toEqual([]);
+    expect(mixed('pb', '150', [back('r', '100'), back('p', '50', 'pb')])).toEqual([]);
+    expect(mixed(undefined, '150', [back('m', '100')])).toEqual([]);
+  });
+
+  it('are still suspicious when the certificate did not set that many free', () => {
+    expect(mixed(undefined, '40', [back('r', '100')])).toEqual(['warning return_quantity_uncertain']);
+    expect(mixed('pb', '120', [back('r', '100'), back('p', '50', 'pb')])).toEqual([
+      'warning return_quantity_uncertain',
+      'warning return_quantity_uncertain',
+    ]);
+  });
+
+  it('are never more than the grant', () => {
+    expect(mixed(undefined, '150', [back('r', '101')])).toEqual(['error return_exceeds_released']);
+    expect(mixed('pb', '150', [back('r', '40'), back('p', '60', 'pb')])).toEqual(['error return_exceeds_released']);
+  });
+
+  it('may include shares withheld from an exercise, but no more than were granted', () => {
+    const exercised = (returned: string, splits: OcfJson[] = []) =>
+      found([
+        option('o', { stock_plan_id: 'pa' }),
+        optionExercise('e', 'o', '10', ['s']),
+        stock('s', { date: D, quantity: '10' }),
+        optionCancellation('c', 'o', '90', { date: '2021-06-01' }),
+        ...splits,
+        back('o', returned),
+      ]);
+    expect(exercised('90')).toEqual([]);
+    expect(exercised('100')).toEqual(['warning return_quantity_uncertain']);
+    expect(exercised('101')).toEqual(['error return_exceeds_released']);
+    expect(exercised('10000')).toEqual(['error return_exceeds_released']);
+    const splits = [
+      stockSplit('sp', '2', '1', { date: '2021-07-01' }),
+      authorize('a', '20000000', { date: '2021-07-01' }),
+    ];
+    expect(exercised('200', splits)).toEqual(['warning return_quantity_uncertain']);
+    expect(exercised('250', splits)).toEqual(['error return_exceeds_released']);
   });
 });

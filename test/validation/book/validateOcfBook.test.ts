@@ -8,6 +8,7 @@ import {
   type OcfBookViolationRef,
 } from '../../../src';
 import type { OcfManifest } from '../../../src/utils/cantonOcfExtractor';
+import { findings } from './bookFindings';
 import {
   definitions,
   exerciseTrigger,
@@ -100,7 +101,7 @@ describe('validateOcfBook on bad data', () => {
   it.each(unreadable)('reports %s and checks the rest', (_name, entry) => {
     const report = validateOcfBook([entry, ...definitions(), stock('s'), stockCancellation('x', 's', '101')]);
     expect(refs(report.violations)).toEqual([
-      { rule: 'unreadable_object', subject: '#0' },
+      { rule: 'unreadable_object', subject: 'ENTRY' },
       { rule: 'overdraw', subject: 'TX_STOCK_CANCELLATION:x' },
     ]);
   });
@@ -193,15 +194,15 @@ describe('validateOcfBook on bad data', () => {
     ]);
     expect(new Set(report.violations.map(({ rule }) => rule))).toEqual(new Set(['schema_violation']));
     expect(report.violations.map(({ subject }) => subject)).toEqual([
-      'TX_STOCK_ISSUANCE:iss-s/quantity',
       'TX_STOCK_ISSUANCE:iss-t/date',
       'TX_STOCK_ISSUANCE:iss-t/quantity',
-      'TX_EQUITY_COMPENSATION_EXERCISE:y/quantity',
       'TX_STOCK_ISSUANCE:iss-u/date',
       'TX_STOCK_ISSUANCE:iss-u/quantity',
       'TX_STOCK_ISSUANCE:iss-u/vestings[0]',
       'TX_STOCK_ISSUANCE:iss-u/vestings[1]',
       'TX_STOCK_ISSUANCE:iss-u/stock_legend_ids',
+      'TX_STOCK_ISSUANCE:iss-s/quantity',
+      'TX_EQUITY_COMPENSATION_EXERCISE:y/quantity',
     ]);
   });
 
@@ -256,7 +257,7 @@ describe('validateOcfBook findings', () => {
     const report = validateOcfBook([
       ...definitions(),
       stock('s'),
-      stock('s', { id: 'again', quantity: '70', custom_id: 'CS-2' }),
+      stock('s', { id: 'iss-s-again', quantity: '70', custom_id: 'CS-2' }),
       stockCancellation('x', 's', '100'),
       stockCancellation('y', 's', '70', { date: '2022-01-01' }),
       option('o'),
@@ -380,8 +381,8 @@ describe('an acknowledgement', () => {
     ]);
     expect(leftAfter('empty_identifier', [stock('s', { stakeholder_id: '', id: '' })])).toEqual([
       'STAKEHOLDER:',
-      'TX_STOCK_ISSUANCE:#7/stakeholder_id',
-      'TX_STOCK_ISSUANCE:#7/id',
+      'TX_STOCK_ISSUANCE:#1/stakeholder_id',
+      'TX_STOCK_ISSUANCE:#1/id',
     ]);
   });
 
@@ -444,4 +445,56 @@ describe('assertValidOcfBook', () => {
     expect(error.report).toEqual(validateOcfBook(book));
     expect(error.context).toMatchObject({ errors: 1, rules: ['overdraw'] });
   });
+});
+
+describe('the order of the input', () => {
+  const D = '2021-01-01';
+
+  it('does not change what a finding is named after', () => {
+    const history = [
+      option('o'),
+      option('p'),
+      optionExercise('x', 'o', '100', ['s']),
+      optionExercise('y', 'p', '100', ['s']),
+      stock('s', { date: D, quantity: '201' }),
+      // Two records of one event, two copies of one object, and entries without a name.
+      stockCancellation('c', 's', '1'),
+      stockCancellation('d', 's', '1'),
+      stakeholder('carol'),
+      stakeholder('carol', { name: { legal_name: 'Another' } }),
+      stakeholder('', { id: undefined, name: { legal_name: 'One' } }),
+      stakeholder('', { id: undefined, name: { legal_name: 'Two', wrong: true } }),
+    ];
+    const input = [...definitions(), ...history, null, { object_type: 'TX_STOCK_GIFT' }];
+    const named = (book: unknown[]) =>
+      validateOcfBook(book).violations.map(({ rule, subject }) => `${rule} ${subject}`);
+    const names = named(input);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'exercise_output_exceeds TX_EQUITY_COMPENSATION_EXERCISE:x',
+        'probable_duplicate_record TX_STOCK_CANCELLATION:c',
+        'schema_violation STAKEHOLDER:#2/name.wrong',
+        'unreadable_object ENTRY',
+        'unreadable_object ENTRY#2',
+      ])
+    );
+    expect(named([...input].reverse())).toEqual(names);
+  });
+
+  it('tells two consolidations of one day apart, but not one that is recorded twice', () => {
+    const lots = ['a', 'b', 'c', 'd'].map((id) => stock(id));
+    const join = (id: string, from: string[], to: string) =>
+      tx('TX_STOCK_CONSOLIDATION', id, { security_ids: from, resulting_security_id: to });
+    const merged = ['m', 'n'].map((id) => stock(id, { date: D, quantity: '200' }));
+    expect(findings([...lots, join('x', ['a', 'b'], 'm'), join('y', ['c', 'd'], 'n'), ...merged])).toEqual([]);
+    expect(findings([...lots, join('x', ['a', 'b'], 'm'), join('y', ['b', 'a'], 'm'), ...merged])).toContain(
+      'probable_duplicate_record?'
+    );
+  });
+});
+
+it('does not hold a passed expiration against part of a book, which may lack its source', () => {
+  const late = [option('b', { date: '2022-01-01', expiration_date: '2021-06-01' })];
+  expect(findings(late, { scope: 'partial' })).toEqual(['not_writable?']);
+  expect(findings(late)).toEqual(['expiration_before_issuance', 'not_writable?']);
 });

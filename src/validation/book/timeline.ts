@@ -8,8 +8,8 @@ import {
   type StatedQuantity,
 } from './events';
 import { objectOf, objectsOf, textOf, type BookRecord } from './records';
-import { hasFraction, type ClassSplits } from './splits';
-import { absolute, ONE, scaleUnits, type Units } from './units';
+import { exactly, type ClassSplits, type RoundedUnits } from './splits';
+import { absolute, type Units } from './units';
 
 /**
  * What one security holds over time.
@@ -20,15 +20,12 @@ import { absolute, ONE, scaleUnits, type Units } from './units';
  */
 
 /** One way to read what a security holds at a moment. The first reading of a list is the default one. */
-export interface QuantityReading {
-  readonly units: Units;
-  /** Differences below this are whole-share rounding: zero until a split leaves a fraction of a share. */
-  readonly tolerance: Units;
+export interface QuantityReading extends RoundedUnits {
   /** The class's splits up to this index are in `units`. */
   readonly nextSplit: number;
   /**
    * - `default`: the units rule of {@link ClassSplits}.
-   * - `other_side_of_split`: a record dated on a split's day, read in the units from before it.
+   * - `other_side_of_split`: with some record of a split's day read in the units from before it.
    * - `unadjusted`: a grant or warrant whose terms the split did not change.
    */
   readonly kind: 'default' | 'other_side_of_split' | 'unadjusted';
@@ -36,6 +33,7 @@ export interface QuantityReading {
 
 /** How an event that states a quantity compares with what its security holds. */
 export interface Draw {
+  /** In the units of the reading. */
   readonly quantity: Units;
   /** The reading that fits best: the default one unless only another fits. */
   readonly reading: QuantityReading;
@@ -54,7 +52,7 @@ export interface SecurityStep {
   readonly before: readonly QuantityReading[] | undefined;
   /** Only when both the holding and the event's quantity are known, and the event is not a repeat after the end. */
   readonly draw: Draw | undefined;
-  /** Why the holding is not certain enough to call a mismatch an error. */
+  /** Why a mismatch is not certain to be an error. Absent for numbers that not even that reason explains. */
   readonly uncertainty: string | undefined;
 }
 
@@ -119,11 +117,13 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
   const issuedOn = issuance.date ?? firstDate(input.events) ?? NO_DATE;
   const ordered = orderEvents(input, issuedOn);
 
-  let readings = issued === undefined || issued.units < 0n ? undefined : issuedReadings(input, issued.units, issuedOn);
+  let holding = issued === undefined || issued.units < 0n ? undefined : issuedHolding(input, issued.units, issuedOn);
+  /** Stock units as they were before their first release. A payout explains any number that is left, up to these. */
+  let target: Holding | undefined;
   let { uncertainty } = input;
   let end: SecurityStep | undefined;
   const steps: SecurityStep[] = [];
-  const intervals = new IntervalList(issuedOn, readings?.[0]?.units);
+  const intervals = new IntervalList(issuedOn, holding?.readings[0]?.units);
 
   for (const { event, date } of ordered) {
     const terminal = isTerminal(event.action);
@@ -133,17 +133,27 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
       continue;
     }
 
-    const before = readings === undefined ? undefined : advance(readings, input, date);
-    if (before !== undefined && before.length > MAX_READINGS) {
-      before.length = MAX_READINGS;
-      uncertainty ??= 'splits on the days of several events allow too many readings to follow';
-    }
+    const before = holding === undefined ? undefined : advance(holding, input, date);
+    target = target === undefined ? undefined : advance(target, input, date);
     const quantity = usableQuantity(event, issued);
     let draw: Draw | undefined;
+    let doubt = uncertainty;
     if (before !== undefined && quantity !== undefined) {
-      draw = terminal ? drawTerminal(before, quantity, event, input, date) : drawPart(before, quantity);
+      const left = terminal ? leftBy(event, input, date) : undefined;
+      draw = left === undefined ? drawPart(before, quantity, splits) : drawTerminal(before, quantity, left, splits);
+      const isBounded = target !== undefined || before.isIncomplete;
+      if (
+        doubt === undefined &&
+        isBounded &&
+        mayBeTrue(target ?? before, target !== undefined, quantity, left, splits)
+      ) {
+        doubt =
+          target === undefined
+            ? 'splits on the days of several events allow too many readings to follow'
+            : 'performance units may have paid out more or less than their target before';
+      }
     }
-    const step: SecurityStep = { event, date, endedBy: undefined, before, draw, uncertainty };
+    const step: SecurityStep = { event, date, endedBy: undefined, before: before?.readings, draw, uncertainty: doubt };
     steps.push(step);
 
     if (terminal) {
@@ -151,12 +161,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
       end = step;
       intervals.set(date, 0n);
     } else {
-      readings = draw === undefined || before === undefined ? undefined : remaining(before, draw);
+      holding = before === undefined || quantity === undefined ? undefined : remaining(before, quantity, splits);
       if (family === 'warrant') uncertainty ??= 'the warrant was exercised before, by a quantity OCF does not record';
-      if (event.action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU') {
-        uncertainty ??= 'performance units may have paid out more or less than their target before';
-      }
-      intervals.set(date, readings?.[0]?.units);
+      if (event.action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU') target ??= before;
+      intervals.set(date, holding?.readings[0]?.units);
     }
   }
 
@@ -226,9 +234,7 @@ function orderEvents(input: TimelineInput, issuedOn: string): DatedEvent[] {
     })
     .sort(
       (a, b) =>
-        (a.own < b.own ? -1 : a.own > b.own ? 1 : 0) ||
-        rankWithinDay(a.event.action) - rankWithinDay(b.event.action) ||
-        a.event.record.position - b.event.record.position
+        (a.own < b.own ? -1 : a.own > b.own ? 1 : 0) || rankWithinDay(a.event.action) - rankWithinDay(b.event.action)
     );
 }
 
@@ -242,67 +248,95 @@ function usableQuantity(event: BookEvent, issued: StatedQuantity | undefined): U
   return quantity.currency === issued?.currency ? quantity.units : undefined;
 }
 
-function issuedReadings(input: TimelineInput, units: Units, date: string): QuantityReading[] {
-  const { splits } = input;
-  const through = splits.countThrough(date);
-  const before = splits.countBefore(date);
-  const start = { units, tolerance: 0n };
-  const readings: QuantityReading[] = [{ ...start, nextSplit: through, kind: 'default' }];
-  if (before < through) readings.push({ ...start, nextSplit: before, kind: 'other_side_of_split' });
-  return readings;
+/**
+ * Every reading of what a security holds on a day. On the day of a split, some are in the units from before it, for the
+ * events of that day only: the first readings always hold for later days too.
+ */
+interface Holding {
+  readonly date: string;
+  readonly readings: readonly QuantityReading[];
+  /** Whether readings were left out. Those that are left then hold the least and the most that is possible. */
+  readonly isIncomplete: boolean;
 }
 
-/** Applies the splits up to a record's date to every reading, and keeps the readings the date leaves open. */
-function advance(readings: readonly QuantityReading[], input: TimelineInput, date: string): QuantityReading[] {
-  const { splits, family } = input;
-  const through = splits.countThrough(date);
-  if (readings.every((reading) => reading.kind === 'unadjusted' || reading.nextSplit >= through)) return [...readings];
+function issuedHolding({ splits }: TimelineInput, units: Units, date: string): Holding {
+  const [through, before] = [splits.countThrough(date), splits.countBefore(date)];
+  const readings: QuantityReading[] = [{ ...exactly(units), nextSplit: through, kind: 'default' }];
+  if (before < through) {
+    const kind = 'other_side_of_split';
+    readings.push({ ...splits.carry(exactly(units), before, through), nextSplit: through, kind });
+    readings.push({ ...exactly(units), nextSplit: before, kind });
+  }
+  return { date, readings, isIncomplete: false };
+}
 
-  const before = splits.countBefore(date);
+/** Applies the splits up to a later day to every reading, and adds the readings that the day leaves open. */
+function advance(holding: Holding, { splits, family }: TimelineInput, date: string): Holding {
+  if (date === holding.date) return holding;
+  const own = splits.countThrough(holding.date);
+  const readings = holding.readings.filter(({ kind, nextSplit }) => kind === 'unadjusted' || nextSplit >= own);
+  const [through, before] = [splits.countThrough(date), splits.countBefore(date)];
+  if (through === own) return { ...holding, date, readings };
+
   const adjustable = family === 'equity_compensation' || family === 'warrant';
   const after: QuantityReading[] = [];
-  const alternatives: QuantityReading[] = [];
+  const earlier: QuantityReading[] = [];
+  const unadjusted: QuantityReading[] = [];
   for (const reading of readings) {
     if (reading.kind === 'unadjusted') {
-      alternatives.push(reading);
+      unadjusted.push(reading);
       continue;
     }
-    after.push(applySplits(reading, input, through));
-    if (before < through && reading.nextSplit <= before) {
-      alternatives.push({ ...applySplits(reading, input, before), kind: 'other_side_of_split' });
+    after.push({ ...reading, ...splits.carry(reading, own, through), nextSplit: through });
+    if (before < through) {
+      const kind = 'other_side_of_split';
+      earlier.push({ ...splits.carry(reading, own, before), nextSplit: before, kind });
     }
-    if (adjustable && reading.kind === 'default' && reading.nextSplit < through) {
-      alternatives.push({ ...reading, kind: 'unadjusted' });
-    }
+    if (adjustable && reading.kind === 'default') unadjusted.push({ ...reading, kind: 'unadjusted' });
   }
-  return distinct([...after, ...alternatives]);
+  return limited({ ...holding, date, readings: distinct([...after, ...earlier, ...unadjusted]) });
 }
 
 /** Every event on the day of a split can double the readings. */
 const MAX_READINGS = 64;
 
+/** Leaves the first reading and the outermost ones when there are too many to follow. */
+function limited(holding: Holding): Holding {
+  if (!holding.isIncomplete && holding.readings.length <= MAX_READINGS) return holding;
+  const kept = new Set(holding.readings.slice(0, 1));
+  for (const { least, most } of boundsOf(holding)) kept.add(least).add(most);
+  return { ...holding, readings: [...kept], isIncomplete: true };
+}
+
+interface Bounds {
+  readonly least: QuantityReading;
+  readonly most: QuantityReading;
+}
+
+const unitsKey = ({ kind, nextSplit }: QuantityReading): string =>
+  kind === 'unadjusted' ? 'unadjusted' : `${nextSplit}`;
+
+/** The outermost readings in each of the units that a holding is read in. */
+function boundsOf({ readings }: Holding): Iterable<Bounds> {
+  const bounds = new Map<string, Bounds>();
+  for (const reading of readings) {
+    const { least, most } = bounds.get(unitsKey(reading)) ?? { least: reading, most: reading };
+    bounds.set(unitsKey(reading), {
+      least: reading.units < least.units ? reading : least,
+      most: reading.units > most.units ? reading : most,
+    });
+  }
+  return bounds.values();
+}
+
 function distinct(readings: readonly QuantityReading[]): QuantityReading[] {
   const seen = new Set<string>();
   return readings.filter((reading) => {
-    const key = `${reading.units}/${reading.kind === 'unadjusted' ? 'unadjusted' : reading.nextSplit}`;
+    const key = `${reading.units}/${unitsKey(reading)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
-}
-
-function applySplits(reading: QuantityReading, input: TimelineInput, to: number): QuantityReading {
-  let { units, tolerance } = reading;
-  for (let index = reading.nextSplit; index < to; index += 1) {
-    const split = input.splits.splits[index];
-    if (split === undefined) continue;
-    units = scaleUnits(units, split.numerator, split.denominator);
-    tolerance = scaleUnits(tolerance, split.numerator, split.denominator);
-    // A number that was rounded before can be left with a fraction where the exact one is not.
-    const isWhole = !hasFraction(units) && (tolerance === 0n || split.numerator % split.denominator === 0n);
-    if (!isWhole) tolerance += ONE;
-  }
-  return { ...reading, units, tolerance, nextSplit: Math.max(reading.nextSplit, to) };
 }
 
 /** Whether an event is stated to take zero and to leave its security in place, so that it changes nothing. */
@@ -320,73 +354,113 @@ export function takesEverything({ remainder, reading }: Draw): boolean {
   return equalWithin(remainder, 0n, reading.tolerance);
 }
 
-/** A quantity a balance may state. */
-export interface BalanceReading {
-  readonly units: Units;
-  readonly tolerance: Units;
-}
-
-/**
- * What the balance of an event may state when a reading leaves `remainder`. The first is in the units of the balance's
- * own date. It may also be in those from before a split of that day, or repeat the units of the event.
- */
+/** What the balance of an event may state when a reading leaves `remainder`. The first is that of the units rule. */
 export function balanceReadings(
   { kind, nextSplit, tolerance }: QuantityReading,
   remainder: Units,
   splits: ClassSplits,
   heldOn: string
-): [BalanceReading, ...BalanceReading[]] {
-  const asStated: BalanceReading = { units: remainder, tolerance };
-  if (kind === 'unadjusted') return [asStated];
-  const [first, ...others] = [...new Set([splits.countThrough(heldOn), splits.countBefore(heldOn), nextSplit])]
-    .filter((end) => end > nextSplit)
-    .map((end): BalanceReading => {
-      const units = splits.scale(remainder, nextSplit, end);
-      return {
-        units,
-        tolerance: splits.scale(tolerance, nextSplit, end) + (hasFraction(units) || tolerance > 0n ? ONE : 0n),
-      };
-    });
-  return first === undefined ? [asStated] : [first, ...others, asStated];
+): [RoundedUnits, ...RoundedUnits[]] {
+  const left = { units: remainder, tolerance };
+  return kind === 'unadjusted' ? [left] : splits.readingsOn(heldOn, left, nextSplit);
 }
 
-function drawTerminal(
-  readings: readonly QuantityReading[],
-  quantity: Units,
-  event: BookEvent,
-  input: TimelineInput,
-  date: string
-): Draw | undefined {
-  const balance = event.balanceId === undefined ? undefined : input.issuedBy(event.balanceId);
+/** What an event that ends its security says is left: nothing, or a balance whose quantity may be unknown. */
+interface Left {
+  readonly units: Units | undefined;
+  readonly date: string;
+}
+
+function leftBy({ balanceId }: BookEvent, { issuedBy }: TimelineInput, date: string): Left {
+  if (balanceId === undefined) return { units: 0n, date };
+  const balance = issuedBy(balanceId);
+  return { units: balance?.quantity, date: balance?.date ?? date };
+}
+
+function drawTerminal({ readings }: Holding, quantity: Units, left: Left, splits: ClassSplits): Draw | undefined {
+  const { units: held } = left;
   const fits = (reading: QuantityReading): boolean => {
     const remainder = reading.units - quantity;
     if (remainder < 0n && !equalWithin(remainder, 0n, reading.tolerance)) return false;
-    if (event.balanceId !== undefined && balance?.quantity === undefined) return remainder > 0n;
-    const held = balance?.quantity;
-    if (held === undefined) return equalWithin(remainder, 0n, reading.tolerance);
-    return balanceReadings(reading, remainder, input.splits, balance?.date ?? date).some(({ units, tolerance }) =>
+    if (held === undefined) return remainder > 0n;
+    return balanceReadings(reading, remainder, splits, left.date).some(({ units, tolerance }) =>
       equalWithin(held, units, tolerance)
     );
   };
-  const reading =
-    readings.find(fits) ?? readings.find(({ units, tolerance }) => units - quantity + tolerance >= 0n) ?? readings[0];
+  const reading = readings.find(fits) ?? readings.find((candidate) => covers(candidate, quantity)) ?? readings[0];
   return reading === undefined ? undefined : { quantity, reading, remainder: reading.units - quantity };
 }
 
-function drawPart(readings: readonly QuantityReading[], quantity: Units): Draw | undefined {
-  const reading = readings.find((candidate) => covers(candidate, quantity)) ?? readings[0];
-  return reading === undefined ? undefined : { quantity, reading, remainder: reading.units - quantity };
+/**
+ * Whether what an event takes and leaves is within bounds: those of the readings, or anything up to the most of them.
+ */
+function mayBeTrue(
+  holding: Holding,
+  isUpperBound: boolean,
+  quantity: Units,
+  left: Left | undefined,
+  splits: ClassSplits
+): boolean {
+  return [...boundsOf(holding)].some(({ least, most }) => {
+    if (!covers(most, quantity)) return false;
+    if (left?.units === undefined) return true;
+    const held = left.units;
+    const remainder = (units: Units): RoundedUnits[] =>
+      balanceReadings(most, atLeastZero(units - quantity), splits, left.date);
+    const lowest = remainder(isUpperBound ? 0n : least.units);
+    return remainder(most.units).some(
+      ({ units, tolerance }, index) => held <= units + tolerance && held >= (lowest[index]?.units ?? 0n) - tolerance
+    );
+  });
+}
+
+/**
+ * The ways to take part of a holding. On the day of a split, the quantity may be in the units from before it even when
+ * other events of the day are not, because nothing tells the order of a day.
+ */
+function waysToDraw({ date, readings }: Holding, quantity: Units, splits: ClassSplits): Draw[] {
+  const [through, before] = [splits.countThrough(date), splits.countBefore(date)];
+  const draws = readings.map((reading) => ({ quantity, reading, remainder: reading.units - quantity }));
+  if (before === through) return draws;
+  const { units, tolerance } = splits.carry(exactly(quantity), before, through);
+  for (const reading of readings) {
+    if (reading.kind === 'unadjusted' || reading.nextSplit < through) continue;
+    draws.push({
+      quantity: units,
+      reading: { ...reading, tolerance: reading.tolerance + tolerance, kind: 'other_side_of_split' },
+      remainder: reading.units - units,
+    });
+  }
+  return draws;
+}
+
+function drawPart(holding: Holding, quantity: Units, splits: ClassSplits): Draw | undefined {
+  const draws = waysToDraw(holding, quantity, splits);
+  return draws.find((draw) => covers(draw.reading, draw.quantity)) ?? draws[0];
 }
 
 function covers({ units, tolerance }: QuantityReading, quantity: Units): boolean {
   return units >= quantity || equalWithin(units, quantity, tolerance);
 }
 
-function remaining(readings: readonly QuantityReading[], draw: Draw): QuantityReading[] {
-  const covering = readings.filter((reading) => covers(reading, draw.quantity));
-  const left = covering.map((reading) => ({ ...reading, units: atLeastZero(reading.units - draw.quantity) }));
+function remaining(holding: Holding, quantity: Units, splits: ClassSplits): Holding {
+  const { date, readings, isIncomplete } = holding;
+  const nextSplit = splits.countThrough(date);
+  // What is certain for later days comes first.
+  const draws = waysToDraw(holding, quantity, splits).sort((a, b) => Number(isEarlier(a)) - Number(isEarlier(b)));
+  function isEarlier({ reading }: Draw): boolean {
+    return reading.kind !== 'unadjusted' && reading.nextSplit < nextSplit;
+  }
+  const covering = draws.filter((draw) => covers(draw.reading, draw.quantity));
+  const [first] = readings;
   // After an over-draw nothing is left, whichever way the splits are read.
-  return left.length > 0 ? left : [{ ...draw.reading, units: 0n }];
+  if (covering.length === 0) return { ...holding, readings: first ? [{ ...first, units: 0n, nextSplit }] : [] };
+  // The least that is possible may be less than the least that was followed.
+  const left = (isIncomplete ? draws : covering).map(({ reading, remainder }) => ({
+    ...reading,
+    units: atLeastZero(remainder),
+  }));
+  return limited({ ...holding, readings: distinct(left) });
 }
 
 function atLeastZero(units: Units): Units {

@@ -1,8 +1,9 @@
 import type { Book } from '../book';
+import { laterDate } from '../dates';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { formatUnits, type Units } from '../units';
+import { formatUnits, sum, type Units } from '../units';
 
 /**
  * Exercises of warrants. A WarrantExercise states neither a quantity nor a balance, so how much was exercised shows only
@@ -33,8 +34,8 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
   const source = textOf(issuance.data, 'quantity_source');
   if (source !== 'INSTRUMENT_FIXED' && source !== 'INSTRUMENT_MAX') return;
   const last = exercises[exercises.length - 1];
-  const delivered = deliveredBy(exercises, book);
-  const quantity = last === undefined ? undefined : quantityOf(security, last.date, book);
+  const { delivered, date: deliveredOn } = deliveredBy(exercises, book) ?? {};
+  const quantity = deliveredOn === undefined ? undefined : quantityOf(security, deliveredOn, book);
   if (last === undefined || delivered === undefined || quantity === undefined) return;
 
   const details = { quantity: formatUnits(quantity), delivered: formatUnits(delivered) };
@@ -66,18 +67,25 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
   });
 }
 
-/** The stock that the exercises result in, or `undefined` when it cannot be told or also has another origin. */
-function deliveredBy(exercises: readonly SecurityStep[], book: Book): Units | undefined {
-  const last = exercises[exercises.length - 1]?.date ?? '';
+/**
+ * The stock that the exercises result in, in the units of the last certificate or exercise. `undefined` when it cannot be
+ * told or also has another origin.
+ */
+function deliveredBy(exercises: readonly SecurityStep[], book: Book): { delivered: Units; date: string } | undefined {
   const own = new Set(exercises.map(({ event }) => event));
-  let delivered = 0n;
+  const results: SecurityTimeline[] = [];
+  let date = exercises[exercises.length - 1]?.date ?? '';
   for (const id of new Set(exercises.flatMap(({ event }) => event.resultIds))) {
     const result = book.securities.get(id);
     if (result?.family !== 'stock' || result.issued === undefined || result.issued.units < 0n) return undefined;
     if (book.claims.get(id)?.some(({ event }) => !own.has(event)) === true) return undefined;
-    delivered += result.splits.scaleBetween(result.issued.units, result.issuedOn, last);
+    results.push(result);
+    date = laterDate(date, result.issuedOn);
   }
-  return delivered;
+  const delivered = sum(
+    results.map(({ splits, issued, issuedOn }) => splits.scaleBetween(issued?.units ?? 0n, issuedOn, date))
+  );
+  return { delivered, date };
 }
 
 /** What the warrant is for on a date: scaled by the splits of its class, or as issued when its terms do not adjust. */
