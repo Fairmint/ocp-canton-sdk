@@ -11,7 +11,7 @@ import { canonicalizeOcfNumeric10 } from '../../../src/utils/numeric10';
 import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../../src/utils/ocfZodSchemas';
 import { normalizeObjectType } from '../../../src/utils/planSecurityAliases';
 import { isRecord } from '../../../src/utils/typeConversions';
-import { optionalReferenceFields, ZERO_UUID } from '../../../src/utils/zeroUuidNormalization';
+import { normalizeZeroUuidReferences } from '../../../src/utils/zeroUuidNormalization';
 import { loadFixtureRecords, tryWriteToLedgerData, type OcfRecord } from '../../utils/fixtureRecords';
 import { readFromLedgerData } from '../../utils/ledgerRoundTrip';
 import { RandomOcfObjects } from '../../utils/randomOcfObject';
@@ -66,7 +66,7 @@ function isSameValue(written: unknown, read: unknown): boolean {
  */
 function inCurrentSpelling(object: OcfRecord): OcfRecord {
   const objectType = normalizeObjectType(object.object_type as string);
-  const result: OcfRecord = { ...object, object_type: objectType };
+  const result: OcfRecord = { ...normalizeZeroUuidReferences(object), object_type: objectType };
   if (objectType === 'STOCK_PLAN' && 'stock_class_id' in result) {
     result.stock_class_ids = [result.stock_class_id];
     delete result.stock_class_id;
@@ -80,7 +80,6 @@ function inCurrentSpelling(object: OcfRecord): OcfRecord {
     if ('quantity' in result) result.quantity_source ??= 'UNSPECIFIED';
     else if (result.quantity_source === 'UNSPECIFIED') delete result.quantity_source;
   }
-  for (const field of optionalReferenceFields(objectType)) if (result[field] === ZERO_UUID) delete result[field];
   return result;
 }
 

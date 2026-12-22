@@ -16,6 +16,8 @@ import {
   option,
   optionCancellation,
   optionExercise,
+  safe,
+  safeTrigger,
   stakeholder,
   stock,
   stockCancellation,
@@ -180,6 +182,17 @@ describe('validateOcfBook on bad data', () => {
       ]).violations.map(({ rule }) => rule);
     expect(reissued('00000000-0000-0000-0000-000000000000')).toEqual([]);
     expect(reissued('gone')).toEqual(['missing_split']);
+  });
+
+  it('takes the all-zero UUID of a database for no target of a conversion right', () => {
+    const converting = (target: string) =>
+      validateOcfBook([
+        ...definitions(),
+        safe('c', { conversion_triggers: [safeTrigger('c1', target)] }),
+        warrant('w', { exercise_triggers: [exerciseTrigger('w1', target)] }),
+      ]).violations.map(({ rule }) => rule);
+    expect(converting('00000000-0000-0000-0000-000000000000')).toEqual([]);
+    expect(converting('gone')).toEqual(['missing_conversion_target']);
   });
 
   it('reports every malformed field once and derives nothing from them', () => {
