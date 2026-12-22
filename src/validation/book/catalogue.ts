@@ -338,7 +338,7 @@ export const OCF_BOOK_RULES = {
   // What the writers of this SDK do with valid OCF
   not_writable: warning(
     'ledger',
-    'The SDK refuses to write a valid object, mostly for a value that the current contract cannot store.'
+    'The SDK refuses to write a valid object, mostly for a value that the current contract cannot store. What the contract checks between objects is not covered.'
   ),
   empty_text: warning('ledger', 'A text is empty, which is not kept on the ledger.'),
 } as const;

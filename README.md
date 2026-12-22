@@ -111,7 +111,8 @@ for (const { operations } of batches) {
    can be refused whichever goes first. An example is a new class, an edit that adds it to a plan,
    and a grant of it from that plan.
 6. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
-   store. Step 2 has already reported each of them as `not_writable`.
+   store. Step 2 has already reported each of them as `not_writable`. The contract also checks the
+   objects of the cap table against each other, and can still refuse a book that passed step 2.
 
 ## Validate a whole book
 
@@ -150,6 +151,11 @@ authorized, or numbers that only fit when a quantity is read in the units from b
 limit of the current contract is a warning too, because the object is still valid OCF:
 `not_writable` gives the reason of the writers. `OCF_BOOK_RULES` lists every rule with its severity,
 its basis and a description.
+
+**A book that passes can still be refused by the ledger.** `not_writable` looks at one object at a
+time. After each batch, the contract also checks the objects of the cap table against each other,
+and it is stricter there than OCF. For example, it refuses a grant of a class that its stock plan
+does not list, which is only the warning `plan_excludes_class` here.
 
 **In a report**, show every violation, and start with those that have no `causedBy`: the others
 follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
