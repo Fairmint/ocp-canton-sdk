@@ -668,9 +668,18 @@ describe('extractCantonOcfManifest', () => {
       expect(getStakeholderAsOcf).toHaveBeenCalledTimes(8);
     });
 
-    it('starts the count of network failures again after any other answer', async () => {
+    it.each<[string, () => unknown, string[]]>([
+      ['a successful read', () => readStakeholder('cid-01'), ['network', 'network']],
+      [
+        'any other failure',
+        () => {
+          throw new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND');
+        },
+        ['network', 'not_found', 'network'],
+      ],
+    ])('starts the count of network failures again after %s', async (_case, secondRead, reasons) => {
       getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
-        if (contractId === 'cid-01') throw new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND');
+        if (contractId === 'cid-01') return secondRead();
         throw new Error('connect ECONNREFUSED 127.0.0.1:3975');
       });
 
@@ -680,7 +689,7 @@ describe('extractCantonOcfManifest', () => {
         maxConsecutiveNetworkFailures: 2,
       });
 
-      expect(skipped.map(({ reason }) => reason)).toEqual(['network', 'not_found', 'network']);
+      expect(skipped.map(({ reason }) => reason)).toEqual(reasons);
     });
 
     it.each<ExtractCantonOcfOptions>([
