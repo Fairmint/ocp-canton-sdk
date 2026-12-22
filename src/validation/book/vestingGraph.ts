@@ -39,7 +39,7 @@ export interface VestingGraph {
   /** The different totals of the paths from start to end, or `undefined` when there are none or too many to follow. */
   readonly totals: readonly PathTotal[] | undefined;
   readonly hasPredecessor: (conditionId: string) => boolean;
-  /** Whether a path leads from one condition to another. */
+  /** Whether a path leads from one condition to another. In a very large graph also `true` when that takes too long to tell. */
   readonly leadsTo: (from: string, to: string) => boolean;
   /** Conditions in an order in which each comes after all that lead to it. One in or behind a circle has no place. */
   readonly order: ReadonlyMap<string, number>;
@@ -211,8 +211,15 @@ function dependencies(nodes: ReadonlyMap<string, VestingNode>): Map<string, stri
   return waiting;
 }
 
+/**
+ * How many steps the searches of one graph may take together. Each search keeps what it reached, so without a limit the
+ * time and memory for conditions that all count from different ones grow with the square of their number.
+ */
+const MAX_SEARCH_STEPS = 1_000_000;
+
 function reachability(nodes: ReadonlyMap<string, VestingNode>): VestingGraph['leadsTo'] {
   const searches = new Map<string, { reached: Set<string>; pending: string[] }>();
+  let steps = 0;
   return (from, to) => {
     if (nodes.get(from)?.next.includes(to) === true) return true;
     const search = searches.get(from) ?? { reached: new Set(), pending: [from] };
@@ -220,9 +227,12 @@ function reachability(nodes: ReadonlyMap<string, VestingNode>): VestingGraph['le
     const { reached, pending } = search;
     // Goes on where the last question about `from` stopped, and no further than this one needs.
     while (!reached.has(to)) {
+      if (pending.length > 0 && steps >= MAX_SEARCH_STEPS) return true;
       const id = pending.pop();
       if (id === undefined) return false;
-      for (const other of nodes.get(id)?.next ?? []) {
+      const next = nodes.get(id)?.next ?? [];
+      steps += 1 + next.length;
+      for (const other of next) {
         if (reached.has(other)) continue;
         reached.add(other);
         pending.push(other);

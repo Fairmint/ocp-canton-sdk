@@ -162,6 +162,24 @@ describe('vesting records', () => {
     expect(findings(history)).toEqual(['vesting_not_started?']);
   });
 
+  it('need a start on each security that a grant was divided into, unless the grant had one', () => {
+    const divided = (startedId: string, date: string) =>
+      findings([
+        ...grant,
+        tx('TX_EQUITY_COMPENSATION_TRANSFER', 'x', {
+          security_id: 'o',
+          quantity: '40',
+          resulting_security_ids: ['t'],
+          balance_security_id: 'b',
+        }),
+        option('t', { date: D, quantity: '40', vesting_terms_id: 'two', stakeholder_id: 'bob' }),
+        option('b', { date: D, quantity: '60', vesting_terms_id: 'two' }),
+        vestingStart('v', startedId, { date }),
+      ]);
+    expect(divided('o', '2020-01-01')).toEqual([]);
+    expect(divided('t', D)).toEqual(['vesting_not_started?']);
+  });
+
   describe('on a security made of others', () => {
     const started = [...grant, vestingStart('v', 'o')];
     const first = vestingEvent('e', 'o', 'first', { date: '2020-06-01' });
@@ -215,6 +233,27 @@ describe('vesting records', () => {
       expect(
         findings([...started, first, ...rewritten, vestingEvent('h', 'b', 'b-first', { date: '2023-01-01' })])
       ).toEqual(['vesting_off_path?']);
+    });
+
+    it('may take any path when other terms of its source use the same ids', () => {
+      const branches = vestingTerms('own', [
+        condition('start', ON_START, ['first', 'early'], part('0', '1')),
+        condition('first', ON_EVENT, []),
+        condition('early', ON_EVENT, [], part('1', '1')),
+      ]);
+      const continued = (termsId: string) =>
+        findings([
+          branches,
+          terms,
+          option('o', { vesting_terms_id: termsId }),
+          vestingStart('v', 'o'),
+          first,
+          optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+          option('b', { date: D, quantity: '60', vesting_terms_id: 'own' }),
+          next('early'),
+        ]);
+      expect(continued('two')).toEqual([]);
+      expect(continued('own')).toEqual(['vesting_off_path?']);
     });
 
     it('go on from any of several sources', () => {
@@ -516,6 +555,77 @@ describe('explicit vestings', () => {
     ).toEqual([]);
   });
 
+  it('may be left out by a successor only for vested shares that were not exercised before', () => {
+    const sold = (exercised: string, left: string, fields: OcfJson = {}, more: OcfJson[] = []) =>
+      findings([
+        option('o', { ...tranches(['2020-06-01', '50'], ['2025-01-01', '50']), ...fields }),
+        optionExercise('x', 'o', exercised, ['s'], { date: '2020-07-01' }),
+        stock('s', { date: '2020-07-01', quantity: exercised }),
+        ...more,
+        tx('TX_EQUITY_COMPENSATION_TRANSFER', 'y', { security_id: 'o', quantity: left, resulting_security_ids: ['t'] }),
+        option('t', { date: D, quantity: left, stakeholder_id: 'bob' }),
+      ]);
+    const lost = 'successor_vesting_lost?';
+    expect(sold('50', '50')).toEqual([lost]);
+    expect(sold('50', '50', { early_exercisable: true })).toEqual([]);
+    // Unvested options that are cancelled leave the vested ones that were not exercised.
+    const cancelled = (left: string) =>
+      findings([
+        option('o', tranches(['2020-06-01', '50'], ['2025-01-01', '50'])),
+        optionExercise('x', 'o', '20', ['s'], { date: '2020-07-01' }),
+        stock('s', { date: '2020-07-01', quantity: '20' }),
+        optionCancellation('y', 'o', `${80 - Number(left)}`, { balance_security_id: 'b' }),
+        option('b', { date: D, quantity: left }),
+      ]);
+    expect(cancelled('30')).toEqual([]);
+    expect(cancelled('31')).toEqual([lost]);
+  });
+
+  it('may be left out for the same shares counted after a split', () => {
+    const sold = (left: string, splitOn: string, exercisedOn: string, exercised: string) =>
+      findings([
+        option('o', tranches(['2020-06-01', '50'], ['2025-01-01', '50'])),
+        stockSplit('sp', '2', '1', { date: splitOn }),
+        authorize('au', '20000000', { date: splitOn }),
+        optionExercise('x', 'o', exercised, ['s'], { date: exercisedOn }),
+        stock('s', { date: exercisedOn, quantity: exercised }),
+        optionCancellation('y', 'o', `${160 - Number(left)}`, { balance_security_id: 'b' }),
+        option('b', { date: D, quantity: left }),
+      ]);
+    const lost = 'successor_vesting_lost?';
+    // Of the 100 vested ones after the split, 40 were exercised, or 20 before it. A split allows for rounding.
+    for (const [splitOn, exercisedOn, exercised] of [
+      ['2020-08-01', '2020-07-01', '20'],
+      ['2020-07-01', '2020-08-01', '40'],
+      ['2020-07-01', '2020-07-01', '20'],
+      [D, '2020-07-01', '20'],
+      [D, D, '40'],
+    ] as const) {
+      expect(sold('60', splitOn, exercisedOn, exercised)).not.toContain(lost);
+      expect(sold('82', splitOn, exercisedOn, exercised)).toContain(lost);
+    }
+  });
+
+  it('may have paid out more than they state before a successor leaves them out', () => {
+    const units = { compensation_type: 'RSU', exercise_price: undefined };
+    expect(
+      findings([
+        option('o', { ...units, ...tranches(['2020-06-01', '50'], ['2020-10-01', '30'], ['2025-01-01', '20']) }),
+        tx('TX_EQUITY_COMPENSATION_RELEASE', 'x', {
+          security_id: 'o',
+          quantity: '60',
+          release_price: { amount: '1', currency: 'USD' },
+          settlement_date: '2020-07-01',
+          resulting_security_ids: ['s'],
+          date: '2020-07-01',
+        }),
+        stock('s', { date: '2020-07-01', quantity: '60' }),
+        optionCancellation('y', 'o', '20', { balance_security_id: 'b' }),
+        option('b', { ...units, date: D, quantity: '30' }),
+      ])
+    ).not.toContain('successor_vesting_lost?');
+  });
+
   describe('may be left out where a split explains the number', () => {
     const moved = (make: typeof stock, date: string, quantity: string, more: OcfJson[], fields: OcfJson = {}) =>
       findings([
@@ -573,6 +683,27 @@ describe('explicit vestings', () => {
       ]);
     expect(exercised('50')).not.toContain('exercise_unvested?');
     expect(exercised('60')).toContain('exercise_unvested?');
+  });
+
+  it('are compared with all exercises in the same units', () => {
+    const exercised = (first: string, second: string, splitOn = '2020-06-01') =>
+      findings([
+        option('o', { quantity: '200', ...tranches(['2020-01-01', '100'], ['2025-01-01', '100']) }),
+        optionExercise('x', 'o', first, ['s'], { date: '2020-05-01' }),
+        stock('s', { date: '2020-05-01', quantity: first }),
+        stockSplit('sp', '1', '10', { date: splitOn }),
+        optionExercise('y', 'o', second, ['t']),
+        stock('t', { date: D, quantity: second }),
+      ]);
+    const unvested = 'exercise_unvested?';
+    // Either 110 of 100, or 56 of 10.
+    expect(exercised('60', '50')).toContain(unvested);
+    // 100 of 100 when the split did not change the grant, and 10 of 10 when it did.
+    expect(exercised('60', '40')).not.toContain(unvested);
+    expect(exercised('60', '4')).not.toContain(unvested);
+    expect(exercised('100', '5')).toContain(unvested);
+    // On the day of the split, 60 may have been 6.
+    expect(exercised('60', '4', '2020-05-01')).not.toContain(unvested);
   });
 
   describe('of several lots sold into one certificate', () => {

@@ -91,10 +91,7 @@ function isIterable(value: unknown): value is Iterable<unknown> {
 
 function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
   const entries: unknown[] = [];
-  const refuse = (subject: string, reason: string): void => {
-    report.add('unreadable_object', { subject, message: `The ${subject} cannot be read as OCF objects: ${reason}` });
-  };
-  // Reading a property or the next entry can run code of the caller's, which may throw.
+  // Reading a property or the next entry can run code of the caller's, which may throw. So can asking what there is.
   const read = (subject: string, valueOf: () => unknown): void => {
     try {
       const value = valueOf();
@@ -102,29 +99,30 @@ function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
       if (!isIterable(value)) throw new TypeError('it is not a list');
       for (const entry of value) entries.push(entry);
     } catch (error) {
-      refuse(subject, errorText(error));
+      const message = `The ${subject} cannot be read as OCF objects: ${errorText(error)}`;
+      report.add('unreadable_object', { subject, message });
     }
   };
 
-  if (!isRecord(input) || isIterable(input)) {
-    read('input', () => (isIterable(input) ? input : null));
-    return entries;
-  }
-  if ('object_type' in input || !['issuer', ...MANIFEST_LISTS].some((key) => key in input)) {
-    refuse('input', 'it is one object, and neither a list of them nor a manifest');
-    return entries;
-  }
-  read('issuer', () => (input.issuer === undefined || input.issuer === null ? undefined : [input.issuer]));
-  for (const list of MANIFEST_LISTS) read(list, () => input[list]);
-  // A misspelled list would otherwise go unchecked without a word.
-  for (const key of Object.keys(input)) {
-    if (key === 'issuer' || (MANIFEST_LISTS as readonly string[]).includes(key)) continue;
-    read(key, () => {
-      const value = input[key];
-      if (value === undefined || value === null) return undefined;
-      throw new TypeError('a manifest has no such member');
-    });
-  }
+  read('input', () => {
+    if (isIterable(input)) return input;
+    if (!isRecord(input)) return null;
+    if ('object_type' in input || !['issuer', ...MANIFEST_LISTS].some((key) => key in input)) {
+      throw new TypeError('it is one object, and neither a list of them nor a manifest');
+    }
+    read('issuer', () => (input.issuer === undefined || input.issuer === null ? undefined : [input.issuer]));
+    for (const list of MANIFEST_LISTS) read(list, () => input[list]);
+    // A misspelled list would otherwise go unchecked without a word.
+    for (const key of Object.keys(input)) {
+      if (key === 'issuer' || (MANIFEST_LISTS as readonly string[]).includes(key)) continue;
+      read(key, () => {
+        const value = input[key];
+        if (value === undefined || value === null) return undefined;
+        throw new TypeError('a manifest has no such member');
+      });
+    }
+    return undefined;
+  });
   return entries;
 }
 

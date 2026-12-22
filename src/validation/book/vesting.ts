@@ -1,9 +1,9 @@
 import { compareText, countPrefix } from './collections';
 import { parseDate } from './dates';
 import { objectsOf, textOf, unitsOf, type BookRecord } from './records';
-import { hasFraction } from './splits';
+import { hasFraction, type ClassSplits } from './splits';
 import type { SecurityStep, SecurityTimeline } from './timeline';
-import { largest, ONE, type Units } from './units';
+import { largest, ONE, smallest, type Units } from './units';
 
 /** The explicit `vestings` of an issuance, in the units of the issuance. */
 export class StatedVestings {
@@ -57,74 +57,108 @@ export function hasVesting({ data }: BookRecord): boolean {
   return textOf(data, 'vesting_terms_id') !== undefined || objectsOf(data, 'vestings').length > 0;
 }
 
+/** What some events of a security add up to over time. A record of the day of a split may be in the units of either side. */
+export class StepTotals {
+  /** What the first `n` steps add up to, in the units of the last of them. */
+  private readonly totals: Units[] = [0n];
+  /** The same as stated, whatever the units. */
+  private readonly stated: Units[] = [0n];
+
+  constructor(
+    /** In date order. */
+    readonly steps: readonly SecurityStep[],
+    private readonly splits: ClassSplits,
+    /** Which of the readings of a step counts. */
+    choose: typeof largest
+  ) {
+    let [total, stated, day] = [0n, 0n, ''];
+    for (const { date, event } of steps) {
+      const units = event.quantity?.units ?? 0n;
+      total =
+        splits.scaleBetween(total, day, date) + choose(scaledFrom(date, units, splits.countThrough(date), splits));
+      stated += units;
+      day = date;
+      this.totals.push(total);
+      this.stated.push(stated);
+    }
+  }
+
+  /** By the end of a day, in the units of the day. */
+  through(date: string): Units {
+    const count = this.countThrough(date);
+    return this.splits.scaleBetween(this.totals[count] ?? 0n, this.steps[count - 1]?.date ?? date, date);
+  }
+
+  /** By the end of a day, in the units from before the splits of the day. */
+  beforeSplit(date: string): Units {
+    const { splits, steps } = this;
+    const earlier = countPrefix(steps, (step) => step.date < date);
+    const last = steps[earlier - 1]?.date ?? date;
+    return (
+      splits.scale(this.totals[earlier] ?? 0n, splits.countThrough(last), splits.countBefore(date)) +
+      this.unadjusted(date) -
+      (this.stated[earlier] ?? 0n)
+    );
+  }
+
+  /** By the end of a day, when no split changed the terms. */
+  unadjusted(date: string): Units {
+    return this.stated[this.countThrough(date)] ?? 0n;
+  }
+
+  private countThrough(date: string): number {
+    return countPrefix(this.steps, (step) => step.date <= date);
+  }
+}
+
+/** The readings of what a record of a day states, which may be in the units from before a split of that day. */
+function scaledFrom(date: string, units: Units, to: number, splits: ClassSplits): Units[] {
+  return [splits.countThrough(date), splits.countBefore(date)].map((from) => splits.scale(units, from, to));
+}
+
 /**
  * The most that can have vested of a security by the end of a day, by its explicit vestings and its accelerations.
  * Accelerated shares count on top of the tranches, although some sources write the tranches as they stand after the
  * acceleration.
  */
 export class VestedShares {
-  private readonly accelerations: readonly SecurityStep[];
-  /** What the first `n` accelerations add up to, in the units of the last of them. */
-  private readonly accelerated: Units[] = [0n];
-  /** The same as stated, whatever the units. */
-  private readonly stated: Units[] = [0n];
+  private readonly accelerated: StepTotals;
 
   constructor(
     private readonly security: SecurityTimeline,
     private readonly vestings: StatedVestings
   ) {
-    const { splits } = security;
-    this.accelerations = accelerationsOf(security);
-    let [total, stated, day] = [0n, 0n, ''];
-    for (const { date, event } of this.accelerations) {
-      const units = event.quantity?.units ?? 0n;
-      total = splits.scaleBetween(total, day, date) + this.scaledFrom(date, units, splits.countThrough(date));
-      stated += units;
-      day = date;
-      this.accelerated.push(total);
-      this.stated.push(stated);
-    }
+    this.accelerated = new StepTotals(accelerationsOf(security), security.splits, largest);
   }
 
   /** In the units of the day. */
   atMost(date: string): Units {
-    const { splits, issuedOn } = this.security;
-    const count = this.countThrough(date);
-    const last = this.accelerations[count - 1]?.date ?? date;
-    return (
-      this.scaledFrom(issuedOn, this.vestings.through(date), splits.countThrough(date)) +
-      splits.scaleBetween(this.accelerated[count] ?? 0n, last, date)
-    );
+    return this.scheduled(date, this.security.splits.countThrough(date)) + this.accelerated.through(date);
   }
 
   /** In the units from before the splits of the day. */
   beforeSplit(date: string): Units {
-    const { splits, issuedOn } = this.security;
-    const to = splits.countBefore(date);
-    const [earlier, count] = [countPrefix(this.accelerations, (step) => step.date < date), this.countThrough(date)];
-    const last = this.accelerations[earlier - 1]?.date ?? date;
-    return (
-      this.scaledFrom(issuedOn, this.vestings.through(date), to) +
-      splits.scale(this.accelerated[earlier] ?? 0n, splits.countThrough(last), to) +
-      (this.stated[count] ?? 0n) -
-      (this.stated[earlier] ?? 0n)
-    );
+    return this.scheduled(date, this.security.splits.countBefore(date)) + this.accelerated.beforeSplit(date);
   }
 
   /** When no split changed the terms. */
   unadjusted(date: string): Units {
-    return this.vestings.through(date) + (this.stated[this.countThrough(date)] ?? 0n);
+    return this.vestings.through(date) + this.accelerated.unadjusted(date);
   }
 
-  /** Scales what a record of a day states, which may be in the units from before a split of that day. */
-  private scaledFrom(date: string, units: Units, to: number): Units {
-    const { splits } = this.security;
-    return largest([splits.countThrough(date), splits.countBefore(date)].map((from) => splits.scale(units, from, to)));
+  private scheduled(date: string, to: number): Units {
+    const { issuedOn, splits } = this.security;
+    return largest(scaledFrom(issuedOn, this.vestings.through(date), to, splits));
   }
+}
 
-  private countThrough(date: string): number {
-    return countPrefix(this.accelerations, (step) => step.date <= date);
-  }
+/** The least that exercises and releases have taken of a security over time. */
+export function sharesTaken({ steps, splits }: SecurityTimeline): StepTotals {
+  const draws = steps.filter(
+    ({ event: { action, quantity }, endedBy }) =>
+      (action === 'exercise' || action === 'release') && endedBy === undefined && (quantity?.units ?? 0n) > 0n
+  );
+  return new StepTotals(draws, splits, smallest);
 }
 
 /** The accelerations of a security while it was in use, in date order. */

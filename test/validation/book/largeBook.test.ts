@@ -2,7 +2,10 @@ import { validateOcfBook } from '../../../src';
 import { findings } from './bookFindings';
 import {
   authorize,
+  condition,
   exerciseTrigger,
+  monthsAfter,
+  ON_START,
   option,
   optionExercise,
   ratioMechanism,
@@ -12,6 +15,7 @@ import {
   stockPlan,
   stockTransfer,
   tx,
+  vestingTerms,
   warrant,
   type OcfJson,
 } from './bookFixtures';
@@ -225,6 +229,30 @@ describe('one list for thousands of events', () => {
         const history = make(count);
         return () => expect(findings(history)).toEqual(expected);
       });
+    },
+    TIMEOUT_MS
+  );
+
+  it(
+    'follows vesting conditions that all count from different ones only as far as it can',
+    () => {
+      // Searching to the end takes about 50 times as long.
+      expectLinearGrowth(
+        16_000,
+        (count) => {
+          const conditions = Array.from({ length: count }, (_, index) =>
+            condition(
+              `c${index}`,
+              index === 0 ? ON_START : monthsAfter(`c${Math.floor(index / 2)}`),
+              index + 1 < count ? [`c${index + 1}`] : [],
+              { portion: { numerator: '1', denominator: `${count}` } }
+            )
+          );
+          const history = [vestingTerms('v', conditions)];
+          return () => expect(findings(history)).toEqual([]);
+        },
+        25
+      );
     },
     TIMEOUT_MS
   );
