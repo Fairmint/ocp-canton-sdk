@@ -1,7 +1,7 @@
 import type { Book } from '../book';
-import { compareText, take } from '../collections';
+import { compareText, countPrefix, take } from '../collections';
 import { objectsOf, textOf } from '../records';
-import { MAX_KNOWN_IDS, type Reporter } from '../report';
+import { MAX_KNOWN_IDS, nameSome, type Reporter } from '../report';
 import { usedUpOn, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { VestingGraph } from '../vestingGraph';
 
@@ -13,13 +13,16 @@ export function checkVestingEvents(book: Book, report: Reporter): void {
     if (action === 'vesting_start') for (const id of sourceIds) started.add(book.lineageOf(id));
   }
 
-  for (const security of book.securities.values()) {
+  const paths = new Map<string, VestingPath>();
+  for (const security of sourcesFirst(book)) {
     if (security.family === 'convertible') continue;
+    const inherited = conditionsBefore(security, paths, book);
     const graph = book.vestingGraphOf(textOf(security.issuance.data, 'vesting_terms_id'));
     const met = security.steps.filter(
       ({ event }) => event.action === 'vesting_start' || event.action === 'vesting_event'
     );
-    if (met.length > 0) checkRecords(security, met, graph, report);
+    const own = met.length > 0 ? checkRecords(security, met, graph, inherited, book, report) : [];
+    paths.set(security.securityId, { inherited, own });
     if (graph !== undefined && book.full && !started.has(book.lineageOf(security.securityId))) {
       checkNotStarted(security, graph, report);
     }
@@ -31,17 +34,67 @@ interface MetCondition {
   readonly conditionId: string;
 }
 
+/** The conditions a security went through. */
+interface VestingPath {
+  /** The last ones met on the securities it was made of. */
+  readonly inherited: readonly string[];
+  /** Those recorded on itself, in date order. */
+  readonly own: readonly MetCondition[];
+}
+
+/** Every security after those it was made of. In a circle, some have to come before. */
+function* sourcesFirst(book: Book): Iterable<SecurityTimeline> {
+  const seen = new Set<string>();
+  for (const id of book.securities.keys()) {
+    const pending = [{ id, isReady: false }];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      if (next.isReady) {
+        const security = book.securities.get(next.id);
+        if (security !== undefined) yield security;
+      } else if (!seen.has(next.id)) {
+        seen.add(next.id);
+        pending.push({ id: next.id, isReady: true });
+        for (const { event } of book.claims.get(next.id) ?? []) {
+          for (const sourceId of event.sourceIds)
+            if (!seen.has(sourceId)) pending.push({ id: sourceId, isReady: false });
+        }
+      }
+    }
+  }
+}
+
+/** The last conditions met on the sources of a security when it was made of them. A conversion makes other shares. */
+function conditionsBefore(
+  { securityId, issuedOn }: SecurityTimeline,
+  paths: ReadonlyMap<string, VestingPath>,
+  book: Book
+): string[] {
+  const conditions = new Set<string>();
+  for (const { event } of book.claims.get(securityId) ?? []) {
+    if (event.action === 'conversion') continue;
+    const date = event.record.date ?? issuedOn;
+    for (const sourceId of event.sourceIds) {
+      const { own = [], inherited = [] } = paths.get(sourceId) ?? {};
+      const last = own[countPrefix(own, (condition) => dateOf(condition) <= date) - 1];
+      for (const id of last === undefined ? inherited : [last.conditionId]) conditions.add(id);
+    }
+  }
+  return [...conditions];
+}
+
 function checkRecords(
   security: SecurityTimeline,
   steps: readonly SecurityStep[],
   graph: VestingGraph | undefined,
+  inherited: readonly string[],
+  book: Book,
   report: Reporter
-): void {
+): MetCondition[] {
   const { securityId, issuance } = security;
   const securityIds = [securityId];
   if (graph === undefined) {
     // Terms that do not exist are reported as a missing reference.
-    if (textOf(issuance.data, 'vesting_terms_id') !== undefined) return;
+    if (textOf(issuance.data, 'vesting_terms_id') !== undefined) return [];
     const hasVestings = objectsOf(issuance.data, 'vestings').length > 0;
     for (const { event } of steps) {
       report.add(hasVestings ? 'vesting_record_beside_vestings' : 'vesting_record_without_terms', {
@@ -50,7 +103,7 @@ function checkRecords(
         securityIds,
       });
     }
-    return;
+    return [];
   }
 
   const met: MetCondition[] = [];
@@ -83,18 +136,22 @@ function checkRecords(
   // OCF does not order the records of one day.
   const place = ({ conditionId }: MetCondition): number => graph.order.get(conditionId) ?? 0;
   met.sort((a, b) => compareText(dateOf(a), dateOf(b)) || place(a) - place(b));
-  checkOrder(security, met, graph, report);
+  return checkOrder(security, met, graph, inherited, book, report);
 }
 
+/** Returns the conditions that were met on the path. */
 function checkOrder(
   { securityId }: SecurityTimeline,
   met: readonly MetCondition[],
   graph: VestingGraph,
+  inherited: readonly string[],
+  book: Book,
   report: Reporter
-): void {
+): MetCondition[] {
   const securityIds = [securityId];
+  const path: MetCondition[] = [];
   const first = new Map<string, MetCondition>();
-  let latest: MetCondition | undefined;
+  let latest = inherited;
   let earlierEvent: MetCondition | undefined;
   let start: MetCondition | undefined;
   for (const condition of met) {
@@ -134,29 +191,39 @@ function checkOrder(
       }
     } else {
       earlierEvent ??= condition;
-      if (isOffPath(condition, latest, graph)) {
+      if (isOffPath(condition, latest, graph, book)) {
         report.add('vesting_off_path', {
           record,
           message:
-            latest === undefined
+            latest.length === 0
               ? `${record.subject} meets the condition ${conditionId} of ${securityId}, but none of those before it is recorded`
-              : `${record.subject} meets the condition ${conditionId} of ${securityId}, which does not follow from ${latest.conditionId}`,
+              : `${record.subject} meets the condition ${conditionId} of ${securityId}, which does not follow from ${nameSome(latest)}`,
           securityIds,
-          details: { conditionId, ...(latest === undefined ? {} : { after: latest.conditionId }) },
+          details: { conditionId, ...(latest.length === 0 ? {} : { after: latest.join(',') }) },
         });
         continue;
       }
     }
-    latest = condition;
+    latest = [conditionId];
+    path.push(condition);
   }
+  return path;
 }
 
 /** The record's own date: the timeline moves one that is before the issuance. */
 const dateOf = ({ step }: MetCondition): string => step.event.record.date ?? step.date;
 
-function isOffPath({ conditionId }: MetCondition, latest: MetCondition | undefined, graph: VestingGraph): boolean {
+/** Whether a condition can follow none of those met last. A security may repeat the last record of its source. */
+function isOffPath(
+  { conditionId }: MetCondition,
+  latest: readonly string[],
+  graph: VestingGraph,
+  { full }: Book
+): boolean {
   if (!graph.hasPredecessor(conditionId)) return false;
-  return latest === undefined || !graph.leadsTo(latest.conditionId, conditionId);
+  // Part of a book may lack the records before.
+  if (latest.length === 0) return full;
+  return !latest.some((id) => id === conditionId || graph.leadsTo(id, conditionId));
 }
 
 function checkNotStarted(security: SecurityTimeline, graph: VestingGraph, report: Reporter): void {

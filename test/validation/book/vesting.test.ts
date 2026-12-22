@@ -161,6 +161,66 @@ describe('vesting records', () => {
     expect(findings(history)).toEqual(['vesting_not_started?']);
   });
 
+  describe('on a security made of others', () => {
+    const started = [...grant, vestingStart('v', 'o')];
+    const first = vestingEvent('e', 'o', 'first', { date: '2020-06-01' });
+    const second = vestingEvent('f', 'o', 'second', { date: '2020-07-01' });
+    const balance = [
+      optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+      option('b', { date: D, quantity: '60', vesting_terms_id: 'two' }),
+    ];
+    const next = (conditionId: string, securityId = 'b', id = 'g') =>
+      vestingEvent(id, securityId, conditionId, { date: LATER });
+
+    it('go on from the conditions met before', () => {
+      expect(findings([...started, first, ...balance, next('second')])).toEqual([]);
+      expect(findings([...started, ...balance, next('first')])).toEqual([]);
+      const twice = [
+        optionCancellation('y', 'b', '10', { balance_security_id: 'c', date: '2021-06-01' }),
+        option('c', { date: '2021-06-01', quantity: '50', vesting_terms_id: 'two' }),
+      ];
+      expect(findings([...started, first, ...balance, ...twice, next('second', 'c')])).toEqual([]);
+    });
+
+    it('may repeat the last of them, but not go back', () => {
+      expect(findings([...started, first, ...balance, next('first'), next('second', 'b', 'h')])).toEqual([]);
+      expect(findings([...started, first, second, ...balance, next('first')])).toEqual(['vesting_off_path?']);
+    });
+
+    it('do not go on from what its source met later', () => {
+      const late = vestingEvent('e', 'o', 'first', { date: '2021-06-01' });
+      expect(findings([...grant, late, ...balance, next('second')])).toEqual([
+        'record_after_end?',
+        'vesting_off_path?',
+        'vesting_off_path?',
+        'vesting_not_started?',
+      ]);
+    });
+
+    it('go on from any of several sources', () => {
+      const lot = (id: string) => stock(id, { vesting_terms_id: 'two' });
+      const merged = (...met: OcfJson[]) =>
+        findings([
+          terms,
+          lot('s'),
+          lot('t'),
+          ...met,
+          tx('TX_STOCK_CONSOLIDATION', 'x', { security_ids: ['s', 't'], resulting_security_id: 'm' }),
+          stock('m', { date: D, quantity: '200', vesting_terms_id: 'two' }),
+          next('second', 'm'),
+        ]);
+      expect(merged(vestingStart('v', 's'))).toEqual([]);
+      expect(merged(vestingStart('v', 't'))).toEqual([]);
+      expect(merged()).toEqual(['vesting_off_path?', 'vesting_not_started?']);
+    });
+
+    it('may follow records that part of a book lacks', () => {
+      const batch = [option('b', { vesting_terms_id: 'two' }), next('second')];
+      expect(findings([terms, ...batch], { scope: 'partial' })).toEqual([]);
+      expect(findings([terms, ...batch])).toEqual(['vesting_off_path?', 'vesting_not_started?']);
+    });
+  });
+
   it('are not missed on a grant that has ended or in part of a book', () => {
     expect(findings([...grant, optionCancellation('x', 'o', '100')])).toEqual([]);
     expect(validateOcfBook(grant, { scope: 'partial' }).violations).toEqual([]);
