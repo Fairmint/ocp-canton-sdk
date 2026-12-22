@@ -297,11 +297,17 @@ describe('StockClass Converters', () => {
       (data.conversion_rights?.[0]?.conversion_mechanism as unknown as Record<string, unknown>).rounding_type =
         undefined;
 
-      expect(() => convertToDaml('stockClass', data)).toThrow(
+      expect(() => stockClassDataToDaml(data)).toThrow(
         expect.objectContaining({
           name: 'OcpValidationError',
           code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
           fieldPath: 'stockClass.conversion_rights[0].conversion_mechanism.rounding_type',
+        })
+      );
+      expect(() => convertToDaml('stockClass', data)).toThrow(
+        expect.objectContaining({
+          name: 'OcpValidationError',
+          fieldPath: expect.stringMatching(/^conversion_rights\.0\.conversion_mechanism/) as unknown,
         })
       );
     });

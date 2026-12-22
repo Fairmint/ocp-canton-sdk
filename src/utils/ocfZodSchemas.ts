@@ -12,6 +12,7 @@ import {
 } from '../functions/OpenCapTable/capTable/entityTypes';
 import { assertSafeOcfJson } from './ocfJsonValidation';
 import { normalizeOcfData } from './planSecurityAliases';
+import { omitUndefinedProperties } from './safeJson';
 import { normalizeZeroUuidSentinels } from './zeroUuidNormalization';
 
 const ENTITY_OBJECT_TYPE_MAP = Object.fromEntries(
@@ -364,7 +365,8 @@ function parseWithOcfSchema(input: Record<string, unknown>, objectType: string):
  *
  * Exact all-zero UUID database sentinels are normalized to absence before
  * validation. The declared source shape is then validated before other
- * schema-supported aliases are normalized to the SDK's canonical forms.
+ * schema-supported aliases are normalized to the SDK's canonical forms. An
+ * object property set to `undefined` is treated as absent, as it serializes.
  */
 export function parseOcfObject(input: unknown): Record<string, unknown> {
   assertSafeOcfJson(input, 'ocfObject');
@@ -376,7 +378,7 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
     });
   }
 
-  const normalizedInput = normalizeZeroUuidSentinels(input);
+  const normalizedInput = normalizeZeroUuidSentinels(omitUndefinedProperties(input));
   const declaredObjectType = normalizedInput.object_type;
   if (typeof declaredObjectType !== 'string' || declaredObjectType.length === 0) {
     throw new OcpValidationError('object_type', 'Required field is missing or invalid', {

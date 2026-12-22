@@ -12,6 +12,7 @@ import {
   damlStakeholderRelationshipToNative,
   type DamlStakeholderRelationshipType,
 } from '../../src/utils/enumConversions';
+import { parseOcfEntityInput } from '../../src/utils/ocfZodSchemas';
 import { requireFirst } from '../../src/utils/requireDefined';
 import { normalizeNumericString, optionalString } from '../../src/utils/typeConversions';
 
@@ -193,7 +194,7 @@ describe('Boundary Condition Tests', () => {
   });
 
   describe('Null vs Undefined Handling', () => {
-    test('OCF inputs reject explicit undefined while omitted DAML optionals use null', () => {
+    test('OCF inputs treat an explicit undefined property like an omitted one', () => {
       const explicitUndefined: OcfStakeholder = {
         id: 'sh-null-test',
         object_type: 'STAKEHOLDER',
@@ -201,13 +202,6 @@ describe('Boundary Condition Tests', () => {
         stakeholder_type: 'INDIVIDUAL',
         issuer_assigned_id: undefined,
       };
-      expect(() => stakeholderDataToDaml(explicitUndefined)).toThrow(
-        expect.objectContaining({
-          name: OcpValidationError.name,
-          fieldPath: 'stakeholder.issuer_assigned_id',
-        })
-      );
-
       const omitted: OcfStakeholder = {
         id: 'sh-null-test',
         object_type: 'STAKEHOLDER',
@@ -216,6 +210,22 @@ describe('Boundary Condition Tests', () => {
       };
       const result = stakeholderDataToDaml(omitted);
       expect(result.issuer_assigned_id).toBeNull();
+      expect(stakeholderDataToDaml(explicitUndefined)).toEqual(result);
+    });
+
+    test('OCF inputs still reject an undefined array member and an undefined required property', () => {
+      const stakeholder = {
+        id: 'sh-null-test',
+        object_type: 'STAKEHOLDER',
+        name: { legal_name: 'Test' },
+        stakeholder_type: 'INDIVIDUAL',
+      };
+      expect(() =>
+        stakeholderDataToDaml({ ...stakeholder, comments: ['a', undefined] } as unknown as OcfStakeholder)
+      ).toThrow(expect.objectContaining({ name: OcpValidationError.name, fieldPath: 'stakeholder.comments[1]' }));
+      expect(() => parseOcfEntityInput('stakeholder', { ...stakeholder, stakeholder_type: undefined })).toThrow(
+        expect.objectContaining({ name: OcpValidationError.name, fieldPath: 'stakeholder_type' })
+      );
     });
 
     test('optionalString returns null for undefined', () => {
