@@ -30,7 +30,10 @@ const ocp = new OcpClient({
 
 ## Upgrading
 
-### From 0.8.30 or earlier
+### From 0.8.30 or earlier to 0.10.0
+
+0.10.0 still writes OpenCapTable-v34, like 0.8.x. The 0.9.x releases target OpenCapTable-v35, which
+is not deployed; do not move to them.
 
 **Look at the first diff before you submit it.** `computeReplicationDiff` can return edits for data
 that has not changed, because some values that were changed or lost are now written as given: the
