@@ -1,5 +1,6 @@
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import { compareDecimalStrings, compareDecimalSum } from '../../../utils/numeric10';
+import { isRecord } from '../../../utils/typeConversions';
 import type { OcfEntityType } from '../capTable/batchTypes';
 
 /**
@@ -25,9 +26,7 @@ type Check = (value: unknown, path: string) => void;
 type DamlRecord = Readonly<Record<string, unknown>>;
 
 const isPresent = (value: unknown): boolean => value !== null && value !== undefined;
-const isDamlRecord = (value: unknown): value is DamlRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-const asRecord = (value: unknown): DamlRecord => (isDamlRecord(value) ? value : {});
+const asRecord = (value: unknown): DamlRecord => (isRecord(value) ? value : {});
 const asList = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 
@@ -340,7 +339,7 @@ function refuseEmptyText(entityType: OcfEntityType, value: unknown, path: string
   if (value === '') v34CannotStore(path, 'an empty text here', value);
   if (Array.isArray(value)) {
     value.forEach((item, index) => refuseEmptyText(entityType, item, `${path}[${index}]`));
-  } else if (isDamlRecord(value)) {
+  } else if (isRecord(value)) {
     const isVariant = 'tag' in value;
     for (const [field, item] of Object.entries(value)) {
       if (isUncheckedText(entityType, field)) continue;

@@ -202,6 +202,20 @@ export function validateNonNegativeNumeric(value: string, fieldPath: string): vo
   }
 }
 
+/**
+ * Return a limit or count given as an option, such as a batch size or a concurrency.
+ *
+ * @throws {OcpValidationError} if it is not a positive integer
+ */
+export function requirePositiveInteger(value: number, name: string): number {
+  if (Number.isSafeInteger(value) && value > 0) return value;
+  throw new OcpValidationError(name, `${name} must be a positive integer`, {
+    code: OcpErrorCodes.OUT_OF_RANGE,
+    expectedType: 'positive integer',
+    receivedValue: value,
+  });
+}
+
 // ===== Date Validation =====
 
 /**

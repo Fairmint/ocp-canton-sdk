@@ -638,47 +638,6 @@ function normalizeStockReissuanceSplitTransactionId(data: Record<string, unknown
   return rest;
 }
 
-/** Matches a well-formed decimal number (no backtracking risk). */
-const DECIMAL_NUMBER_PATTERN = /^-?\d+\.\d+$/;
-
-function hasTrailingDecimalZeros(value: string): boolean {
-  return value.endsWith('0') && DECIMAL_NUMBER_PATTERN.test(value);
-}
-
-/**
- * Recursively normalize numeric strings with trailing zeros in an OCF data object.
- *
- * Strips trailing zeros from decimal strings (e.g., "100000.00" -> "100000",
- * "0.10" -> "0.1") so semantically equivalent values compare as equal regardless
- * of source formatting.
- *
- * It looks only at the text, so an id or a comment that reads as a decimal ending in '0' is rewritten too. Apply it
- * only to values known to be Numerics; `normalizeOcfData` does not.
- */
-export function deepNormalizeNumericStrings(value: string): string;
-export function deepNormalizeNumericStrings(value: readonly unknown[]): readonly unknown[];
-export function deepNormalizeNumericStrings(value: Record<string, unknown>): Record<string, unknown>;
-export function deepNormalizeNumericStrings(value: unknown): unknown;
-export function deepNormalizeNumericStrings(value: unknown): unknown {
-  if (typeof value === 'string' && hasTrailingDecimalZeros(value)) {
-    return normalizeNumericString(value);
-  }
-  if (Array.isArray(value)) {
-    const mapped = value.map((item) => deepNormalizeNumericStrings(item));
-    return mapped.some((item, i) => item !== value[i]) ? mapped : value;
-  }
-  if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value);
-    const normalized = entries.map(([k, v]) => {
-      const normalizedValue = deepNormalizeNumericStrings(v);
-      return { entry: [k, normalizedValue] as const, changed: normalizedValue !== v };
-    });
-    if (normalized.every(({ changed }) => !changed)) return value;
-    return Object.fromEntries(normalized.map(({ entry }) => entry));
-  }
-  return value;
-}
-
 /**
  * Normalize OCF data for consistent comparison.
  *

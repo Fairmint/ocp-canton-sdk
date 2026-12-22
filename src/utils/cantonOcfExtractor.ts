@@ -43,6 +43,7 @@ import {
 } from './contractReadDiagnostics';
 import { ledgerReadScope } from './readScope';
 import { tryIsoDateToDateString } from './typeConversions';
+import { requirePositiveInteger } from './validation';
 
 // ===== Transaction Sorting =====
 // These utilities ensure Canton transactions are sorted consistently with DB data.
@@ -488,8 +489,9 @@ export interface ExtractCantonOcfOptions {
   /** Called after each object is read or skipped. */
   onProgress?: (progress: ExtractionProgress) => void;
   /**
-   * How many reads in a row may fail for a network reason, each after its retry, before the extraction throws. Default:
-   * 10. It applies to partial extraction too: during an outage a "partial" manifest would hold almost nothing.
+   * How many reads in a row may fail for a network reason, each after its retry, before a partial extraction throws
+   * too. Default: 10. During an outage a "partial" manifest would hold almost nothing. With `failOnReadErrors` the first
+   * such failure throws anyway.
    */
   maxConsecutiveNetworkFailures?: number;
 }
@@ -609,15 +611,6 @@ async function readManifestEntry(
     });
   }
   return transactionEntry(data);
-}
-
-function requirePositiveInteger(value: number, name: string): number {
-  if (Number.isSafeInteger(value) && value > 0) return value;
-  throw new OcpValidationError(name, `${name} must be a positive integer`, {
-    code: OcpErrorCodes.OUT_OF_RANGE,
-    expectedType: 'positive integer',
-    receivedValue: value,
-  });
 }
 
 /**

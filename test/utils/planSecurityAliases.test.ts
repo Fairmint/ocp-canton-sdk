@@ -3,7 +3,6 @@
  */
 
 import {
-  deepNormalizeNumericStrings,
   isPlanSecurityEntityType,
   isPlanSecurityObjectType,
   normalizeEntityType,
@@ -729,80 +728,6 @@ describe('PlanSecurity alias utilities', () => {
     });
 
     describe('numeric-looking strings', () => {
-      describe('deepNormalizeNumericStrings trailing zero stripping', () => {
-        it('strips trailing zeros from nested monetary amount', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            investment_amount: { amount: '100000.00', currency: 'USD' },
-          });
-          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000');
-        });
-
-        it('normalizes "0.00" to "0"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            some_rate: '0.00',
-          });
-          expect(result.some_rate).toBe('0');
-        });
-
-        it('normalizes "0.10" to "0.1"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            some_rate: '0.10',
-          });
-          expect(result.some_rate).toBe('0.1');
-        });
-
-        it('normalizes "1.00" to "1"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '1.00',
-          });
-          expect(result.value).toBe('1');
-        });
-
-        it('normalizes "123.4500" to "123.45"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '123.4500',
-          });
-          expect(result.value).toBe('123.45');
-        });
-
-        it('normalizes negative decimal "-100.00" to "-100"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '-100.00',
-          });
-          expect(result.value).toBe('-100');
-        });
-
-        it('normalizes negative decimal "-0.10" to "-0.1"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '-0.10',
-          });
-          expect(result.value).toBe('-0.1');
-        });
-
-        it('normalizes "0.0" to "0"', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '0.0',
-          });
-          expect(result.value).toBe('0');
-        });
-      });
-
       describe('already-normalized values unchanged', () => {
         it('leaves integer string "100000" unchanged', () => {
           const result = normalizeOcfData({
@@ -890,54 +815,6 @@ describe('PlanSecurity alias utilities', () => {
           });
           expect(result.id).toBe('abc-123-def');
           expect(result.custom_id).toBe('');
-        });
-      });
-
-      describe('deepNormalizeNumericStrings on nested objects and arrays', () => {
-        it('normalizes nested monetary amount but leaves currency', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            investment_amount: { amount: '100000.00', currency: 'USD' },
-          });
-          const investmentAmount = result.investment_amount as Record<string, unknown>;
-          expect(investmentAmount.amount).toBe('100000');
-          expect(investmentAmount.currency).toBe('USD');
-        });
-
-        it('normalizes values inside arrays of objects', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            items: [{ rate: '0.10' }, { rate: '5.00' }],
-          });
-          const items = result.items as Array<Record<string, unknown>>;
-          expect(requireDefined(items[0], 'first normalized item').rate).toBe('0.1');
-          expect(requireDefined(items[1], 'second normalized item').rate).toBe('5');
-        });
-
-        it('normalizes values three levels deep', () => {
-          const result = deepNormalizeNumericStrings({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            conversion_triggers: [
-              {
-                conversion_right: {
-                  conversion_mechanism: {
-                    interest_rates: [{ rate: '0.10' }],
-                  },
-                },
-              },
-            ],
-          });
-          const triggers = result.conversion_triggers as Array<Record<string, unknown>>;
-          const right = requireFirst(triggers, 'normalized conversion trigger').conversion_right as Record<
-            string,
-            unknown
-          >;
-          const mechanism = right.conversion_mechanism as Record<string, unknown>;
-          const rates = mechanism.interest_rates as Array<Record<string, unknown>>;
-          expect(requireFirst(rates, 'normalized interest rate').rate).toBe('0.1');
         });
       });
 

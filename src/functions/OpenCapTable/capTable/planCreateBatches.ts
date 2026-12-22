@@ -4,7 +4,7 @@
  * @module planCreateBatches
  */
 
-import { OcpErrorCodes, OcpValidationError } from '../../../errors';
+import { requirePositiveInteger } from '../../../utils/validation';
 import type { OcfCreatableEntityType, OcfCreateOperation } from './entityTypes';
 import { buildOcfCreateDataFromOperation } from './generatedBatchOperations';
 
@@ -161,15 +161,6 @@ function groupByReference(operations: readonly OcfCreateOperation[]): OcfCreateO
   return groups;
 }
 
-function requireLimit(value: number, name: string): number {
-  if (Number.isSafeInteger(value) && value > 0) return value;
-  throw new OcpValidationError(name, `${name} must be a positive integer`, {
-    code: OcpErrorCodes.OUT_OF_RANGE,
-    expectedType: 'positive integer',
-    receivedValue: value,
-  });
-}
-
 /**
  * Split the creates of a first load into batches, so that each batch refers only to objects in it, in an earlier batch
  * or already on the cap table. Operations of one stage keep their given order.
@@ -202,8 +193,8 @@ export function planCapTableCreateBatches(
   operations: readonly OcfCreateOperation[],
   options: PlanCreateBatchesOptions = {}
 ): PlannedCreateBatch[] {
-  const maxOperations = requireLimit(options.maxOperations ?? DEFAULT_MAX_OPERATIONS, 'maxOperations');
-  const maxBytes = requireLimit(options.maxBytes ?? DEFAULT_MAX_BYTES, 'maxBytes');
+  const maxOperations = requirePositiveInteger(options.maxOperations ?? DEFAULT_MAX_OPERATIONS, 'maxOperations');
+  const maxBytes = requirePositiveInteger(options.maxBytes ?? DEFAULT_MAX_BYTES, 'maxBytes');
 
   // Converting also refuses an operation that has no stage.
   const sizes = new Map(

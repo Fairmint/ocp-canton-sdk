@@ -9,7 +9,7 @@
  */
 
 /** The `type` discriminators of the three OCF conversion rights. */
-export type ConversionRightTypeName =
+type ConversionRightTypeName =
   'STOCK_CLASS_CONVERSION_RIGHT' | 'WARRANT_CONVERSION_RIGHT' | 'CONVERTIBLE_CONVERSION_RIGHT';
 
 /** The mechanisms only one right may use. Custom, percent of capitalization and fixed amount are shared, so absent. */
@@ -22,9 +22,7 @@ const CONVERSION_RIGHT_TYPE_BY_MECHANISM: ReadonlyMap<unknown, ConversionRightTy
 ]);
 
 /** The type an untyped right takes from its mechanism, or `undefined` when several rights share the mechanism. */
-export function impliedConversionRightType(
-  right: Readonly<Record<string, unknown>>
-): ConversionRightTypeName | undefined {
+function impliedConversionRightType(right: Readonly<Record<string, unknown>>): ConversionRightTypeName | undefined {
   const mechanism = right.conversion_mechanism;
   if (mechanism === null || typeof mechanism !== 'object') return undefined;
   return CONVERSION_RIGHT_TYPE_BY_MECHANISM.get((mechanism as { type?: unknown }).type);
