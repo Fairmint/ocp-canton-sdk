@@ -5,7 +5,9 @@
  */
 
 import { stronglyConnectedGroups } from '../../../utils/graph';
+import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
 import { requirePositiveInteger } from '../../../utils/validation';
+import { assertExactBatchOperationEnvelope } from './batchEnvelope';
 import type { OcfCreatableEntityType, OcfCreateOperation } from './entityTypes';
 import { buildOcfCreateDataFromOperation } from './generatedBatchOperations';
 
@@ -162,6 +164,11 @@ export function planCapTableCreateBatches(
   const maxOperations = requirePositiveInteger(options.maxOperations ?? DEFAULT_MAX_OPERATIONS, 'maxOperations');
   const maxBytes = requirePositiveInteger(options.maxBytes ?? DEFAULT_MAX_BYTES, 'maxBytes');
 
+  // The list itself first, so that reading an operation twice gives the same one.
+  assertSafeOcfJson({ operations }, 'plan', { envelopeDepth: 2 });
+  for (const [index, operation] of operations.entries()) {
+    assertExactBatchOperationEnvelope(operation, 'create', `operations[${index}]`);
+  }
   // Converting also refuses an operation that has no stage.
   const sizes = new Map(
     operations.map((operation) => [

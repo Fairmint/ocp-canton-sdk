@@ -196,7 +196,8 @@ function warrantMechanismToDamlVariant(
           // OCF admits an omitted discount only when no discount is given; the DAML field is required.
           discount: mech.discount ?? false,
           discount_percentage:
-            dpct === '' || dpct == null
+            // OCF admits an empty percentage. It says nothing without a discount, and lacks a number with one.
+            dpct == null || (dpct === '' && !mech.discount)
               ? null
               : normalizePercentageString(dpct, `${mechanismPath}.discount_percentage`),
           discount_amount: mech.discount_amount

@@ -16,6 +16,7 @@ import {
 import type { CommandWithDisclosedContracts } from '../../../types/common';
 import { runBestEffort } from '../../../utils/bestEffort';
 import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
+import { assertExactBatchOperationEnvelope } from './batchEnvelope';
 import { type OcfCreateData, type OcfDeleteData, type OcfEditData, type UpdateCapTableResult } from './batchTypes';
 import {
   assertCapTableCapacity,
@@ -75,50 +76,14 @@ export interface CapTableBatchParams extends CommandObservabilityOptions {
   readAs?: string[];
   /**
    * Check the size of the write when the batch is built. A batch close to or over the limit is reported to
-   * `logger.warn`. Without this the batch does not know how large the cap table is, and nothing is checked.
+   * `logger.warn`, so this needs a `logger`, or `enforce`. Without this the batch does not know how large the cap
+   * table is, and nothing is checked.
    */
   capacity?: CapTableBatchCapacityCheck;
 }
 
 function createUpdateCapTableCommandId(): string {
   return `update-captable-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-type BatchOperationEnvelopeKind = 'create' | 'edit' | 'delete';
-
-const BATCH_OPERATION_ENVELOPE_FIELDS = {
-  create: ['type', 'data'],
-  edit: ['type', 'data'],
-  delete: ['type', 'id'],
-} as const satisfies Record<BatchOperationEnvelopeKind, readonly string[]>;
-
-/** Validate the exact public operation envelope before any field is read. */
-function assertExactBatchOperationEnvelope(
-  operation: unknown,
-  kind: BatchOperationEnvelopeKind,
-  fieldPath: string
-): void {
-  assertSafeOcfJson(operation, fieldPath);
-  const record = operation as Record<string, unknown>;
-  const expectedFields = BATCH_OPERATION_ENVELOPE_FIELDS[kind];
-  const allowedFields = new Set<string>(expectedFields);
-  const unknownField = Object.keys(record).find((field) => !allowedFields.has(field));
-  if (unknownField !== undefined) {
-    throw new OcpValidationError(`${fieldPath}.${unknownField}`, `Unexpected ${kind} operation field ${unknownField}`, {
-      code: OcpErrorCodes.INVALID_FORMAT,
-      expectedType: `only ${expectedFields.join(', ')}`,
-      receivedValue: record[unknownField],
-    });
-  }
-
-  for (const field of expectedFields) {
-    if (!Object.prototype.hasOwnProperty.call(record, field)) {
-      throw new OcpValidationError(`${fieldPath}.${field}`, `${kind} operation is missing required field ${field}`, {
-        code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        expectedType: expectedFields.join(', '),
-      });
-    }
-  }
 }
 
 /** Metadata for a batch operation item, used for debugging and error reporting. */
@@ -160,7 +125,14 @@ export class CapTableBatch {
   private editMetas: BatchItemMeta[] = [];
   private deleteMetas: BatchItemMeta[] = [];
 
+  /** @throws OcpValidationError for a `capacity` check that could report to nobody: no `logger` and no `enforce` */
   constructor(params: CapTableBatchParams, client: LedgerJsonApiClient | null = null) {
+    if (params.capacity && !params.capacity.enforce && !params.logger) {
+      throw new OcpValidationError('batch.logger', 'A capacity check needs a logger to warn, or enforce: true', {
+        code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+        expectedType: 'SdkLogger',
+      });
+    }
     this.params = params;
     this.client = client;
   }

@@ -656,6 +656,22 @@ async function forEachConcurrently<Item>(
   }
 }
 
+/** The result of `work`, or a rejection as soon as `signal` is aborted. */
+async function unlessAborted<Result>(signal: AbortSignal | undefined, work: () => Promise<Result>): Promise<Result> {
+  if (!signal) return work();
+  signal.throwIfAborted();
+  const done = new AbortController();
+  const aborted = new Promise<never>((_resolve, reject) => {
+    const abort = (): void => reject(signal.reason as Error);
+    signal.addEventListener('abort', abort, { once: true, signal: done.signal });
+  });
+  try {
+    return await Promise.race([work(), aborted]);
+  } finally {
+    done.abort();
+  }
+}
+
 /** Whether the ledger still holds the cap table that a state was read from, or `undefined` when it does not say. */
 async function isCapTableActive(
   client: LedgerJsonApiClient,
@@ -835,7 +851,9 @@ export async function extractCantonOcfManifestWithReport(
 
   const skipped = [...missingIssuer, ...skippedByPosition.filter((item) => item !== undefined)];
   if (failOnReadErrors && skipped.length > 0) {
-    throw await missingObjectsError(client, cantonState, readScope, skipped, total + missingIssuer.length);
+    throw await unlessAborted(signal, async () =>
+      missingObjectsError(client, cantonState, readScope, skipped, total + missingIssuer.length)
+    );
   }
 
   const manifest: OcfManifest = {

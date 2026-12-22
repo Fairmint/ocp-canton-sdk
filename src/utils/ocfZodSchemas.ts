@@ -10,6 +10,7 @@ import {
   type OcfDataTypeFor,
   type OcfEntityType,
 } from '../functions/OpenCapTable/capTable/entityTypes';
+import { withStatedConversionDefaults } from './conversionRightType';
 import { assertSafeOcfJson } from './ocfJsonValidation';
 import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
 import { omitUndefinedProperties } from './safeJson';
@@ -368,6 +369,7 @@ const REQUIRED_REFERENCE_FIELDS = [
   'stakeholder_id',
   'stock_class_id',
   'stock_plan_id',
+  'trigger_id',
   'vesting_condition_id',
   'resulting_security_id',
   'issuance_ids',
@@ -383,6 +385,14 @@ const CAPITALIZATION_REFERENCE_FIELDS = [
   'include_security_ids',
   'exclude_security_ids',
 ] as const;
+
+/** Lists of objects that have ids and required references of their own. */
+const NESTED_REFERENCE_FIELDS: ReadonlyArray<[list: string, fields: readonly string[]]> = [
+  ['related_objects', ['object_id']],
+  ['conversion_triggers', ['trigger_id']],
+  ['exercise_triggers', ['trigger_id']],
+  ['vesting_conditions', ['id', 'next_condition_ids']],
+];
 
 /** Path of the first of the given fields that holds the all-zero UUID, alone or in a list. */
 function findPlaceholderIn(value: unknown, fields: readonly string[]): string | undefined {
@@ -410,9 +420,17 @@ function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefi
   const capitalizationPath = findPlaceholderIn(data.capitalization_definition, CAPITALIZATION_REFERENCE_FIELDS);
   if (capitalizationPath !== undefined) return `capitalization_definition.${capitalizationPath}`;
 
-  const relatedObjects: unknown[] = Array.isArray(data.related_objects) ? data.related_objects : [];
-  const index = relatedObjects.findIndex((item) => findPlaceholderIn(item, ['object_id']) !== undefined);
-  return index >= 0 ? `related_objects.${index}.object_id` : undefined;
+  for (const [list, fields] of NESTED_REFERENCE_FIELDS) {
+    const items: unknown = data[list];
+    if (!Array.isArray(items)) continue;
+    for (const [index, item] of items.entries()) {
+      const itemPath = findPlaceholderIn(item, fields);
+      if (itemPath !== undefined) return `${list}.${index}.${itemPath}`;
+      const triggerPath = isRecord(item) ? findPlaceholderIn(item.trigger, ['relative_to_condition_id']) : undefined;
+      if (triggerPath !== undefined) return `${list}.${index}.trigger.${triggerPath}`;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -480,11 +498,19 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
   return parseWithOcfSchema(normalized, objectType);
 }
 
+/** The types that hold conversion rights. */
+const CONVERSION_RIGHT_HOLDERS: ReadonlySet<OcfEntityType> = new Set([
+  'convertibleIssuance',
+  'stockClass',
+  'warrantIssuance',
+]);
+
 /**
  * Parse and validate OCF input for a specific SDK entity type.
  *
  * The input may use the spellings the OCF schema keeps for older data: a `TX_PLAN_SECURITY_*` object_type for an
- * equity compensation transaction, or a stock plan's `stock_class_id`. The result always has the canonical form.
+ * equity compensation transaction, or a stock plan's `stock_class_id`. It may also leave out the `type` of a conversion
+ * right, and `discount` where there is none. The result always has the canonical form.
  */
 export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, input: unknown): OcfDataTypeFor<T> {
   assertSafeOcfJson(input, entityType);
@@ -534,7 +560,7 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
     );
   }
 
-  return parsed;
+  return CONVERSION_RIGHT_HOLDERS.has(entityType) ? withStatedConversionDefaults(parsed) : parsed;
 }
 
 /**

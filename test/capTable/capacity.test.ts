@@ -45,6 +45,14 @@ describe('cap table capacity', () => {
     });
   });
 
+  it.each([NaN, -1, 0.5, Infinity])('refuses %d as a number of operations', (count) => {
+    for (const kind of ['creates', 'edits', 'deletes']) {
+      expect(() => assertCapTableCapacity(stateOf(10_001), { [kind]: count })).toThrow(
+        expect.objectContaining({ code: OcpErrorCodes.OUT_OF_RANGE, fieldPath: kind })
+      );
+    }
+  });
+
   it('rates the estimated bytes too, which a book of large objects reaches first', () => {
     const averageObjectBytes = V34_MAX_VIEW_BYTES / 4_000;
 

@@ -641,6 +641,27 @@ describe('extractCantonOcfManifest', () => {
       expect(getStakeholderAsOcf).toHaveBeenCalledTimes(2);
     });
 
+    it('does not wait for the read that explains missing objects when aborted', async () => {
+      getStakeholderAsOcf.mockRejectedValue(new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND'));
+      const controller = new AbortController();
+      const reason = new Error('Shutting down');
+      const getEventsByContractId = jest.fn(async () => {
+        setImmediate(() => controller.abort(reason));
+        return new Promise(() => {});
+      });
+
+      await expect(
+        extractCantonOcfManifest(
+          { getEventsByContractId } as unknown as LedgerJsonApiClient,
+          stateWithStakeholders(1),
+          {
+            signal: controller.signal,
+          }
+        )
+      ).rejects.toBe(reason);
+      expect(getEventsByContractId).toHaveBeenCalledTimes(1);
+    });
+
     it('ends the wait before a retry when aborted', async () => {
       getStakeholderAsOcf.mockRejectedValue(new Error('HTTP 503: upstream unavailable'));
       const controller = new AbortController();

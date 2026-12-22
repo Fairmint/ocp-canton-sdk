@@ -293,7 +293,21 @@ const warrantMechanism = (refused: OcfRecord, accepted: OcfRecord, field: string
   { exercise_triggers: [atWill(warrantRight(accepted))] },
 ];
 
+const exerciseWindow = (period: number) => ({
+  termination_exercise_windows: [{ reason: 'VOLUNTARY_OTHER', period, period_type: 'DAYS' }],
+});
+
 const ROWS: readonly Row[] = [
+  // Whole numbers: a Daml Int has 64 bits, and the largest JavaScript number that fits is 2^63 - 1024.
+  ['convertibleIssuance', 'seniority', { seniority: 2 ** 63 }, { seniority: 2 ** 63 - 1024 }],
+  ['convertibleIssuance', 'seniority', { seniority: 1e21 }, { seniority: 1 }],
+  ['convertibleIssuance', 'seniority', { seniority: -1e19 }, { seniority: 1024 - 2 ** 63 }],
+  [
+    'equityCompensationIssuance',
+    'termination_exercise_windows[0].period',
+    exerciseWindow(2 ** 63),
+    exerciseWindow(2 ** 63 - 1024),
+  ],
   // Quantities
   ['convertibleCancellation', 'amount.amount', { amount: usd('0') }, { amount: usd('0.01') }],
   ['convertibleConversion', 'quantity_converted', { quantity_converted: '0' }, { quantity_converted: '0.0000000001' }],
@@ -562,6 +576,18 @@ const ROWS: readonly Row[] = [
     note([interest('2024-01-15'), interest('2024-01-16')]),
     'interest_rates[1].accrual_start_date'
   ),
+  [
+    'convertibleIssuance',
+    'conversion_triggers[0].conversion_right.type',
+    { conversion_triggers: [atWill(warrantRight(fixedAmount()))] },
+    { conversion_triggers: [atWill(convertibleRight(fixedAmount()))] },
+  ],
+  [
+    'convertibleIssuance',
+    'conversion_triggers[1].conversion_right.type',
+    { conversion_triggers: [atWill(convertibleRight(fixedAmount()), 'a'), atWill(ratioRight(), 'b')] },
+    { conversion_triggers: [atWill(convertibleRight(fixedAmount()), 'a')] },
+  ],
   convertibleMechanism(fixedAmount('0'), fixedAmount('1'), 'converts_to_quantity'),
   convertibleMechanism(percent('0'), percent('1'), 'converts_to_percent'),
 
@@ -605,6 +631,18 @@ describe('values the OCF schema allows and the v34 contract refuses', () => {
     ['financing', { name: '' }],
   ])('keeps writing the odd %s values the contract does not check', (entityType, values) => {
     expect(() => write(entityType, values)).not.toThrow();
+  });
+
+  // The pattern of an OCF Percentage admits the empty text, and v34 refuses a discount without a number.
+  it('names an empty percentage of a discount, and drops one where there is no discount', () => {
+    const triggers = (discount: boolean) => ({
+      exercise_triggers: [atWill(warrantRight(pps({ discount, discount_percentage: '' })))],
+    });
+    const error = refusal(() => write('warrantIssuance', triggers(true)));
+    expect(error.fieldPath).toBe(
+      'warrantIssuance.exercise_triggers[0].conversion_right.conversion_mechanism.discount_percentage'
+    );
+    expect(JSON.stringify(write('warrantIssuance', triggers(false)))).toContain('"discount_percentage":null');
   });
 
   it('applies to the issuer a new cap table is created with', () => {
@@ -678,7 +716,8 @@ describe('numbers above what a DAML Numeric(10) holds', () => {
 
   it.each([...fields.values()])('are refused in %s.%s', (entityType, path, tooLarge) => {
     const error = refusal(() => writeToLedgerData(entityType, tooLarge));
-    expect(`${entityType}.${path}`).toMatch(new RegExp(`(^|\\.)${error.fieldPath.replace(/[.[\]]/g, '\\$&')}$`));
+    // The error may name the path without the entity type.
+    expect(`.${entityType}.${path}`.slice(-error.fieldPath.length - 1)).toBe(`.${error.fieldPath}`);
     expect(error.message).toMatch(/28[- ]digit|28 digits/);
   });
 

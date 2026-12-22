@@ -476,6 +476,15 @@ describe('CapTableBatch', () => {
       ).not.toThrow();
     });
 
+    it('needs a logger unless it refuses', () => {
+      const params = { capTableContractId: 'cap-table-123', actAs: ['party-1'] };
+
+      expect(() => new CapTableBatch({ ...params, capacity: { currentState } })).toThrow(
+        expect.objectContaining({ name: 'OcpValidationError', fieldPath: 'batch.logger' })
+      );
+      expect(() => new CapTableBatch({ ...params, capacity: { currentState, enforce: true } })).not.toThrow();
+    });
+
     it('refuses a batch over the limit only when asked to', () => {
       expect(() => buildDelete({ maxObjects: 2, enforce: true })).toThrow(
         expect.objectContaining({ name: 'OcpContractError', classification: 'cap_table_capacity_exceeded' })
@@ -935,10 +944,11 @@ describe.each(operationEnvelopeCases)('$kind operation envelope exactness', ({ k
   });
 
   it('requires every exact envelope field through direct and indexed standalone paths', () => {
-    for (const requiredField of Object.keys(valid)) {
-      const operation = { ...valid };
-      delete operation[requiredField];
-
+    const incomplete = Object.keys(valid).flatMap((requiredField) => {
+      const { [requiredField]: _removed, ...without } = valid;
+      return [without, { ...valid, [requiredField]: undefined }].map((operation) => ({ requiredField, operation }));
+    });
+    for (const { requiredField, operation } of incomplete) {
       expect(() => invoke(newEnvelopeBatch(), operation)).toThrow(
         expect.objectContaining({
           name: OcpValidationError.name,
@@ -1121,6 +1131,18 @@ describe('buildUpdateCapTableCommand', () => {
         message: expect.stringContaining('JSON arrays must not exceed 100000 items'),
       })
     );
+  });
+
+  it.each([
+    ['deep', Array.from({ length: 200 }).reduce<unknown>((nested) => [nested], 'Comment')],
+    ['long in a property name', { ['n'.repeat(600)]: 'Comment' }],
+  ])('refuses JSON that is too %s as too large, not as malformed', (_what, comments) => {
+    expect(() =>
+      buildUpdateCapTableCommand(
+        { capTableContractId: 'cap-table-123' },
+        { creates: [{ type: 'stakeholder', data: stakeholder('sh-1', comments as string[]) }] }
+      )
+    ).toThrow(expect.objectContaining({ code: OcpErrorCodes.OUT_OF_RANGE, classification: 'json_budget_exceeded' }));
   });
 
   it('refuses an operation list with a hole or an accessor without reading it', () => {

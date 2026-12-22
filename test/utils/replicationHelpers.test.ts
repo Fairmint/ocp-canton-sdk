@@ -978,6 +978,7 @@ describe('computeReplicationDiff', () => {
       ['has another id', [issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b', cantonId: 'a' }],
       ['is in the source twice', [issuer('a'), issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b' }],
       ['was not found on Canton', [issuer('a')], undefined, { kind: 'missing_on_canton', sourceId: 'a' }],
+      ['is missing on both sides', [], undefined, { kind: 'missing_on_canton' }],
     ])('is neither created nor deleted, but reported, when it %s', (_case, sourceItems, cantonIssuer, mismatch) => {
       expect(diffWith(sourceItems, cantonIssuer)).toMatchObject({
         creates: [],
@@ -1242,6 +1243,22 @@ describe('computeReplicationDiff', () => {
       }
     });
 
+    it('reports each source item that claims the security_id of a kept issuance, whichever order they come in', () => {
+      const cantonState: CapTableState = {
+        ...createEmptyCantonState(),
+        entities: new Map([['stockIssuance', new Set(['tx-old-1', 'tx-old-2'])]]),
+      };
+      const diff = computeReplicationDiff(
+        [issuance('tx-new', 'sec-1'), issuance('tx-old-1', 'sec-1'), issuance('tx-old-2', 'sec-1')],
+        cantonState
+      );
+
+      expect(diff.conflicts).toMatchObject([
+        { id: 'tx-new', heldBy: { id: 'tx-old-1' } },
+        { id: 'tx-old-2', heldBy: { id: 'tx-old-1' } },
+      ]);
+    });
+
     // v34 refuses a clash within a type and accepts one between types, so the first must not hide behind the second.
     it('names the holder of the same type when a security_id is claimed in several types', () => {
       const diff = computeReplicationDiff(
@@ -1292,6 +1309,21 @@ describe('computeReplicationDiff', () => {
       expect(diffWithHolder(sourceItems).conflicts).toMatchObject([
         { id: 'tx-new', origin: 'canton', heldBy: { entityType: 'stockIssuance', id: 'tx-old' } },
       ]);
+    });
+
+    it.each([
+      ['a number', 7],
+      ['no value', undefined],
+      ['an empty text', ''],
+    ])('keeps a security_id taken when its holder is edited to %s', (_, security_id) => {
+      const holder = { entityType: 'stockIssuance' as const, data: { id: 'tx-old', security_id, comments: ['new'] } };
+      const cantonOcfData: CantonOcfDataMap = new Map([
+        ['stockIssuance', new Map([['tx-old', { id: 'tx-old', security_id: 'sec-1' }]])],
+      ]);
+      const diff = diffWithHolder([holder, issuance('tx-new', 'sec-1')], { cantonOcfData });
+
+      expect(diff.edits).toHaveLength(1);
+      expect(diff.conflicts).toMatchObject([{ id: 'tx-new', origin: 'canton', heldBy: { id: 'tx-old' } }]);
     });
 
     it('checks every issuance type on Canton and does not blame the source when the holder is unknown', () => {

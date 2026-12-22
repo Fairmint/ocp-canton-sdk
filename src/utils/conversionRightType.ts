@@ -33,6 +33,21 @@ export function resolveConversionRightType(right: Readonly<Record<string, unknow
   return right.type === undefined ? impliedConversionRightType(right) : right.type;
 }
 
+/**
+ * Copy a stock class or issuance with the values its conversion rights leave out: the `type` of a right, and
+ * `discount: false` of a price-per-share mechanism, which OCF lets out only when there is no discount.
+ */
+export function withStatedConversionDefaults<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withStatedConversionDefaults) as T;
+  if (value === null || typeof value !== 'object') return value;
+  const copy = Object.fromEntries(
+    Object.entries(value).map(([field, item]) => [field, withStatedConversionDefaults(item)])
+  );
+  if (copy.type === 'PPS_BASED_CONVERSION') copy.discount ??= false;
+  const impliedType = copy.type === undefined ? impliedConversionRightType(copy) : undefined;
+  return (impliedType === undefined ? copy : { type: impliedType, ...copy }) as T;
+}
+
 /** Whether exactly one of two conversion rights omits `type` and the other has the type that omission implies. */
 export function isImpliedConversionRightTypePair(
   rightA: Readonly<Record<string, unknown>>,

@@ -148,6 +148,28 @@ describe('ocfZodSchemas', () => {
       },
       'capitalization_definition.include_stock_plans_ids.0',
     ],
+    [{ object_type: 'TX_WARRANT_EXERCISE', trigger_id: ZERO_UUID }, 'trigger_id'],
+    [{ object_type: 'TX_CONVERTIBLE_CONVERSION', trigger_id: ZERO_UUID }, 'trigger_id'],
+    [
+      { object_type: 'TX_CONVERTIBLE_ISSUANCE', conversion_triggers: [{ trigger_id: 'a' }, { trigger_id: ZERO_UUID }] },
+      'conversion_triggers.1.trigger_id',
+    ],
+    [
+      { object_type: 'TX_WARRANT_ISSUANCE', exercise_triggers: [{ trigger_id: ZERO_UUID }] },
+      'exercise_triggers.0.trigger_id',
+    ],
+    [{ object_type: 'VESTING_TERMS', vesting_conditions: [{ id: ZERO_UUID }] }, 'vesting_conditions.0.id'],
+    [
+      { object_type: 'VESTING_TERMS', vesting_conditions: [{ id: 'a', next_condition_ids: ['b', ZERO_UUID] }] },
+      'vesting_conditions.0.next_condition_ids.1',
+    ],
+    [
+      {
+        object_type: 'VESTING_TERMS',
+        vesting_conditions: [{ id: 'a' }, { id: 'b', trigger: { relative_to_condition_id: ZERO_UUID } }],
+      },
+      'vesting_conditions.1.trigger.relative_to_condition_id',
+    ],
     [{ object_type: 'STOCK_PLAN', stock_class_id: ZERO_UUID }, 'stock_class_id'],
     [{ object_type: 'TX_STOCK_ISSUANCE', stock_class_id: ZERO_UUID }, 'stock_class_id'],
   ])('rejects the all-zero UUID in the required reference of %j', (object, fieldPath) => {
@@ -191,6 +213,47 @@ describe('ocfZodSchemas', () => {
       expect(() =>
         parseOcfEntityInput('stockPlan', { ...legacyStockPlan, stock_class_ids: ['stock-class-1'] })
       ).toThrow(OcpValidationError);
+    });
+  });
+
+  describe('values that conversion rights leave out', () => {
+    const issuance = {
+      object_type: 'TX_WARRANT_ISSUANCE',
+      id: 'issuance-1',
+      date: '2024-01-01',
+      security_id: 'security-1',
+      custom_id: 'W-1',
+      stakeholder_id: 'stakeholder-1',
+      security_law_exemptions: [],
+      purchase_price: { amount: '1', currency: 'USD' },
+      exercise_triggers: [
+        { conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' } },
+        { conversion_mechanism: { type: 'SAFE_CONVERSION', conversion_mfn: false } },
+        { conversion_mechanism: { type: 'VALUATION_BASED_CONVERSION', valuation_type: 'ACTUAL' } },
+      ].map((conversion_right, index) => ({
+        type: 'ELECTIVE_AT_WILL',
+        trigger_id: `trigger-${index}`,
+        conversion_right,
+      })),
+    };
+    const rights = (parsed: { exercise_triggers?: unknown }) =>
+      (parsed.exercise_triggers as Array<{ conversion_right: Record<string, unknown> }>).map(
+        ({ conversion_right }) => conversion_right
+      );
+
+    it('are stated in the typed result', () => {
+      expect(rights(parseOcfEntityInput('warrantIssuance', issuance))).toMatchObject([
+        { type: 'WARRANT_CONVERSION_RIGHT', conversion_mechanism: { discount: false } },
+        { type: 'CONVERTIBLE_CONVERSION_RIGHT' },
+        { type: 'WARRANT_CONVERSION_RIGHT' },
+      ]);
+    });
+
+    it('stay out of the input and of the untyped result', () => {
+      const before = structuredClone(issuance);
+      parseOcfEntityInput('warrantIssuance', issuance);
+      expect(issuance).toEqual(before);
+      expect(rights(parseOcfObject(issuance))).toEqual(rights(issuance));
     });
   });
 

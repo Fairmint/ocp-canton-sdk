@@ -148,9 +148,9 @@ describe('one list for thousands of events', () => {
           }),
         ];
       },
-        ['successor_shared?'],
-      ],
-      [
+      ['successor_shared?'],
+    ],
+    [
       'the claims on a certificate for vested shares',
       (count) => [
         stockClass('b', authorized),

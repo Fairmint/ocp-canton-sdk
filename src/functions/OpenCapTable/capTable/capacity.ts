@@ -76,6 +76,16 @@ function requirePositive(value: number, field: string): number {
   });
 }
 
+function requireCount(value: number | undefined, field: string): number {
+  if (value === undefined) return 0;
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  throw new OcpValidationError(field, `${field} must be a number of operations`, {
+    code: OcpErrorCodes.OUT_OF_RANGE,
+    expectedType: 'non-negative integer',
+    receivedValue: value,
+  });
+}
+
 /**
  * Compare a write with the size limit of a v34 cap table. The result is an estimate: only the ledger knows the exact
  * size of a write.
@@ -91,7 +101,9 @@ export function assessCapTableCapacity(
   change: CapTableChange = {},
   options: CapTableCapacityOptions = {}
 ): CapTableCapacity {
-  const { creates = 0, edits = 0, deletes = 0 } = change;
+  const creates = requireCount(change.creates, 'creates');
+  const edits = requireCount(change.edits, 'edits');
+  const deletes = requireCount(change.deletes, 'deletes');
   const warnAt = requirePositive(options.warnAt ?? V34_WARN_OBJECTS, 'warnAt');
   const maxObjects = requirePositive(options.maxObjects ?? V34_MAX_OBJECTS, 'maxObjects');
 

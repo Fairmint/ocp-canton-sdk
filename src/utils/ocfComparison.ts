@@ -369,7 +369,8 @@ function vestingKeys(value: unknown): string[] | undefined {
     const day = tryIsoDateToDateString(date);
     const decimal =
       typeof amount === 'number' ? canonicalNumber(amount) : typeof amount === 'string' && canonicalDecimal(amount);
-    if (day === null || typeof decimal !== 'string' || Object.keys(rest).length > 0) return undefined;
+    if (day === null || typeof decimal !== 'string' || !Object.values(rest).every((item) => item === undefined))
+      return undefined;
     if (decimal !== '0') keys.push(`${day} ${decimal}`);
   }
   return keys.sort();
@@ -594,21 +595,33 @@ export function isSchemaDefaultEquivalent(path: string, valA: unknown, valB: unk
  * Check semantic equivalence for schema-defaulted fields with explicit comparison context.
  *
  * Rules marked `requiresOptIn: true` only apply when the caller passes
- * `allowSchemaDefaultEquivalence: true` in the options; other rules always apply.
+ * `allowSchemaDefaultEquivalence: true` in the options; other rules always apply. The rules do not see `ignoredFields`.
  */
 export function isSchemaDefaultEquivalentWithContext(
   path: string,
   valA: unknown,
   valB: unknown,
-  options: Pick<OcfComparisonOptions, 'allowSchemaDefaultEquivalence'>
+  options: Pick<OcfComparisonOptions, 'allowSchemaDefaultEquivalence' | 'ignoredFields'>
 ): boolean {
   const optIn = options.allowSchemaDefaultEquivalence === true;
   for (const rule of SCHEMA_DEFAULT_EQUIVALENCE_RULES) {
     if (rule.requiresOptIn === true && !optIn) continue;
     if (!pathMatchesRule(path, rule)) continue;
-    if (rule.isEquivalent(valA, valB)) return true;
+    const { ignoredFields = [] } = options;
+    if (rule.isEquivalent(withoutFields(valA, ignoredFields), withoutFields(valB, ignoredFields))) return true;
   }
   return false;
+}
+
+/** A copy of a value without the given fields, at any depth. */
+function withoutFields(value: unknown, fields: readonly string[]): unknown {
+  if (fields.length === 0 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => withoutFields(item, fields));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !fields.includes(key))
+      .map(([key, item]) => [key, withoutFields(item, fields)])
+  );
 }
 
 /**
@@ -657,7 +670,10 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
   const deprecatedFields = new Set(options?.deprecatedFields ?? []);
   const allIgnored = new Set([...ignoredFields, ...deprecatedFields]);
   const reportDifferences = options?.reportDifferences ?? false;
-  const cmpContext = { allowSchemaDefaultEquivalence: options?.allowSchemaDefaultEquivalence === true };
+  const cmpContext = {
+    allowSchemaDefaultEquivalence: options?.allowSchemaDefaultEquivalence === true,
+    ignoredFields: [...allIgnored],
+  };
 
   const differences: string[] = [];
 
