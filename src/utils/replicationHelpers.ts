@@ -471,7 +471,10 @@ export interface DuplicateSourceItem {
   entityType: OcfEntityType;
   /** The repeated canonical OCF object ID */
   id: string;
-  /** Whether the repeat holds the same data as the first item. When false, its data is lost unless the source is fixed. */
+  /**
+   * Whether the repeat holds the same data as the first item, apart from the ignored fields. When false, its data is
+   * lost unless the source is fixed.
+   */
   identical: boolean;
 }
 
@@ -613,10 +616,15 @@ function getIssuanceSecurityId(entityType: OcfEntityType, data: Record<string, u
 function isIdenticalSourceData(
   entityType: OcfEntityType,
   a: Record<string, unknown>,
-  b: Record<string, unknown>
+  b: Record<string, unknown>,
+  ignoredFields: readonly string[]
 ): boolean {
   try {
-    return ocfDeepEqual(normalizeOcfData(a), normalizeOcfData(b), replicationComparison(entityType));
+    const comparison = replicationComparison(entityType);
+    return ocfDeepEqual(normalizeOcfData(a), normalizeOcfData(b), {
+      ...comparison,
+      ignoredFields: [...(comparison.ignoredFields ?? []), ...ignoredFields],
+    });
   } catch {
     // Normalization refuses data that contradicts itself. The repeat is skipped either way, so report it as different.
     return false;
@@ -748,7 +756,7 @@ export function computeReplicationDiff(
       duplicates.push({
         entityType,
         id: objectId,
-        identical: isIdenticalSourceData(entityType, firstData, sourceData),
+        identical: isIdenticalSourceData(entityType, firstData, sourceData, ignoredFields),
       });
       continue;
     }
