@@ -1,0 +1,255 @@
+import type { Book } from '../book';
+import type { OcfBookRuleId } from '../catalogue';
+import { compareText, groupBy } from '../collections';
+import type { BookEvent } from '../events';
+import { objectsOf, unitsOf } from '../records';
+import { indexPath, type Reporter } from '../report';
+import { hasFraction } from '../splits';
+import type { SecurityTimeline } from '../timeline';
+import { absolute, formatUnits, ONE } from '../units';
+
+/** Whole share numbers, both ends included. */
+interface NumberRange {
+  readonly start: bigint;
+  readonly end: bigint;
+}
+
+/** Share-number ranges: each on its own, within an issuance, between outstanding lots, and from source to successor. */
+export function checkShareNumbers(book: Book, report: Reporter): void {
+  const numbered = new Map<string, readonly NumberRange[]>();
+  for (const security of book.securities.values()) {
+    if (security.family !== 'stock') continue;
+    const ranges = readRanges(security, report);
+    if (ranges.length > 0) numbered.set(security.securityId, ranges);
+  }
+  if (numbered.size === 0) return;
+
+  const securities = [...numbered.keys()].flatMap((id) => book.securities.get(id) ?? []);
+  for (const lots of groupBy(securities, ({ classId }) => classId).values()) checkReuse(lots, numbered, report);
+  for (const event of book.events) checkSuccessors(event, numbered, book, report);
+}
+
+/** Reads the ranges of an issuance and reports the bad ones. Returns the usable ones in order, adjacent ones joined. */
+function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, report: Reporter): NumberRange[] {
+  const listed = objectsOf(record.data, 'share_numbers_issued');
+  if (listed.length === 0) return [];
+  const securityIds = [securityId];
+  const ranges: NumberRange[] = [];
+  const add = (rule: OcfBookRuleId, index: number, text: string, words: string): void => {
+    report.add(rule, {
+      record,
+      path: indexPath('share_numbers_issued', [index]),
+      message: `The share numbers ${text} of ${record.subject} ${words}`,
+      securityIds,
+      details: { index, range: text },
+    });
+  };
+
+  listed.forEach((range, index) => {
+    const [start, end] = [unitsOf(range, 'starting_share_number'), unitsOf(range, 'ending_share_number')];
+    if (start === undefined || end === undefined) return;
+    const text = `${formatUnits(start)}-${formatUnits(end)}`;
+    if (start === 0n && end === 0n)
+      add('placeholder_share_range', index, text, 'name no share, and the ledger does not keep them');
+    else if (hasFraction(start) || hasFraction(end)) add('share_range_not_integer', index, text, 'have a fraction');
+    else if (end < start) add('share_range_reversed', index, text, 'end before they start');
+    else if (start < ONE) add('share_range_below_one', index, text, 'start below 1');
+    else ranges.push({ start: start / ONE, end: end / ONE });
+  });
+
+  ranges.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+  const merged: NumberRange[] = [];
+  const overlapping: string[] = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last === undefined || range.start > last.end + 1n) {
+      merged.push(range);
+      continue;
+    }
+    if (range.start <= last.end) overlapping.push(`${range.start}-${range.end}`);
+    if (range.end > last.end) merged[merged.length - 1] = { start: last.start, end: range.end };
+  }
+  if (overlapping.length > 0) {
+    report.add('share_ranges_overlap', {
+      record,
+      message: `The share numbers of ${record.subject} overlap at ${overlapping[0]}`,
+      securityIds,
+      details: { overlapping },
+    });
+  }
+
+  // The sum says nothing more when a range is already wrong.
+  const isSound = ranges.length === listed.length && overlapping.length === 0;
+  if (!isSound || issued === undefined || issued.units < 0n) return merged;
+  const count = ranges.reduce((total, { start, end }) => total + end - start + 1n, 0n) * ONE;
+  const isWhole = !hasFraction(issued.units);
+  if (count === issued.units || (!isWhole && absolute(count - issued.units) < ONE)) return merged;
+  report.add(isWhole ? 'share_ranges_sum' : 'share_ranges_sum_uncertain', {
+    record,
+    message: `${record.subject} lists ${formatUnits(count)} share numbers for ${formatUnits(issued.units)} shares`,
+    securityIds,
+    details: { listed: formatUnits(count), quantity: formatUnits(issued.units) },
+  });
+  return merged;
+}
+
+/** An ordered set of numbered slots, each empty or not, that finds the last one in use up to a position. */
+class SlotTree {
+  private readonly size: number;
+  private readonly used: boolean[];
+
+  constructor(length: number) {
+    let size = 1;
+    while (size < length) size *= 2;
+    this.size = size;
+    this.used = new Array<boolean>(2 * size).fill(false);
+  }
+
+  set(slot: number, value: boolean): void {
+    let node = slot + this.size;
+    this.used[node] = value;
+    for (node >>= 1; node >= 1; node >>= 1) {
+      this.used[node] = this.used[2 * node] === true || this.used[2 * node + 1] === true;
+    }
+  }
+
+  /** The highest slot in use that is not above `slot`, or -1. */
+  lastUpTo(slot: number): number {
+    if (slot < 0) return -1;
+    let node = slot + this.size;
+    if (this.used[node] === true) return slot;
+    // Climb until a left neighbour has something in use, then go down to its highest slot.
+    while (node > 1 && (node % 2 === 0 || this.used[node - 1] !== true)) node >>= 1;
+    if (node <= 1) return -1;
+    node -= 1;
+    while (node < this.size) node = this.used[2 * node + 1] === true ? 2 * node + 1 : 2 * node;
+    return node - this.size;
+  }
+}
+
+/**
+ * Finds lots of one class that hold the same number at the same time, in one sweep over their dates. OCF does not say
+ * how far a share number is unique, so this is only suspicious. Numbers may be used again once their lot has ended, or
+ * once a split has given every share a new number.
+ */
+function checkReuse(
+  lots: readonly SecurityTimeline[],
+  numbered: ReadonlyMap<string, readonly NumberRange[]>,
+  report: Reporter
+): void {
+  const entries = lots
+    .filter(({ end }) => end?.event.action !== 'retraction')
+    .flatMap((lot) => {
+      const until = numbersEndOn(lot);
+      if (until !== undefined && until <= lot.issuedOn) return [];
+      return (numbered.get(lot.securityId) ?? []).map((range) => ({ lot, until, range }));
+    })
+    .sort((a, b) => (a.range.start < b.range.start ? -1 : a.range.start > b.range.start ? 1 : 0))
+    .map((entry, slot) => ({ ...entry, slot }));
+  // On one day the lots that end make room first.
+  const moments = entries
+    .flatMap((entry) => [
+      { entry, date: entry.lot.issuedOn, starts: true },
+      ...(entry.until === undefined ? [] : [{ entry, date: entry.until, starts: false }]),
+    ])
+    .sort((a, b) => compareText(a.date, b.date) || Number(a.starts) - Number(b.starts));
+
+  // The ranges in use never overlap: one that overlaps them is reported and left out.
+  const inUse = new SlotTree(entries.length);
+  const isInUse = new Set<number>();
+  const reported = new Set<SecurityTimeline>();
+  // Ranges are in the order of their starts, so only the last one that starts within this one, or before it, can overlap.
+  const lastStartingUpTo = (number: bigint): number => {
+    let low = 0;
+    let high = entries.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((entries[middle]?.range.start ?? 0n) <= number) low = middle + 1;
+      else high = middle;
+    }
+    return low - 1;
+  };
+  for (const { entry, starts } of moments) {
+    const { slot, lot, range } = entry;
+    if (!starts) {
+      if (isInUse.delete(slot)) inUse.set(slot, false);
+      continue;
+    }
+    const other = entries[inUse.lastUpTo(lastStartingUpTo(range.end))];
+    if (other === undefined || other.range.end < range.start) {
+      inUse.set(slot, true);
+      isInUse.add(slot);
+      continue;
+    }
+    if (reported.has(lot)) continue;
+    reported.add(lot);
+    report.add('share_numbers_reused', {
+      record: lot.issuance,
+      message: `${lot.securityId} has the share numbers ${range.start}-${range.end}, but ${other.lot.securityId} is still outstanding with ${other.range.start}-${other.range.end}`,
+      recordIds: [lot.issuance.id, other.lot.issuance.id],
+      securityIds: [lot.securityId, other.lot.securityId],
+      details: { range: `${range.start}-${range.end}`, other: `${other.range.start}-${other.range.end}` },
+    });
+  }
+}
+
+/** The day from which a lot no longer has its share numbers. */
+function numbersEndOn({ end, splits, issuedOn }: SecurityTimeline): string | undefined {
+  const split = splits.splits[splits.countThrough(issuedOn)]?.date;
+  if (end === undefined || (split !== undefined && split < end.date)) return split;
+  return end.date;
+}
+
+/** A balance is part of its source, and so is a transferred lot. A new certificate may still carry new numbers. */
+function checkSuccessors(
+  event: BookEvent,
+  numbered: ReadonlyMap<string, readonly NumberRange[]>,
+  book: Book,
+  report: Reporter
+): void {
+  const { record, action, sourceIds, balanceId, resultIds } = event;
+  const [sourceId] = sourceIds;
+  const held = action === 'consolidation' || sourceId === undefined ? undefined : numbered.get(sourceId);
+  const source = sourceId === undefined ? undefined : book.securities.get(sourceId);
+  if (held === undefined || source === undefined) return;
+
+  const successors = [...(balanceId === undefined ? [] : [balanceId]), ...(action === 'transfer' ? resultIds : [])]
+    .filter((id) => id !== sourceId)
+    .flatMap((id) => book.securities.get(id) ?? [])
+    .filter(({ family, classId }) => family === 'stock' && classId === source.classId);
+  // A split gives every share a new number.
+  const { splits, issuedOn } = source;
+  const isSplit = successors.some((next) => splits.countBefore(issuedOn) < splits.countThrough(next.issuedOn));
+  if (successors.length === 0 || isSplit) return;
+
+  if (!successors.some(({ securityId }) => numbered.has(securityId))) {
+    report.add('share_numbers_lost', {
+      record,
+      message: `${sourceId} has share numbers, but no successor of ${record.subject} has any`,
+      securityIds: [source.securityId, ...successors.map(({ securityId }) => securityId)],
+    });
+    return;
+  }
+  const strangers = successors.filter(({ securityId }) =>
+    (numbered.get(securityId) ?? []).some((range) => !isWithin(range, held))
+  );
+  if (strangers.length === 0) return;
+  report.add('successor_share_numbers', {
+    record,
+    message: `${strangers[0]?.securityId} has share numbers that ${sourceId} did not have`,
+    securityIds: [source.securityId, ...strangers.map(({ securityId }) => securityId)],
+  });
+}
+
+/** Whether one of the merged, ordered ranges contains another range. */
+function isWithin(range: NumberRange, held: readonly NumberRange[]): boolean {
+  let low = 0;
+  let high = held.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((held[middle]?.start ?? 0n) <= range.start) low = middle + 1;
+    else high = middle;
+  }
+  const container = held[low - 1];
+  return container !== undefined && container.end >= range.end;
+}
