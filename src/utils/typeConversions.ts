@@ -223,14 +223,16 @@ export function normalizeNumericString(value: string | number, fieldPath = 'nume
  * OCF makes the leading `0` optional (`".2"` is a valid Percentage), so a missing integer digit is restored. The empty
  * string the OCF pattern also admits has no value to write, so it is refused rather than read as `"0"`.
  *
- * @throws OcpValidationError for the empty string, or a value that is not a decimal string
+ * @throws OcpValidationError for a value that is not a decimal string, and for the empty string, which has the
+ *   classification `v34_contract_limit`
  */
 export function normalizePercentageString(value: string | number, fieldPath = 'percentage'): string {
   if (value === '') {
     throw new OcpValidationError(fieldPath, 'An empty OCF Percentage has no numeric value; give one', {
       expectedType: 'non-empty OCF Percentage string',
       receivedValue: value,
-      code: OcpErrorCodes.INVALID_FORMAT,
+      code: OcpErrorCodes.OUT_OF_RANGE,
+      classification: 'v34_contract_limit',
     });
   }
   const withIntegerDigit = typeof value === 'string' && value.startsWith('.') ? `0${value}` : value;

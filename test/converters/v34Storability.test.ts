@@ -293,7 +293,21 @@ const warrantMechanism = (refused: OcfRecord, accepted: OcfRecord, field: string
   { exercise_triggers: [atWill(warrantRight(accepted))] },
 ];
 
+const exerciseWindow = (period: number) => ({
+  termination_exercise_windows: [{ reason: 'VOLUNTARY_OTHER', period, period_type: 'DAYS' }],
+});
+
 const ROWS: readonly Row[] = [
+  // Whole numbers: a Daml Int has 64 bits, and the largest JavaScript number that fits is 2^63 - 1024.
+  ['convertibleIssuance', 'seniority', { seniority: 2 ** 63 }, { seniority: 2 ** 63 - 1024 }],
+  ['convertibleIssuance', 'seniority', { seniority: 1e21 }, { seniority: 1 }],
+  ['convertibleIssuance', 'seniority', { seniority: -1e19 }, { seniority: 1024 - 2 ** 63 }],
+  [
+    'equityCompensationIssuance',
+    'termination_exercise_windows[0].period',
+    exerciseWindow(2 ** 63),
+    exerciseWindow(2 ** 63 - 1024),
+  ],
   // Quantities
   ['convertibleCancellation', 'amount.amount', { amount: usd('0') }, { amount: usd('0.01') }],
   ['convertibleConversion', 'quantity_converted', { quantity_converted: '0' }, { quantity_converted: '0.0000000001' }],

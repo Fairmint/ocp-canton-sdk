@@ -854,10 +854,11 @@ describe.each(operationEnvelopeCases)('$kind operation envelope exactness', ({ k
   });
 
   it('requires every exact envelope field through direct and indexed standalone paths', () => {
-    for (const requiredField of Object.keys(valid)) {
-      const operation = { ...valid };
-      delete operation[requiredField];
-
+    const incomplete = Object.keys(valid).flatMap((requiredField) => {
+      const { [requiredField]: _removed, ...without } = valid;
+      return [without, { ...valid, [requiredField]: undefined }].map((operation) => ({ requiredField, operation }));
+    });
+    for (const { requiredField, operation } of incomplete) {
       expect(() => invoke(newEnvelopeBatch(), operation)).toThrow(
         expect.objectContaining({
           name: OcpValidationError.name,

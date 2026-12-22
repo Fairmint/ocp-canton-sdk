@@ -86,7 +86,7 @@ function assertExactBatchOperationEnvelope(
   }
 
   for (const field of expectedFields) {
-    if (!Object.prototype.hasOwnProperty.call(record, field)) {
+    if (!Object.prototype.hasOwnProperty.call(record, field) || record[field] === undefined) {
       throw new OcpValidationError(`${fieldPath}.${field}`, `${kind} operation is missing required field ${field}`, {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
         expectedType: expectedFields.join(', '),

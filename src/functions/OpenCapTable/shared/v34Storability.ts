@@ -53,6 +53,15 @@ const discountBelowOne = decimal(
   'a conversion discount outside "0 up to, not including, 1"'
 );
 
+const MAX_DAML_INT = 2n ** 63n - 1n;
+
+/** A whole number that the converters wrote from a JavaScript number, so one of 1e21 or more has an exponent. */
+const damlInt: Check = (value, path) => {
+  if (typeof value !== 'string') return;
+  const isStorable = /^-?\d+$/.test(value) && BigInt(value) <= MAX_DAML_INT && BigInt(value) >= -MAX_DAML_INT - 1n;
+  if (!isStorable) v34CannotStore(path, 'a whole number that does not fit in 64 bits', value);
+};
+
 const allOf =
   (...checks: readonly Check[]): Check =>
   (value, path) => {
@@ -219,7 +228,7 @@ const equityCompensationIssuance: Check = (value, path) => {
   fields({
     exercise_price: monetary,
     base_price: monetary,
-    termination_exercise_windows: each(fields({ period: nonNegative })),
+    termination_exercise_windows: each(fields({ period: allOf(damlInt, nonNegative) })),
   })(value, path);
   const issuance = asRecord(value);
   vestingTotalWithin(issuance.quantity, issuance.vestings, path);
@@ -261,6 +270,7 @@ const V34_LIMITS: Readonly<Partial<Record<OcfEntityType, Check>>> = {
   convertibleConversion: fields({ quantity_converted: positive, resulting_security_ids: notEmpty }),
   convertibleIssuance: fields({
     investment_amount: monetary,
+    seniority: damlInt,
     conversion_triggers: conversionTriggers(convertibleRight),
   }),
   convertibleTransfer: fields({ amount: positiveMonetary }),
