@@ -30,11 +30,12 @@ const ocp = new OcpClient({
 
 ## Replicate a book
 
-A first load of a cap table goes through these steps. An update differs in step 4. `ocfObjects` is
+A first load of a cap table goes through these steps. An update differs in step 5. `ocfObjects` is
 the company's OCF data and `issuerPartyId` its party on the ledger:
 
 ```ts
 import {
+  assertValidOcfBook,
   mapOcfObjectTypeToEntityType,
   type OcfCreateOperation,
 } from '@open-captable-protocol/canton';
@@ -53,10 +54,13 @@ const state = await capTable.getState(issuerPartyId);
 if (!state) throw new Error('Create the issuer first');
 const manifest = await extractCantonOcfManifest(canton.ledger, state);
 
-// 2. See how much room the cap table has.
+// 2. Stop on a source that is not sound.
+assertValidOcfBook(ocfObjects);
+
+// 3. See how much room the cap table has.
 console.log(assessCapTableCapacity(state));
 
-// 3. Compare the source with the ledger.
+// 4. Compare the source with the ledger.
 const source = ocfObjects.map((data) => {
   const entityType = mapOcfObjectTypeToEntityType(normalizeObjectType(data.object_type));
   if (!entityType) throw new Error(`Unknown object_type ${data.object_type}`);
@@ -68,13 +72,13 @@ const diff = computeReplicationDiff(source, state, {
 });
 if (diff.issuerMismatch) throw new Error(diff.issuerMismatch.message);
 
-// 4. Plan the batches of a first load.
+// 5. Plan the batches of a first load.
 const creates = diff.creates.map(
   ({ entityType, data }) => ({ type: entityType, data }) as OcfCreateOperation
 );
 const batches = planCapTableCreateBatches(creates);
 
-// 5. Write them, each on the cap table that the one before it left.
+// 6. Write them, each on the cap table that the one before it left.
 let { capTableContractId } = state;
 for (const { operations } of batches) {
   const commandId = `load-${capTableContractId}`;
@@ -88,25 +92,100 @@ for (const { operations } of batches) {
    an object that the cap table lists is missing or unreadable. With `failOnReadErrors: false`,
    `extractCantonOcfManifestWithReport` lists what it skipped, and throws only when reads keep
    failing for a network reason. Do not compute a diff from a manifest that lacks objects.
-2. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
+2. **Validate the book**, as the [next section](#validate-a-whole-book) describes. The same check
+   takes the extracted manifest.
+3. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
    one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
    given the numbers of creates, edits and deletes, how close a write comes. `CapTableBatch` logs a
    warning when it is given `capacity`.
-3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
+4. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
    Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
    before you go on. The diff never creates or deletes the issuer, because the contract cannot.
    `issuerMismatch` is set when the source has no issuer or another one, or when the ledger did not
    return the issuer.
-4. **Plan batches.** For a first load, `planCapTableCreateBatches` splits the creates into batches
+5. **Plan batches.** For a first load, `planCapTableCreateBatches` splits the creates into batches
    that can be submitted one after the other. The load is then not atomic, and the limit on the size
    of the book stays. An update goes into one batch instead: call `create`, `edit` and `delete` on
    the same `capTable.update(...)`. The contract applies the deletes, then the edits, then the
    creates, and checks all references at the end. Split into one batch for each kind, a valid update
    can be refused whichever goes first. An example is a new class, an edit that adds it to a plan,
    and a grant of it from that plan.
-5. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
-   store. `planCapTableCreateBatches` converts every create, so it throws this error before any of
-   them is written.
+6. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
+   store. Step 2 has already reported each of them as `not_writable`.
+
+## Validate a whole book
+
+`validateOcfBook` checks a company's complete OCF data and reports everything that is wrong with it.
+It needs no ledger and no clock, and reports bad data instead of throwing. Its input is what
+`extractCantonOcfManifest` returns, or a list of OCF objects.
+
+```ts
+import { validateOcfBook } from '@open-captable-protocol/canton';
+
+const report = validateOcfBook(ocfObjects, { asOf: '2025-01-01' });
+for (const { severity, rule, subject, message, causedBy } of report.violations) {
+  console.log(severity, rule, subject, message, causedBy);
+}
+```
+
+It checks:
+
+- **Objects and references:** the OCF schemas, unique ids, that every id names an object of the
+  right kind.
+- **Order and quantities:** events before the issuance or after the end of a security, balances,
+  transfers, consolidations and reissuances that do not add up, and stock splits.
+- **Terms:** what balances, exercises and conversions take over from their source, conversion
+  triggers, expirations, currencies and approval dates.
+- **Vesting:** the graph of vesting conditions, vesting records against it, and explicit `vestings`
+  against quantities, accelerations and exercises. The schedule of vesting terms is not evaluated.
+- **Totals over the whole history:** authorized shares of each class and of the issuer, stock plan
+  pools with their returns, and share numbers.
+- **What the ledger would do:** objects that the writers refuse, and values that they leave out,
+  such as empty texts and vestings of zero. An all-zero UUID in an optional reference is read as
+  none, as the writers do.
+
+An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
+is legal OCF that a truthful history rarely contains, such as more shares outstanding than are
+authorized, or numbers that only fit when a quantity is read in the units from before a split. A
+limit of the current contract is a warning too, because the object is still valid OCF:
+`not_writable` gives the reason of the writers. `OCF_BOOK_RULES` lists every rule with its severity,
+its basis and a description.
+
+**In a report**, show every violation, and start with those that have no `causedBy`: the others
+follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
+find later transactions and expired securities that nothing ends.
+
+**Before replication**, stop on a book that is not sound. `assertValidOcfBook` takes the same
+options and throws `OcpBookValidationError`, with the report, when there is an error, and in
+`strict` mode also when there is a warning:
+
+```ts
+import { assertValidOcfBook } from '@open-captable-protocol/canton';
+
+assertValidOcfBook(ocfObjects, {
+  strict: true,
+  acknowledged: [
+    {
+      rule: 'partial_without_balance',
+      subject: 'TX_STOCK_CANCELLATION:cancellation-1',
+      reason: 'The source never recorded the remainder',
+    },
+  ],
+});
+```
+
+**A known historical defect** that cannot be corrected is acknowledged by the `rule` and `subject`
+of its violation, copied from the report, with a reason. It stays in the report but no longer fails
+the book, and any other defect still does. No two violations share both: where one object can have
+several faults, the `subject` also names the part, as in `TX_STOCK_ISSUANCE:id/vestings[2]`. A
+violation that sums up many records, such as the cancellations of a plan without a return to its
+pool, is acknowledged as a whole. `unusedAcknowledgements` lists entries that match nothing, so that
+they can be removed once the data is fixed.
+
+Use `scope: 'partial'` for data that is only part of a book. References to objects outside it are
+then not reported, and neither is anything that needs the whole history, such as authorized shares
+and pools. Quantities of different dates that do not match are only a warning, because the part may
+lack a stock split.
 
 ## Upgrading
 
