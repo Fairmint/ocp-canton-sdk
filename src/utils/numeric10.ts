@@ -44,6 +44,14 @@ function scaledDecimal(value: string, scale: number): bigint {
   return negative ? -BigInt(digits) : BigInt(digits);
 }
 
+/**
+ * An OCF Numeric as a whole number of units of 10^-10, or `undefined` when the value is none. Unlike
+ * {@link canonicalizeOcfNumeric10} it has no upper bound: 28 integer digits are a limit of DAML, not of OCF.
+ */
+export function ocfNumericUnits(value: unknown): bigint | undefined {
+  return typeof value === 'string' && OCF_NUMERIC_PATTERN.test(value) ? scaledDecimal(value, 10) : undefined;
+}
+
 function failure(message: string): Numeric10Result {
   return { ok: false, message };
 }

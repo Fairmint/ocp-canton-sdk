@@ -16,7 +16,7 @@ const OPTIONAL_REFERENCES: ReadonlyMap<string, readonly string[]> = new Map([
  * The top-level fields of a type in which the all-zero UUID stands for no reference. The target classes of conversion
  * rights are optional too, but nested: {@link normalizeZeroUuidReferences} clears them as well.
  */
-function optionalReferenceFields(objectType: string): readonly string[] {
+export function optionalReferenceFields(objectType: string): readonly string[] {
   return ['balance_security_id', ...(OPTIONAL_REFERENCES.get(objectType) ?? [])];
 }
 
