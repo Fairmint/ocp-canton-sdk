@@ -677,13 +677,15 @@ describe('computeReplicationDiff', () => {
     });
 
     it('handles semantic equality (numeric precision with trailing zeros)', () => {
-      const sourceItems: SourceReplicationItem[] = [{ entityType: 'valuation', data: { id: 'val-1', price: '10.00' } }];
+      const sourceItems: SourceReplicationItem[] = [
+        { entityType: 'valuation', data: { id: 'val-1', price_per_share: { amount: '10.00', currency: 'USD' } } },
+      ];
       const cantonState = createEmptyCantonState();
       cantonState.entities.set('valuation', new Set(['val-1']));
 
       // Same semantically - ocfDeepEqual normalizes numeric strings (10.00 == 10)
       const cantonOcfData: CantonOcfDataMap = new Map([
-        ['valuation', new Map([['val-1', { id: 'val-1', price: '10' }]])],
+        ['valuation', new Map([['val-1', { id: 'val-1', price_per_share: { amount: '10', currency: 'USD' } }]])],
       ]);
 
       const diff = computeReplicationDiff(sourceItems, cantonState, { cantonOcfData });
