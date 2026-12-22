@@ -1,4 +1,4 @@
-import { countPrefix } from './collections';
+import { compareText, countPrefix } from './collections';
 import { objectOf, textOf, unitsOf, type BookRecord } from './records';
 import { ONE, scaleUnits, type Units } from './units';
 
@@ -10,8 +10,18 @@ export interface ClassSplit {
   readonly denominator: Units;
 }
 
+/** A quantity that splits may have left with a fraction of a share. */
+export interface RoundedUnits {
+  readonly units: Units;
+  /** Differences below this are whole-share rounding: zero until a split leaves a fraction of a share. */
+  readonly tolerance: Units;
+}
+
+/** A quantity as a record states it. */
+export const exactly = (units: Units): RoundedUnits => ({ units, tolerance: 0n });
+
 /**
- * The splits of one stock class in date order, input order within a day.
+ * The splits of one stock class in date order.
  *
  * Units rule: a split dated D changes the units of quantities dated before D, and a quantity dated D or later is
  * already in the new units. OCF dates have no time of day, so a record dated D may truthfully mean either side. The
@@ -79,14 +89,41 @@ export class ClassSplits {
     return this.scale(units, this.countThrough(from), this.countThrough(to));
   }
 
+  /** Like {@link scale}, for quantities that sources round to whole shares at any of the splits. */
+  carry({ units, tolerance }: RoundedUnits, from: number, to: number): RoundedUnits {
+    let carried = { units, tolerance };
+    for (let index = from; index < to; index += 1) {
+      const split = this.splits[index];
+      if (split === undefined) continue;
+      const { numerator, denominator } = split;
+      carried = {
+        units: scaleUnits(carried.units, numerator, denominator),
+        tolerance: scaleUnits(carried.tolerance, numerator, denominator),
+      };
+      // A number that was rounded before can be left with a fraction where the exact one is not.
+      const isWhole = !hasFraction(carried.units) && (carried.tolerance === 0n || numerator % denominator === 0n);
+      if (!isWhole) carried.tolerance += ONE;
+    }
+    return carried;
+  }
+
   /**
-   * Everything a quantity stated on `from` may be in a record of `to`, each once, because either day may be that of a
-   * split. The first is that of the units rule.
+   * How a record of another day may state a quantity that is in the units after the first `from` splits: in the units
+   * of its own day, in those from before a split of that day, or with the number simply repeated. The first is that of
+   * the units rule. Every check of what an event creates reads the quantity through this.
    */
-  readingsBetween(units: Units, from: string, to: string): Units[] {
-    const ends = [this.countThrough(to), this.countBefore(to)];
-    const starts = [this.countThrough(from), this.countBefore(from)];
-    return [...new Set(starts.flatMap((start) => ends.map((end) => this.scale(units, start, end))))];
+  readingsOn(date: string, quantity: RoundedUnits, from: number): [RoundedUnits, ...RoundedUnits[]] {
+    const ends = new Set([this.countThrough(date), this.countBefore(date), from]);
+    const [first, ...others] = [...ends].filter((end) => end >= from).map((end) => this.carry(quantity, from, end));
+    return first === undefined ? [quantity] : [first, ...others];
+  }
+
+  /** The same for a quantity stated on a day, which may itself be in the units from before a split of that day. */
+  readingsBetween(quantity: RoundedUnits, from: string, to: string): [RoundedUnits, ...RoundedUnits[]] {
+    const [through, before] = [this.countThrough(from), this.countBefore(from)];
+    const readings = this.readingsOn(to, quantity, through);
+    if (before < through) readings.push(...this.readingsOn(to, quantity, before));
+    return readings;
   }
 }
 
@@ -137,7 +174,7 @@ export function indexSplits(records: readonly BookRecord[]): ReadonlyMap<string,
     [...usable].map(([classId, splits]) => [
       classId,
       new ClassSplits(
-        splits.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.record.position - b.record.position)),
+        splits.sort((a, b) => compareText(a.date, b.date)),
         unreadable.has(classId)
       ),
     ])

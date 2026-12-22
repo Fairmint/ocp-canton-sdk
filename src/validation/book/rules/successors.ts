@@ -2,8 +2,8 @@ import type { Book, SuccessorClaim } from '../book';
 import { findCycles, pushTo } from '../collections';
 import { resultsMayChangeFamily, type EventAction } from '../events';
 import { nameSome, type Reporter } from '../report';
-import { hasFraction } from '../splits';
-import { ONE, type Units } from '../units';
+import { exactly } from '../splits';
+import { largest, smallest } from '../units';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
@@ -59,25 +59,22 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
   const transfers = claims.filter(({ event }) => event.action === 'transfer');
   const security = book.securities.get(securityId);
   if (transfers.length === 0 || security?.issued === undefined) return true;
-  const { issued, splits, issuedOn, family } = security;
+  const { issued, issuedOn, family } = security;
 
-  // A quantity may be from before a split of its day.
   let [least, most] = [0n, 0n];
-  for (const {
-    event: { record, quantity, resultIds },
-  } of transfers) {
-    // What this security got of a transfer into several, or in another currency, cannot be told.
-    if (resultIds.length > 1 || quantity === undefined || quantity.currency !== issued.currency) return true;
+  for (const { event } of transfers) {
+    const { record, quantity, resultIds } = event;
+    // What was transferred in another currency cannot be told.
+    if (quantity === undefined || quantity.currency !== issued.currency) return true;
+    const { splits } = book.effectsOf(event)[0]?.security ?? security;
     const date = record.date ?? issuedOn;
     if (book.unitsDoubt(family, date, issuedOn) !== undefined) return true;
-    const [before, after] = [splits.countBefore(date), splits.countThrough(date)].map((from) =>
-      splits.scale(quantity.units, from, splits.countThrough(issuedOn))
-    ) as [Units, Units];
-    least += before < after ? before : after;
-    most += before > after ? before : after;
+    const readings = splits.readingsBetween(exactly(quantity.units), date, issuedOn);
+    // Another result of the transfer may have got any part of it.
+    if (resultIds.length === 1) least += smallest(readings.map(({ units, tolerance }) => units - tolerance));
+    most += largest(readings.map(({ units, tolerance }) => units + tolerance));
   }
-  const tolerance = hasFraction(least) || hasFraction(most) ? ONE : 0n;
-  return least <= issued.units + tolerance && (transfers.length < claims.length || most >= issued.units - tolerance);
+  return least <= issued.units && (transfers.length < claims.length || most >= issued.units);
 }
 
 const canShareResults = (action: EventAction): boolean => action === 'transfer' || resultsMayChangeFamily(action);

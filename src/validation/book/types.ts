@@ -22,12 +22,16 @@ export interface OcfBookRule {
   readonly description: string;
 }
 
-/** Names one finding: `rule` and `subject` stay the same between runs over the same data, and no two share both. */
+/**
+ * Names one finding: `rule` and `subject` stay the same between runs over the same data, in any order, and no two share
+ * both.
+ */
 export interface OcfBookViolationRef {
   readonly rule: OcfBookRuleId;
   /**
    * What is at fault, such as `TX_STOCK_ISSUANCE:id` or `SECURITY:id`. Where a rule can find several faults in one
-   * object, the part follows: `TX_STOCK_ISSUANCE:id/vestings[2]`.
+   * object, the part follows: `TX_STOCK_ISSUANCE:id/vestings[2]`. For several objects, it is the earliest of them. An
+   * object without an id has a number, `TX_STOCK_ISSUANCE:#1`, and an entry that is none is `ENTRY`.
    */
   readonly subject: string;
 }
@@ -112,7 +116,10 @@ export interface OcfBookCounts {
 export interface OcfBookReport {
   /** No unacknowledged error, and in strict mode no unacknowledged warning either. */
   readonly ok: boolean;
-  /** Every finding, errors first, otherwise in rule group and input order. */
+  /**
+   * Every finding, errors first, otherwise in rule group and date order. The order of the input changes only the
+   * positions given for entries that nothing else names.
+   */
   readonly violations: readonly OcfBookViolation[];
   readonly counts: OcfBookCounts;
   /** Acknowledgements that matched nothing: the defect is fixed, or the entry has a typing error. */

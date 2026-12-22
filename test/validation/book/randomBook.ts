@@ -40,6 +40,28 @@ export class Random {
   }
 }
 
+export function shuffled<T>(values: readonly T[], random: Random): T[] {
+  return values
+    .map((value) => ({ value, key: random.next() }))
+    .sort((a, b) => a.key - b.key)
+    .map(({ value }) => value);
+}
+
+/** Gives the transactions other ids, because nothing but the ids orders the records of one day. */
+export function renamed(book: readonly OcfJson[], random: Random): OcfJson[] {
+  const numbers = shuffled([...book.keys()], random);
+  const idOf = new Map(book.map(({ id }, index) => [id, `t${numbers[index]}`]));
+  return book.map((object) => {
+    if (!String(object.object_type).startsWith('TX_')) return object;
+    const { split_transaction_id: split } = object;
+    return {
+      ...object,
+      id: idOf.get(object.id),
+      ...(split === undefined ? {} : { split_transaction_id: idOf.get(split) }),
+    };
+  });
+}
+
 export interface RandomBookOptions {
   /** Splits, some of them reverse, with records in the units of either side on their days. */
   readonly splits: boolean;

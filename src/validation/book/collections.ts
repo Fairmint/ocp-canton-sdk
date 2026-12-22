@@ -13,7 +13,7 @@ export function pushTo<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   else values.push(value);
 }
 
-/** Groups values by key, in input order. Values without a key are left out. */
+/** Groups values by key, in the order given. Values without a key are left out. */
 export function groupBy<T>(values: Iterable<T>, keyOf: (value: T) => string | undefined): Map<string, T[]> {
   const groups = new Map<string, T[]>();
   for (const value of values) {

@@ -2,7 +2,7 @@ import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../utils/ocfZodSchemas
 import { normalizeObjectType } from '../../utils/planSecurityAliases';
 import { isRecord } from '../../utils/typeConversions';
 import { optionalReferenceFields, ZERO_UUID } from '../../utils/zeroUuidNormalization';
-import { pushTo } from './collections';
+import { compareText, pushTo } from './collections';
 import { parseDate } from './dates';
 import type { Reporter } from './report';
 import type { OcfBookInput, OcfBookManifest } from './types';
@@ -12,13 +12,13 @@ type JsonObject = Readonly<Record<string, unknown>>;
 
 /** One readable OCF object of the book. Its fields are unchecked: read them through the helpers below. */
 export interface BookRecord {
-  /** Place in the input, which orders records of one date. */
+  /** Place in the input, only to help find the object there: no finding may depend on it. */
   readonly position: number;
   /** `object_type` with the `TX_PLAN_SECURITY_*` aliases resolved to `TX_EQUITY_COMPENSATION_*`. */
   readonly type: string;
   /** The object id, or `''` when it is absent. */
   readonly id: string;
-  /** Stable name of the record in violations: its type and id, or its position when it has no id. */
+  /** Stable name of the record in violations: its type and id, or a number when it has no id. */
   readonly subject: string;
   /** `undefined` for definitions and for a date that is not one. */
   readonly date: string | undefined;
@@ -136,10 +136,10 @@ function errorText(error: unknown): string {
  * Copies an entry through JSON, so that getters, proxies, cycles and class instances meet the validator once, here, and
  * the rules read only plain data.
  */
-function plainCopy(entry: unknown): { value: unknown } | { failure: string } {
+function plainCopy(entry: unknown): { value: unknown; text: string } | { failure: string } {
   try {
     const text = JSON.stringify(entry) as string | undefined;
-    return text === undefined ? { failure: 'it is not JSON data' } : { value: JSON.parse(text) };
+    return text === undefined ? { failure: 'it is not JSON data' } : { value: JSON.parse(text), text };
   } catch (error) {
     return { failure: errorText(error) };
   }
@@ -234,7 +234,8 @@ function reportSchemaIssues(record: BookRecord, groups: SchemaIssues, report: Re
       record,
       path,
       message: `${record.subject} breaks its OCF schema: ${shown.join('; ')}${hidden > 0 ? `; and ${hidden} more` : ''}`,
-      details: { path, issues },
+      // Nothing else tells where an object without an id is.
+      details: { path, issues, ...(record.id === '' ? { position: record.position } : {}) },
     });
   }
 }
@@ -243,10 +244,16 @@ function isKnownObjectType(value: unknown): value is keyof typeof OCF_OBJECT_SCH
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(OCF_OBJECT_SCHEMA_PATHS, value);
 }
 
-/** Reads every entry of the input, reports the bad ones and returns the rest, invalid fields included. */
+/**
+ * Reads every entry of the input, reports the bad ones and returns the rest, invalid fields included.
+ *
+ * The records come in date order, definitions first, then by type, id and content. The input may have any order, so
+ * everything that follows from the order of the records has to follow from the data.
+ */
 export function readRecords(input: OcfBookInput, report: Reporter): { records: BookRecord[]; objects: number } {
   const entries = collectEntries(input, report);
-  const records: BookRecord[] = [];
+  const unreadable: Array<{ position: number; reason: string; text: string }> = [];
+  const read: Array<{ record: Omit<BookRecord, 'subject'>; issues: SchemaIssues | undefined }> = [];
   entries.forEach((entry, position) => {
     const copy = plainCopy(entry);
     const source = 'value' in copy && isRecord(copy.value) ? copy.value : undefined;
@@ -258,28 +265,57 @@ export function readRecords(input: OcfBookInput, report: Reporter): { records: B
           : source === undefined
             ? 'it is not a JSON object'
             : `its object_type ${JSON.stringify(declaredType)} is not an OCF object type`;
-      report.add('unreadable_object', {
-        subject: `#${position}`,
-        message: `Entry ${position} cannot be read as an OCF object: ${reason}`,
-        details: { position },
-      });
+      unreadable.push({ position, reason, text: 'text' in copy ? copy.text : '' });
       return;
     }
     const type = normalizeObjectType(declaredType);
-    const id = textOf(source, 'id') ?? '';
     const parsed = getOcfSchema(declaredType).safeParse(source);
-    const record: BookRecord = {
+    const record = {
       position,
       type,
-      id,
-      subject: `${type}:${id === '' ? `#${position}` : id}`,
+      id: textOf(source, 'id') ?? '',
       date: parseDate(source.date),
       data: normalize(type, source),
       source,
       isValid: parsed.success,
     };
-    if (!parsed.success) reportSchemaIssues(record, groupIssues(parsed.error.issues), report);
-    records.push(record);
+    read.push({ record, issues: parsed.success ? undefined : groupIssues(parsed.error.issues) });
+  });
+
+  unreadable.sort((a, b) => compareText(a.reason, b.reason) || compareText(a.text, b.text));
+  for (const { position, reason } of unreadable) {
+    report.add('unreadable_object', {
+      subject: 'ENTRY',
+      message: `Entry ${position} cannot be read as an OCF object: ${reason}`,
+      details: { position },
+    });
+  }
+
+  // Only needed for copies of one object.
+  const texts = new Map<JsonObject, string>();
+  const contentOf = ({ source }: { source: JsonObject }): string => {
+    const known = texts.get(source);
+    if (known !== undefined) return known;
+    const copy = plainCopy(source);
+    const text = 'text' in copy ? copy.text : '';
+    texts.set(source, text);
+    return text;
+  };
+  read.sort(
+    ({ record: a }, { record: b }) =>
+      compareText(a.date ?? '', b.date ?? '') ||
+      compareText(a.type, b.type) ||
+      compareText(a.id, b.id) ||
+      compareText(contentOf(a), contentOf(b))
+  );
+  const nameless = new Map<string, number>();
+  const records = read.map(({ record, issues }): BookRecord => {
+    const { type, id } = record;
+    const number = (nameless.get(type) ?? 0) + (id === '' ? 1 : 0);
+    nameless.set(type, number);
+    const named = { ...record, subject: `${type}:${id === '' ? `#${number}` : id}` };
+    if (issues !== undefined) reportSchemaIssues(named, issues, report);
+    return named;
   });
   return { records, objects: entries.length };
 }

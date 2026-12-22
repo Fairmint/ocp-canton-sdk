@@ -253,4 +253,19 @@ describe('explicit vestings', () => {
       ])
     ).toEqual([]);
   });
+
+  it('counts accelerations in the units of each day', () => {
+    const accelerated = (last: string) =>
+      findings([
+        option('o', { vesting_terms_id: 'terms' }),
+        vestingStart('v', 'o'),
+        stockSplit('sp', '10', '1', { date: '2020-06-01' }),
+        authorize('au', '900000000', { date: '2020-06-01' }),
+        acceleration('a', 'o', '900', { date: '2020-07-01' }),
+        stockSplit('sq', '1', '10', { date: '2020-08-01' }),
+        acceleration('b', 'o', last, { date: '2020-09-01' }),
+      ]);
+    expect(accelerated('10')).toEqual([]);
+    expect(accelerated('12')).toEqual(['acceleration_exceeds_quantity']);
+  });
 });

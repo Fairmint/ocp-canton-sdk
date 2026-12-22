@@ -23,6 +23,7 @@ export interface EventEffect {
  * once, reports nothing, and holds the book's faults as they are.
  *
  * Indexes and timelines use the first of several objects that share a type and id (`records`); `allRecords` has them all.
+ * Both, and every list made from them, are in the order that `readRecords` gives, whatever the order of the input.
  */
 export interface Book {
   readonly allRecords: readonly BookRecord[];
@@ -34,7 +35,7 @@ export interface Book {
    * split, which changes nothing within one day and no amount of money.
    */
   readonly unitsDoubt: (family: SecurityFamily, ...dates: string[]) => string | undefined;
-  /** The records of one `object_type`, in input order. */
+  /** The records of one `object_type`, in date order. */
   readonly ofType: (type: string) => readonly BookRecord[];
   readonly find: (type: string, id: string) => BookRecord | undefined;
   /** Some object with this id, whatever its type, to explain a reference that names the wrong kind of thing. */
@@ -110,11 +111,28 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     }
   }
 
+  const splitsAhead = new Map<string, BookRecord>();
+  for (const [securityId, claimed] of claims) {
+    const split = splitBehind(claimed, find);
+    if (split !== undefined) splitsAhead.set(securityId, split);
+  }
+  // What is made of such a certificate before the split is in the same units. The map grows while it is read.
+  for (const [securityId, split] of splitsAhead) {
+    for (const { action, balanceId, resultIds } of eventsOn.get(securityId) ?? []) {
+      if (action === 'conversion') continue;
+      for (const id of balanceId === undefined ? resultIds : [balanceId, ...resultIds]) {
+        const issuedOn = issuances.get(id)?.[0]?.date;
+        if (splitsAhead.has(id) || issuedOn === undefined || split.date === undefined) continue;
+        if (issuedOn < split.date) splitsAhead.set(id, split);
+      }
+    }
+  }
+
   const reissuedFor = new Map<BookRecord, ClassSplits>();
   /** A certificate made for a split is in its units already, even when it is dated before that split. */
   const splitsOn = (securityId: string, classId: string | undefined): ClassSplits => {
     const all = splitsOf(classId);
-    const split = splitBehind(claims.get(securityId), find);
+    const split = splitsAhead.get(securityId);
     if (split === undefined || textOf(split.data, 'stock_class_id') !== classId) return all;
     const others = reissuedFor.get(split) ?? all.without(split);
     reissuedFor.set(split, others);
@@ -203,7 +221,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
   };
 }
 
-/** The triggers of a warrant or convertible issuance, in input order. */
+/** The triggers of a warrant or convertible issuance, as listed. */
 function statedTriggers({ data }: BookRecord): Array<Readonly<Record<string, unknown>>> {
   return [...objectsOf(data, 'exercise_triggers'), ...objectsOf(data, 'conversion_triggers')];
 }
@@ -221,8 +239,8 @@ function indexClaims(events: readonly BookEvent[]): Map<string, SuccessorClaim[]
   return claims;
 }
 
-function splitBehind(claims: readonly SuccessorClaim[] | undefined, find: Book['find']): BookRecord | undefined {
-  for (const { event } of claims ?? []) {
+function splitBehind(claims: readonly SuccessorClaim[], find: Book['find']): BookRecord | undefined {
+  for (const { event } of claims) {
     const splitId = event.action === 'reissuance' ? textOf(event.record.data, 'split_transaction_id') : undefined;
     if (splitId !== undefined) return find('TX_STOCK_CLASS_SPLIT', splitId);
   }

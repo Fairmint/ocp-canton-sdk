@@ -3,8 +3,9 @@ import { countPrefix } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, textOf, unitsOf } from '../records';
 import type { Reporter } from '../report';
+import { exactly } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { formatUnits, ONE, scaleUnits, sum, type Units } from '../units';
+import { formatUnits, largest, ONE, scaleUnits, sum, type Units } from '../units';
 import { hasVesting, roundingTolerance, statedVestings, VestedShares } from '../vesting';
 
 /** What a balance or result takes over from its source: the holder, the class, the terms and the vesting. */
@@ -229,7 +230,14 @@ function checkVestingLost(
     .filter(({ issuance, issued }) => !hasVesting(issuance) && issued !== undefined);
   if (unvesting.length === 0) return;
   const held = sum(unvesting.map(({ issued }) => issued?.units ?? 0n));
-  const vested = vestedShares.atMost(step.date);
+  // A successor that is dated later may be in the units after a split.
+  const { splits } = source;
+  const vestedThen = exactly(vestedShares.atMost(step.date));
+  const vested = largest(
+    unvesting.flatMap(({ issuedOn }) =>
+      splits.readingsOn(issuedOn, vestedThen, splits.countThrough(step.date)).map(({ units }) => units)
+    )
+  );
   if (held <= vested + roundingTolerance(source, held, vested)) return;
   report.add('successor_vesting_lost', {
     record,

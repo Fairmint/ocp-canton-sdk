@@ -37,8 +37,9 @@ function checkExpiration(
   book: Book,
   report: Reporter
 ): void {
-  // A balance or transferred security keeps the date of its source, even when that has passed.
-  if (issuance.date !== undefined && expiresOn < issuance.date && !book.claims.has(securityId)) {
+  // A balance or transferred security keeps the date of its source, even when that has passed. In part of a book, the
+  // event that made it may be missing.
+  if (book.full && issuance.date !== undefined && expiresOn < issuance.date && !book.claims.has(securityId)) {
     report.add('expiration_before_issuance', {
       record: issuance,
       message: `${issuance.subject} is issued on ${issuance.date}, but expires on ${expiresOn}`,

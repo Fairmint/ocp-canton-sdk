@@ -35,3 +35,13 @@ export function sum(values: Iterable<Units>): Units {
   for (const value of values) total += value;
   return total;
 }
+
+/** The smallest of some quantities, or zero when there are none. */
+export function smallest(units: readonly Units[]): Units {
+  return units.length === 0 ? 0n : units.reduce((a, b) => (a < b ? a : b));
+}
+
+/** The largest of some quantities, or zero when there are none. */
+export function largest(units: readonly Units[]): Units {
+  return units.length === 0 ? 0n : units.reduce((a, b) => (a > b ? a : b));
+}
