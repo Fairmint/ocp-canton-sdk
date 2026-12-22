@@ -853,6 +853,23 @@ describe('explicit vestings', () => {
     expect(accelerated('12')).toEqual(['acceleration_exceeds_quantity']);
   });
 
+  it('counts what had vested in the units of an issuance from the day of a split', () => {
+    const accelerated = (make: typeof stock, quantity: string) =>
+      findings([
+        make('s', { date: '2020-02-01', ...tranches(['2020-06-01', '50'], ['2025-01-01', '50']) }),
+        stockSplit('sp', '2', '1', { date: '2020-02-01' }),
+        authorize('au', '20000000', { date: '2020-02-01' }),
+        acceleration('a', 's', quantity),
+      ]);
+    for (const make of [stock, option]) {
+      // The 50 that are left are 100 when the issuance is from before the split.
+      for (const quantity of ['50', '100']) expect(accelerated(make, quantity)).toEqual([]);
+      for (const quantity of ['101', '150']) {
+        expect(accelerated(make, quantity)).toEqual(['acceleration_exceeds_unvested?']);
+      }
+    }
+  });
+
   describe('of shares that a split reduced', () => {
     const LAST = '2022-01-01';
     const reversed = (

@@ -102,6 +102,22 @@ describe('what exercises deliver', () => {
     expect(together('201')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
   });
 
+  it('is no more than an event takes in the certificates that it alone results in', () => {
+    const partly = (n: string, q: string) =>
+      findings([
+        option('o'),
+        option('p'),
+        optionExercise('x', 'o', '100', ['s', 'n']),
+        optionExercise('y', 'p', '100', ['s', 'q']),
+        ...Object.entries({ s: '50', n, q }).map(([id, quantity]) => stock(id, { date: D, quantity })),
+      ]);
+    expect(partly('100', '50')).toEqual(['successor_shared?']);
+    expect(partly('125', '25')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+    expect(partly('25', '125')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+    // They are named once when together they result in too much as well.
+    expect(partly('125', '50')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+  });
+
   it('is added up in the shares of the certificate when a split lies between the events', () => {
     const together = (quantity: string) =>
       findings([
@@ -386,6 +402,32 @@ describe('several sellers', () => {
     // An exercise that delivers one of them too may explain the rest.
     const exercise = [option('o', { stakeholder_id: 'bob' }), optionExercise('z', 'o', '100', ['u2'])];
     expect(chained(['100', '100', '100'], exercise)).toEqual(['successor_shared?', 'successor_shared?']);
+  });
+
+  /** Two holders sell their 100 each. Both deliver `m`, the first also `n`, and the second also `o`. */
+  const partly = (quantities: Record<'m' | 'n' | 'o', string>, split: OcfJson[] = []) =>
+    findings([
+      stock('s'),
+      stock('t'),
+      stockTransfer('x', 's', '100', ['m', 'n']),
+      stockTransfer('y', 't', '100', ['m', 'o']),
+      ...split,
+      ...Object.entries(quantities).map(([id, quantity]) =>
+        stock(id, { stakeholder_id: 'bob', date: split.length > 0 ? LATER : D, quantity })
+      ),
+    ]);
+
+  it('may each deliver no more than they sold to certificates of their own', () => {
+    expect(partly({ m: '50', n: '100', o: '50' })).toEqual(['successor_shared?']);
+    expect(partly({ m: '50', n: '125', o: '25' })).toEqual(['transfer_results', 'successor_shared?']);
+    expect(partly({ m: '50', n: '25', o: '125' })).toEqual(['transfer_results', 'successor_shared?']);
+    // They are named once when together they deliver too much as well.
+    expect(partly({ m: '50', n: '125', o: '50' })).toEqual(['transfer_results', 'successor_shared?']);
+    // A certificate may be from after a split.
+    const errors = (n: string, o: string) =>
+      partly({ m: '100', n, o }, forward).filter((finding) => !finding.endsWith('?'));
+    expect(errors('200', '100')).toEqual([]);
+    expect(errors('250', '50')).toEqual(['transfer_results']);
   });
 
   it('may deliver those in the units after a split', () => {

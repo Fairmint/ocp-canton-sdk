@@ -150,6 +150,7 @@ function checkAccelerations(
   let [stated, least, day] = [0n, 0n, first.date];
   let sameDay = { date: '', units: 0n };
   let excessOfAll = 0n;
+  const unitsOn = (on: string): number[] => [splits.countBefore(on), splits.countThrough(on)];
   for (const [index, step] of accelerations.entries()) {
     const { date, event } = step;
     const units = movedUnits(step);
@@ -158,8 +159,7 @@ function checkAccelerations(
     const quantity = largest([whole, unadjusted]);
     if (date !== day) {
       // What was accelerated on the day of a split may be in the units from before it.
-      const readings = [splits.countBefore(day), splits.countThrough(day)];
-      least = smallest(readings.map((from) => splits.scale(least, from, splits.countThrough(date))));
+      least = smallest(unitsOn(day).map((from) => splits.scale(least, from, splits.countThrough(date))));
       day = date;
     }
     const tolerance = roundingTolerance(security, quantity, units, vestings?.total ?? 0n);
@@ -169,9 +169,13 @@ function checkAccelerations(
     // against it, and earlier accelerations count once, whether or not the vestings show them.
     const before = (other: string): Units => (vestings?.isReadable === true ? vestings.before(other) : 0n);
     const [byDay, byFirst] = [before(date), before(first.date)];
-    const scaled = (part: Units): Units => splits.scaleBetween(part, issuedOn, date);
+    // The issuance and its vestings are in the same units, also when it is from the day of a split.
+    const unvestedIn = (from: number, to: number): Units => {
+      const scaled = (part: Units): Units => splits.scale(part, from, to);
+      return scaled(issued.units) - largest([scaled(byDay) + sameDay.units, scaled(byFirst) + least]);
+    };
     const most = largest([
-      quantity - largest([scaled(byDay) + sameDay.units, scaled(byFirst) + least]),
+      ...unitsOn(issuedOn).flatMap((from) => unitsOn(date).map((to) => unvestedIn(from, to))),
       unadjusted - largest([byDay + sameDay.units, byFirst + stated]),
       0n,
     ]);

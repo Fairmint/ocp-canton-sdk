@@ -7,7 +7,6 @@ import {
   isTerminal,
   type BookEvent,
   type EventAction,
-  type SecurityFamily,
 } from '../events';
 import { textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
@@ -182,7 +181,7 @@ function checkDraw(
         expected: available,
         actual: quantity,
         message: `${record.subject} takes ${formatUnits(quantity)}, but only ${formatUnits(available)} remain of ${securityId}`,
-        uncertainty: uncertainty ?? reasonForMore(family, action),
+        uncertainty: uncertainty ?? reasonForMore(security, action),
       },
       report
     );
@@ -272,9 +271,10 @@ function checkDraw(
 }
 
 /** Why a truthful history may take more of a security than it was issued for. OCF has no event that raises a quantity. */
-function reasonForMore(family: SecurityFamily, action: EventAction): string | undefined {
+function reasonForMore({ family, issuance }: SecurityTimeline, action: EventAction): string | undefined {
   if (family === 'warrant') return 'the terms of the warrant may have raised its quantity';
-  if (action === 'release') return 'performance units may pay out more than was granted';
+  if (action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU')
+    return 'performance units may pay out more than was granted';
   return undefined;
 }
 

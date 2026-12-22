@@ -1,4 +1,4 @@
-import type { Book, SuccessorClaim } from '../book';
+import { soleResults, type Book, type SuccessorClaim } from '../book';
 import { DisjointSets, findCycles, groupBy, pushTo } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type EventAction } from '../events';
 import { nameSome, type Reporter } from '../report';
@@ -102,13 +102,11 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
   const connected = new DisjointSets<string>();
   for (const { resultIds } of transfers) for (const id of resultIds) connected.merge(resultIds[0] ?? id, id);
   const groups = groupBy(transfers, ({ resultIds: [id] }) => (id === undefined ? undefined : connected.find(id)));
-  for (const group of groups.values()) {
+  /** Compares transfers with results of theirs, and returns whether these hold too much or too little. */
+  const isMismatch = (group: readonly BookEvent[], resultIds: readonly string[]): boolean => {
     const [first] = group;
-    if (first === undefined || group.length < 2) continue;
+    if (first === undefined) return false;
     const { record, families } = first;
-    const resultIds = [...new Set(group.flatMap((event) => event.resultIds))];
-    // One result alone is compared with what it is claimed by.
-    if (resultIds.length < 2) continue;
     const results = resultIds.flatMap((id) => book.securities.get(id) ?? []);
     // A result with a finding of its own, or with something else in it, has no quantity to trust.
     const isComparable =
@@ -123,10 +121,10 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
             .get(securityId)
             ?.every(({ event, role }) => role === 'result' && event.record.type === record.type)
       );
-    if (!isComparable) continue;
+    if (!isComparable) return false;
     const [firstResult] = results;
     const date = record.date ?? firstResult?.issuedOn;
-    if (firstResult === undefined || date === undefined) continue;
+    if (firstResult === undefined || date === undefined) return false;
     // Certificates from both sides of a split only add up when they are counted in the same shares.
     const isOneDay = results.every(({ issuedOn }) => issuedOn === firstResult.issuedOn);
     // Every certificate is cut to ten decimals, and counting in other units rounds every number down.
@@ -141,17 +139,27 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
         ({ held, range, isCounted }) =>
           range !== undefined && largest([range.least - held, held - range.most]) >= (isCounted ? slack : cut)
       );
-    if (mismatch?.range === undefined) continue;
+    if (mismatch?.range === undefined) return false;
     const { held, range, isCounted } = mismatch;
     const expected = formatUnits(held > range.most ? range.most : range.least);
     const units = isCounted ? `, counted in shares of ${date}` : '';
+    const names = nameSome(group.map((event) => event.record.subject));
+    const taken = group.length > 1 ? `transfer ${expected} together, but their` : `transfers ${expected}, but its own`;
     report.add('transfer_results', {
       record,
-      message: `${nameSome(group.map((event) => event.record.subject))} transfer ${expected} together, but their results hold ${formatUnits(held)}${units}`,
+      message: `${names} ${taken} results hold ${formatUnits(held)}${units}`,
       recordIds: group.map((event) => event.record.id),
       securityIds: [...group.flatMap(({ sourceIds }) => sourceIds), ...resultIds],
       details: { expected, actual: formatUnits(held) },
     });
+    return true;
+  };
+  for (const group of groups.values()) {
+    const resultIds = [...new Set(group.flatMap((event) => event.resultIds))];
+    // One result alone is compared with what it is claimed by.
+    if (group.length < 2 || resultIds.length < 2 || isMismatch(group, resultIds)) continue;
+    // What one transfer alone results in can hold too much although all of the results together do not.
+    for (const event of group) isMismatch([event], [...soleResults(event, book)]);
   }
 }
 

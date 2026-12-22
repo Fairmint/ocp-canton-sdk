@@ -293,6 +293,14 @@ describe('performance units', () => {
       ])
     ).toEqual(['overdraw']);
   });
+
+  it('alone may be released for more than they were granted as', () => {
+    expect(paid(unit, '200', [])).toEqual(['quantity_mismatch_uncertain?']);
+    for (const type of ['OPTION_NSO', 'OPTION_ISO', 'OPTION']) {
+      expect(paid({ compensation_type: type }, '100', [])).toEqual([]);
+      expect(paid({ compensation_type: type }, '200', [])).toEqual(['overdraw']);
+    }
+  });
 });
 
 describe('a consolidation of lots from both sides of a split day', () => {
