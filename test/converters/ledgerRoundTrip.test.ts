@@ -60,6 +60,17 @@ const noteMechanism = {
   compounding_type: 'SIMPLE',
 };
 
+const capitalizationRules = {
+  include_outstanding_shares: true,
+  include_outstanding_options: true,
+  include_outstanding_unissued_options: false,
+  include_this_security: false,
+  include_other_converting_securities: false,
+  include_option_pool_topup_for_promised_options: false,
+  include_additional_option_pool_topup: false,
+  include_new_money: false,
+};
+
 describe('ledger round trip', () => {
   test('an optional property set to undefined is the same as an absent one', () => {
     const source = { ...stockIssuance, consideration_text: undefined, comments: undefined };
@@ -222,5 +233,116 @@ describe('ledger round trip', () => {
         ledgerObject
       )
     ).toBe(1);
+  });
+
+  test('a conversion right without the optional OCF type takes the one its mechanism implies', () => {
+    expect(
+      expectConvergentRoundTrip('convertibleIssuance', convertibleWithRight({ conversion_mechanism: noteMechanism }))
+    ).toMatchObject({ conversion_triggers: [{ conversion_right: { type: 'CONVERTIBLE_CONVERSION_RIGHT' } }] });
+
+    expect(
+      expectConvergentRoundTrip(
+        'warrantIssuance',
+        warrantWithRight({
+          conversion_mechanism: {
+            type: 'VALUATION_BASED_CONVERSION',
+            valuation_type: 'CAP',
+            valuation_amount: { amount: '5', currency: 'USD' },
+          },
+        })
+      )
+    ).toMatchObject({ exercise_triggers: [{ conversion_right: { type: 'WARRANT_CONVERSION_RIGHT' } }] });
+
+    expect(
+      expectConvergentRoundTrip('stockClass', {
+        object_type: 'STOCK_CLASS',
+        id: 'stock-class-1',
+        name: 'Series A',
+        class_type: 'PREFERRED',
+        default_id_prefix: 'PA-',
+        initial_shares_authorized: '100',
+        votes_per_share: '1',
+        seniority: '1',
+        conversion_rights: [
+          {
+            conversion_mechanism: {
+              type: 'RATIO_CONVERSION',
+              ratio: { numerator: '2', denominator: '1' },
+              conversion_price: { amount: '1', currency: 'USD' },
+              rounding_type: 'NORMAL',
+            },
+            converts_to_stock_class_id: 'stock-class-2',
+          },
+        ],
+      })
+    ).toMatchObject({ conversion_rights: [{ type: 'STOCK_CLASS_CONVERSION_RIGHT' }] });
+  });
+
+  test('a convertible trigger holding another kind of right names the field and the contract limit', () => {
+    expect(() =>
+      writeToLedgerData(
+        'convertibleIssuance',
+        convertibleWithRight({ conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' } })
+      )
+    ).toThrow(
+      expect.objectContaining({
+        name: 'OcpValidationError',
+        fieldPath: 'convertibleIssuance.conversion_triggers[0].conversion_right.type',
+        message: expect.stringContaining('the v34 contract'),
+      })
+    );
+  });
+
+  test.each([
+    [
+      'SAFE',
+      {
+        type: 'SAFE_CONVERSION',
+        conversion_mfn: false,
+        conversion_discount: '0.2',
+        capitalization_definition: 'Fully diluted',
+        capitalization_definition_rules: capitalizationRules,
+      },
+    ],
+    ['note', { ...noteMechanism, conversion_mfn: true }],
+    ['custom', { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'As agreed' }],
+  ])('a warrant trigger keeps a convertible conversion right with a %s mechanism', (_name, conversion_mechanism) => {
+    const conversion_right = {
+      type: 'CONVERTIBLE_CONVERSION_RIGHT',
+      conversion_mechanism,
+      converts_to_future_round: false,
+      converts_to_stock_class_id: 'stock-class-1',
+    };
+
+    expect(expectConvergentRoundTrip('warrantIssuance', warrantWithRight(conversion_right))).toMatchObject({
+      exercise_triggers: [{ conversion_right }],
+    });
+  });
+
+  test('an omitted warrant share-price discount is written as false', () => {
+    expect(
+      expectConvergentRoundTrip(
+        'warrantIssuance',
+        warrantWithRight({
+          type: 'WARRANT_CONVERSION_RIGHT',
+          conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' },
+        })
+      )
+    ).toMatchObject({
+      exercise_triggers: [{ conversion_right: { conversion_mechanism: { discount: false } } }],
+    });
+  });
+
+  test('empty trigger texts on a warrant are written as absent, which is all the contract can store', () => {
+    const source = warrantWithRight({
+      type: 'WARRANT_CONVERSION_RIGHT',
+      conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'As agreed' },
+    });
+    const triggers = source.exercise_triggers.map((trigger) => ({ ...trigger, nickname: '', trigger_description: '' }));
+
+    expectConvergentRoundTrip('warrantIssuance', { ...source, exercise_triggers: triggers });
+    expect(writeToLedgerData('warrantIssuance', { ...source, exercise_triggers: triggers })).toMatchObject({
+      exercise_triggers: [{ nickname: null, trigger_description: null }],
+    });
   });
 });

@@ -4,8 +4,10 @@ import type {
   CapitalizationDefinitionRules,
   ConversionTriggerFor,
   ConversionTriggerType,
+  ConvertibleConversionRight,
   Monetary,
 } from '../../../types';
+import { resolveConversionRightType } from '../../../utils/conversionRightType';
 import {
   cleanComments,
   dateStringToDAMLTime,
@@ -15,6 +17,7 @@ import {
   optionalDateStringToDAMLTime,
   optionalString,
 } from '../../../utils/typeConversions';
+import { convertibleConversionRightToDaml } from '../convertibleIssuance/createConvertibleIssuance';
 import { triggerFieldsToDaml } from '../shared/triggerFields';
 import { filterAndMapVestingsToDaml } from '../shared/vesting';
 
@@ -44,7 +47,7 @@ export type WarrantConversionMechanismInput =
   | {
       type: 'PPS_BASED_CONVERSION';
       description: string;
-      discount: boolean;
+      discount?: boolean;
       discount_percentage?: string | null;
       discount_amount?: Monetary | null;
     };
@@ -73,7 +76,9 @@ export interface StockClassConversionRightInput {
   converts_to_future_round?: boolean;
 }
 
-export type WarrantConversionRightKindInput = WarrantConversionRightInput | StockClassConversionRightInput;
+/** Any branch of the OCF `conversion_right` union. A `type` missing from untyped JSON is inferred from the mechanism. */
+export type WarrantConversionRightKindInput =
+  WarrantConversionRightInput | StockClassConversionRightInput | ConvertibleConversionRight;
 
 /** Exact object-shaped exercise-trigger row from the OCF schema. */
 export type WarrantExerciseTriggerInput = ConversionTriggerFor<WarrantConversionRightKindInput>;
@@ -188,7 +193,8 @@ function warrantMechanismToDamlVariant(
         tag: 'OcfWarrantMechanismPpsBased',
         value: {
           description: mech.description,
-          discount: mech.discount,
+          // OCF admits an omitted discount only when no discount is given; the DAML field is required.
+          discount: mech.discount ?? false,
           discount_percentage:
             dpct === '' || dpct == null
               ? null
@@ -224,8 +230,8 @@ function warrantNestedConversionTrigger(
   return {
     type_: typeEnum,
     trigger_id: t.trigger_id,
-    nickname: typeof t.nickname === 'string' ? t.nickname : null,
-    trigger_description: typeof t.trigger_description === 'string' ? t.trigger_description : null,
+    nickname: optionalString(t.nickname),
+    trigger_description: optionalString(t.trigger_description),
     ...triggerFields,
     conversion_right: {
       tag: 'OcfRightConvertible',
@@ -366,7 +372,10 @@ function buildWarrantRight(
       { code: OcpErrorCodes.REQUIRED_FIELD_MISSING, receivedValue: rawRight }
     );
   }
-  const cr = rawRight as WarrantConversionRightKindInput;
+  const cr = {
+    ...rawRight,
+    type: resolveConversionRightType(rawRight as Record<string, unknown>),
+  } as WarrantConversionRightKindInput;
 
   switch (cr.type) {
     case 'STOCK_CLASS_CONVERSION_RIGHT': {
@@ -390,6 +399,11 @@ function buildWarrantRight(
         },
       };
     }
+    case 'CONVERTIBLE_CONVERSION_RIGHT':
+      return {
+        tag: 'OcfRightConvertible',
+        value: convertibleConversionRightToDaml(cr, `${triggerPath}.conversion_right`),
+      };
     default: {
       const _exhaustive: never = cr;
       throw new OcpParseError(`Unknown conversion_right.type: "${(_exhaustive as { type: string }).type}"`, {
@@ -465,8 +479,8 @@ function buildWarrantTrigger(t: WarrantExerciseTriggerInput, index: number) {
   return {
     type_: typeEnum,
     trigger_id: trigger.trigger_id,
-    nickname: typeof trigger.nickname === 'string' ? trigger.nickname : null,
-    trigger_description: typeof trigger.trigger_description === 'string' ? trigger.trigger_description : null,
+    nickname: optionalString(trigger.nickname),
+    trigger_description: optionalString(trigger.trigger_description),
     conversion_right,
     ...triggerFields,
   };

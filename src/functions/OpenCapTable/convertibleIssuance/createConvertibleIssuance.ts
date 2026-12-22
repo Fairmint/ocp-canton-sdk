@@ -1,6 +1,7 @@
 import { type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
 import type { ConversionTriggerFor, ConversionTriggerType, Monetary } from '../../../types';
+import { resolveConversionRightType } from '../../../utils/conversionRightType';
 import {
   cleanComments,
   dateStringToDAMLTime,
@@ -434,32 +435,35 @@ function mechanismInputToDamlEnum(
   });
 }
 
-function buildConvertibleRight(input: ConversionTriggerInput, index: number) {
-  const rightPath = `convertibleIssuance.conversion_triggers[${index}].conversion_right`;
-  const rawDetails = (input as unknown as Record<string, unknown>).conversion_right;
-  if (!rawDetails || typeof rawDetails !== 'object' || Array.isArray(rawDetails)) {
+/**
+ * Convert a conversion right that must be a convertible one, inferring an omitted OCF `type` from the mechanism.
+ * Shared with the warrant writer, whose triggers may carry such a right too.
+ */
+export function convertibleConversionRightToDaml(
+  rawRight: unknown,
+  rightPath: string
+): Fairmint.OpenCapTable.Types.Conversion.OcfConvertibleConversionRight {
+  if (!isRecord(rawRight)) {
     throw new OcpValidationError(rightPath, 'conversion_right is required for each convertible conversion trigger', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-      receivedValue: rawDetails,
+      receivedValue: rawRight,
     });
   }
-  const rawDetailsRecord = rawDetails as Record<string, unknown>;
-  if (rawDetailsRecord.type !== 'CONVERTIBLE_CONVERSION_RIGHT') {
-    throw new OcpValidationError(`${rightPath}.type`, 'Expected CONVERTIBLE_CONVERSION_RIGHT', {
-      code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-      receivedValue: rawDetailsRecord.type,
-    });
+  const type = resolveConversionRightType(rawRight);
+  if (type !== 'CONVERTIBLE_CONVERSION_RIGHT') {
+    throw new OcpValidationError(
+      `${rightPath}.type`,
+      'Expected CONVERTIBLE_CONVERSION_RIGHT, the only right the v34 contract can store on a convertible',
+      { code: OcpErrorCodes.UNKNOWN_ENUM_VALUE, expectedType: 'CONVERTIBLE_CONVERSION_RIGHT', receivedValue: type }
+    );
   }
-  const details = rawDetailsRecord as unknown as ConvertibleConversionRightInput;
-  const mechanism = mechanismInputToDamlEnum(details.conversion_mechanism, `${rightPath}.conversion_mechanism`);
-  const convertsToFutureRound =
-    typeof details.converts_to_future_round === 'boolean' ? details.converts_to_future_round : null;
-  const convertsToStockClassId = optionalString(details.converts_to_stock_class_id);
+  const details = rawRight as unknown as ConvertibleConversionRightInput;
   return {
     type_: 'CONVERTIBLE_CONVERSION_RIGHT',
-    conversion_mechanism: mechanism,
-    converts_to_future_round: convertsToFutureRound,
-    converts_to_stock_class_id: convertsToStockClassId,
+    conversion_mechanism: mechanismInputToDamlEnum(details.conversion_mechanism, `${rightPath}.conversion_mechanism`),
+    converts_to_future_round:
+      typeof details.converts_to_future_round === 'boolean' ? details.converts_to_future_round : null,
+    converts_to_stock_class_id: optionalString(details.converts_to_stock_class_id),
   };
 }
 
@@ -491,7 +495,10 @@ function buildTriggerToDaml(t: ConversionTriggerInput, index: number) {
   const { trigger_id } = trigger;
   const nickname = optionalString(trigger.nickname);
   const trigger_description = optionalString(trigger.trigger_description);
-  const conversion_right = buildConvertibleRight(trigger, index);
+  const conversion_right = convertibleConversionRightToDaml(
+    rawTriggerRecord.conversion_right,
+    `${triggerPath}.conversion_right`
+  );
   const triggerFields = triggerFieldsToDaml(trigger, triggerPath);
   return {
     type_: typeEnum,

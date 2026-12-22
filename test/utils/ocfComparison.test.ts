@@ -425,9 +425,8 @@ describe('schema-default equivalence rules', () => {
       ).toBe(false);
     });
 
-    test('requires the type discriminator; numeric ratio components are schema-invalid', () => {
-      // `type` is required by the OCF contract (native.ts + write boundary): an untyped
-      // right is schema-invalid and must surface as drift even under opt-in.
+    test('accepts an omitted type but not a wrong one; numeric ratio components are schema-invalid', () => {
+      // OCF makes `type` an optional const, and the ratio mechanism belongs to stock-class rights only.
       const untyped = {
         conversion_mechanism: {
           type: 'RATIO_CONVERSION',
@@ -441,12 +440,12 @@ describe('schema-default equivalence rules', () => {
         isSchemaDefaultEquivalentWithContext('conversion_rights', [untyped], undefined, {
           allowSchemaDefaultEquivalence: true,
         })
-      ).toBe(false);
+      ).toBe(true);
       expect(
         isSchemaDefaultEquivalentWithContext('conversion_rights', undefined, [untyped], {
           allowSchemaDefaultEquivalence: true,
         })
-      ).toBe(false);
+      ).toBe(true);
       // Wrong discriminator value also drifts.
       const wrongType = { ...untyped, type: 'WARRANT_CONVERSION_RIGHT' };
       expect(

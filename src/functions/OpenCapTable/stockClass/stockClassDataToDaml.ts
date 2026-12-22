@@ -59,10 +59,11 @@ function stockClassConversionRightToDaml(
   index: number
 ): Fairmint.OpenCapTable.Types.Conversion.OcfStockClassConversionRight {
   const rawRight = right as unknown as Record<string, unknown>;
-  if (rawRight.type !== 'STOCK_CLASS_CONVERSION_RIGHT') {
+  // OCF makes the discriminator optional, and a stock class holds no other kind of right.
+  if (rawRight.type !== undefined && rawRight.type !== 'STOCK_CLASS_CONVERSION_RIGHT') {
     throw new OcpValidationError(
       `stockClass.conversion_rights[${index}].type`,
-      'Stock-class conversion rights require the exact OCF discriminator',
+      'Stock-class conversion rights require the exact OCF discriminator, or none',
       {
         code: OcpErrorCodes.SCHEMA_MISMATCH,
         expectedType: 'STOCK_CLASS_CONVERSION_RIGHT',
@@ -177,7 +178,7 @@ function stockClassConversionRightToDaml(
     conversion_mechanism: 'OcfConversionMechanismRatioConversion',
     conversion_trigger: buildStorageOnlyStockClassTrigger(right, convertsToStockClassId, stockClassId, index),
     converts_to_stock_class_id: convertsToStockClassId,
-    type_: right.type,
+    type_: 'STOCK_CLASS_CONVERSION_RIGHT',
     ceiling_price_per_share: null,
     conversion_price: monetaryToDaml(conversionPrice, conversionPricePath),
     converts_to_future_round: right.converts_to_future_round ?? null,

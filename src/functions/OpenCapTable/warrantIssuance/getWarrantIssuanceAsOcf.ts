@@ -21,6 +21,7 @@ import {
   normalizeNumericString,
   optionalDamlTimeToDateString,
 } from '../../../utils/typeConversions';
+import { convertibleConversionRightFromDaml } from '../convertibleIssuance/getConvertibleIssuanceAsOcf';
 import { readSingleContract } from '../shared/singleContractRead';
 import { triggerFieldsFromDaml } from '../shared/triggerFields';
 
@@ -328,6 +329,9 @@ function mapAnyConversionRightFromDaml(r: unknown, fieldPath: string): WarrantTr
   }
   if (tag === 'OcfRightStockClass') {
     return mapStockClassWarrantRightFromDaml(value);
+  }
+  if (tag === 'OcfRightConvertible') {
+    return convertibleConversionRightFromDaml(value, fieldPath);
   }
 
   throw new OcpParseError(`Unknown warrant conversion_right tag: "${tag}"`, {

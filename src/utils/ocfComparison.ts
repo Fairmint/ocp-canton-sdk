@@ -7,6 +7,7 @@
  * @module ocfComparison
  */
 
+import { isImpliedConversionRightTypePair } from './conversionRightType';
 import { tryIsoDateToDateString } from './typeConversions';
 
 /**
@@ -268,6 +269,15 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
       (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
   },
   {
+    id: 'pps-mechanism-discount-false-default',
+    description:
+      'OCF SharePriceBasedConversionMechanism.discount is optional, and the schema admits its absence only when no ' +
+      'discount is given. The DAML field is required, so an omitted discount is stored and read back as false.',
+    match: { kind: 'suffix', path: 'conversion_mechanism.discount' },
+    isEquivalent: (valA, valB) =>
+      (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
+  },
+  {
     id: 'conversion-rights-single-1to1-ratio',
     description:
       'A stock class (or warrant) conversion_rights array holding exactly one complete 1:1 RATIO_CONVERSION right ' +
@@ -377,9 +387,7 @@ function allKeysAllowed(obj: Record<string, unknown>, allowed: ReadonlySet<strin
 
 /**
  * A right counts as 1:1 RATIO_CONVERSION iff:
- * - `type` is exactly `STOCK_CLASS_CONVERSION_RIGHT` (required by the OCF contract —
- *   src/types/native.ts and the write boundary; an untyped right is schema-invalid and
- *   must surface as drift rather than be masked by this rule),
+ * - `type` is `STOCK_CLASS_CONVERSION_RIGHT` or absent (OCF makes it an optional const),
  * - `conversion_mechanism.type` is `RATIO_CONVERSION`,
  * - the ratio numerator and denominator are both exactly 1 as OCF Numeric(10) strings
  *   (numeric components are schema-invalid and surface as drift — see isNumericOne).
@@ -395,10 +403,7 @@ function isOneToOneRatioConversionRight(right: unknown): boolean {
   // unknown keys anywhere in the right must surface as drift, not be masked.
   if (!allKeysAllowed(obj, OCF_RIGHT_ALLOWED_KEYS)) return false;
 
-  // `type` is required by the OCF contract (src/types/native.ts; the write boundary
-  // rejects a missing type) — an untyped right is schema-invalid and must surface as
-  // drift rather than be masked by this rule (see Copilot review).
-  if (obj['type'] !== 'STOCK_CLASS_CONVERSION_RIGHT') return false;
+  if (obj['type'] !== undefined && obj['type'] !== 'STOCK_CLASS_CONVERSION_RIGHT') return false;
 
   const mechanism = obj['conversion_mechanism'];
   if (!mechanism || typeof mechanism !== 'object' || Array.isArray(mechanism)) return false;
@@ -636,6 +641,7 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
         const childPath = path ? `${path}.${key}` : key;
 
         if (isSchemaDefaultEquivalentWithContext(childPath, childValA, childValB, cmpContext)) continue;
+        if (key === 'type' && isImpliedConversionRightTypePair(objA, objB)) continue;
 
         // conversion_rights uses the strict schema-specific absence check so malformed
         // empty shapes ('', {}, [undefined]) are reported as drift instead of being
@@ -791,6 +797,7 @@ export function diffOcfObjects(
       const bv = objB[key];
 
       if (isSchemaDefaultEquivalentWithContext(subPath, av, bv, cmpContext)) continue;
+      if (key === 'type' && isImpliedConversionRightTypePair(objA, objB)) continue;
 
       // conversion_rights uses the strict schema-specific absence check so malformed
       // empty shapes ('', {}, [undefined]) are reported as drift instead of being
