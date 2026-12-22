@@ -382,6 +382,81 @@ describe('expiration', () => {
   });
 });
 
+describe('a custom id', () => {
+  const again = (
+    family: (id: string, fields: OcfJson) => OcfJson,
+    first: OcfJson[],
+    date: string,
+    fields: OcfJson = {}
+  ) => findings([family('a', { custom_id: 'N', ...fields }), ...first, family('b', { custom_id: 'N', date })]);
+  const exercise = (id: string, quantity: string, date: string) => [
+    optionExercise(id, 'a', quantity, [`s-${id}`], { date }),
+    stock(`s-${id}`, { date, quantity }),
+  ];
+  const DUPLICATE = ['duplicate_custom_id?'];
+
+  it('may be used again once its grant is exercised in full, even on that day', () => {
+    const full = [...exercise('x', '40', '2020-06-01'), ...exercise('y', '60', D)];
+    expect(again(option, full, '2020-12-31')).toEqual(DUPLICATE);
+    expect(again(option, full, D)).toEqual([]);
+    expect(again(option, full, LATER)).toEqual([]);
+    expect(again(option, exercise('x', '99', D), LATER)).toEqual(DUPLICATE);
+    expect(again(option, [], LATER)).toEqual(DUPLICATE);
+  });
+
+  it('may be used again once its units are released in full', () => {
+    const release = (quantity: string) => [
+      tx('TX_EQUITY_COMPENSATION_RELEASE', 'x', {
+        security_id: 'a',
+        quantity,
+        release_price: usd('1'),
+        settlement_date: D,
+        resulting_security_ids: ['s'],
+      }),
+      stock('s', { date: D, quantity }),
+    ];
+    const units = { compensation_type: 'RSU', exercise_price: undefined };
+    expect(again(option, release('100'), D, units)).toEqual([]);
+    expect(again(option, release('60'), LATER, units)).toEqual(DUPLICATE);
+  });
+
+  it('is in use as long as what splits have made of its grant', () => {
+    const split = [stockSplit('split', '2', '1', { date: '2020-12-01' }), authorize('auth', '20000000')];
+    expect(again(option, [...split, ...exercise('x', '200', D)], D)).toEqual([]);
+    expect(again(option, [...split, ...exercise('x', '100', D)], D)).toEqual(DUPLICATE);
+    // 101 shares become 50.5, which were rounded.
+    const reverse = [stockSplit('split', '1', '2', { date: '2020-06-01' })];
+    expect(again(option, [...reverse, ...exercise('x', '50', D)], D, { quantity: '101' })).not.toContain(DUPLICATE[0]);
+  });
+
+  it('may be used again after a warrant exercise, which can have taken all of it', () => {
+    const exercised = [
+      tx('TX_WARRANT_EXERCISE', 'x', { security_id: 'a', trigger_id: 't1', resulting_security_ids: ['s'] }),
+      stock('s', { date: D }),
+    ];
+    expect(again(warrant, exercised, D)).toEqual([]);
+    expect(again(warrant, exercised, '2020-12-31')).toEqual(DUPLICATE);
+    const rest = tx('TX_WARRANT_CANCELLATION', 'y', {
+      security_id: 'a',
+      quantity: '10',
+      reason_text: 'Lapsed',
+      date: LATER,
+    });
+    expect(again(warrant, [...exercised, rest], D)).toEqual([...DUPLICATE, 'warrant_used_after_full_exercise?']);
+  });
+
+  it('may pass on within a day, whatever the names of the securities', () => {
+    for (const [first, second] of [
+      ['a', 'b'],
+      ['b', 'a'],
+    ] as const) {
+      const issued = [first, second].map((id) => stock(id, { date: D, custom_id: 'N' }));
+      const reissued = tx('TX_STOCK_REISSUANCE', 'x', { security_id: first, resulting_security_ids: [second] });
+      expect(findings([...issued, reissued])).toEqual(['probable_duplicate_record?']);
+    }
+  });
+});
+
 describe('share numbers', () => {
   const numbers = (...ranges: Array<[start: number, end: number]>): OcfJson => ({
     quantity: `${ranges.reduce((sum, [start, end]) => sum + end - start + 1, 0)}`,

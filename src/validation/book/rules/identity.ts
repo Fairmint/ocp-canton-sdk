@@ -1,9 +1,10 @@
 import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
-import { groupBy } from '../collections';
+import { compareText, groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
+import { takesEverything, type SecurityTimeline } from '../timeline';
 import { formatUnits } from '../units';
 
 /** Ids that must be unique, and records that look like the same thing twice. */
@@ -173,6 +174,22 @@ function checkProbableDuplicates(book: Book, report: Reporter): void {
   }
 }
 
+/**
+ * The day a security ended, or was exercised or released in full. An exercised warrant may have a remainder, but nobody
+ * can tell unless something happens to it.
+ */
+function lastedUntil({ end, steps, family }: SecurityTimeline): string | undefined {
+  if (end !== undefined) return end.date;
+  const last = steps.filter(({ event: { action } }) => action === 'exercise' || action === 'release').pop();
+  if (last === undefined) return undefined;
+  const { date, draw } = last;
+  const leavesNothing = draw !== undefined && (draw.remainder <= 0n || takesEverything(draw));
+  return family === 'warrant' || leavesNothing ? date : undefined;
+}
+
+/** After every date of a book. */
+const FOREVER = '9999-12-31~';
+
 const PLACEHOLDER_CUSTOM_ID = /^(?:|-+|\.+|n\/?a|none|null|tbd|unknown)$/i;
 
 function checkCustomIds(book: Book, report: Reporter): void {
@@ -184,18 +201,18 @@ function checkCustomIds(book: Book, report: Reporter): void {
   });
   for (const [subject, securities] of groups) {
     if (securities.length < 2) continue;
-    // Sweep by issuance date: a balance or reissued certificate may keep the number, because its source has ended.
-    const ordered = [...securities].sort((a, b) => (a.issuedOn < b.issuedOn ? -1 : a.issuedOn > b.issuedOn ? 1 : 0));
-    const overlapping = new Set<(typeof ordered)[number]>();
+    // Sweep by issuance date: a balance or reissued certificate may keep the number, because its source has ended. Of
+    // those issued on one day, the first to end may be the source of the others.
+    const ordered = securities
+      .map((security) => ({ security, until: lastedUntil(security) ?? FOREVER }))
+      .sort((a, b) => compareText(a.security.issuedOn, b.security.issuedOn) || compareText(a.until, b.until));
+    const overlapping = new Set<SecurityTimeline>();
     let last: (typeof ordered)[number] | undefined;
-    for (const security of ordered) {
-      if (last !== undefined && (last.end === undefined || security.issuedOn < last.end.date)) {
-        overlapping.add(last).add(security);
+    for (const entry of ordered) {
+      if (last !== undefined && entry.security.issuedOn < last.until) {
+        overlapping.add(last.security).add(entry.security);
       }
-      const lastsLonger =
-        last === undefined ||
-        (last.end !== undefined && (security.end === undefined || security.end.date > last.end.date));
-      if (lastsLonger) last = security;
+      if (last === undefined || entry.until > last.until) last = entry;
     }
     if (overlapping.size === 0) continue;
     const holders = [...overlapping];
