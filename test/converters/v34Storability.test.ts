@@ -702,7 +702,8 @@ describe('numbers above what a DAML Numeric(10) holds', () => {
 
   it.each([...fields.values()])('are refused in %s.%s', (entityType, path, tooLarge) => {
     const error = refusal(() => writeToLedgerData(entityType, tooLarge));
-    expect(`${entityType}.${path}`).toMatch(new RegExp(`(^|\\.)${error.fieldPath.replace(/[.[\]]/g, '\\$&')}$`));
+    // The error may name the path without the entity type.
+    expect(`.${entityType}.${path}`.slice(-error.fieldPath.length - 1)).toBe(`.${error.fieldPath}`);
     expect(error.message).toMatch(/28[- ]digit|28 digits/);
   });
 
