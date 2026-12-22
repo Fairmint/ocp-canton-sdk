@@ -9,8 +9,9 @@ import { findVestingGraphIssues } from '../../../src/functions/OpenCapTable/vest
 import type { VestingCondition } from '../../../src/types/native';
 import { canonicalizeOcfNumeric10 } from '../../../src/utils/numeric10';
 import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../../src/utils/ocfZodSchemas';
-import { normalizeObjectType, normalizeOcfData } from '../../../src/utils/planSecurityAliases';
+import { normalizeObjectType } from '../../../src/utils/planSecurityAliases';
 import { isRecord } from '../../../src/utils/typeConversions';
+import { optionalReferenceFields, ZERO_UUID } from '../../../src/utils/zeroUuidNormalization';
 import { loadFixtureRecords, tryWriteToLedgerData, type OcfRecord } from '../../utils/fixtureRecords';
 import { readFromLedgerData } from '../../utils/ledgerRoundTrip';
 import { RandomOcfObjects } from '../../utils/randomOcfObject';
@@ -59,6 +60,30 @@ function isSameValue(written: unknown, read: unknown): boolean {
   return false;
 }
 
+/**
+ * The object in the spelling that the readers use, where OCF has two for one thing. Written out here instead of taken
+ * from `normalizeOcfData`, so that a change it makes by mistake is seen.
+ */
+function inCurrentSpelling(object: OcfRecord): OcfRecord {
+  const objectType = normalizeObjectType(object.object_type as string);
+  const result: OcfRecord = { ...object, object_type: objectType };
+  if (objectType === 'STOCK_PLAN' && 'stock_class_id' in result) {
+    result.stock_class_ids = [result.stock_class_id];
+    delete result.stock_class_id;
+  }
+  if ('current_relationship' in result) {
+    result.current_relationships ??= [result.current_relationship];
+    delete result.current_relationship;
+  }
+  delete result.option_grant_type;
+  if (objectType === 'TX_WARRANT_ISSUANCE') {
+    if ('quantity' in result) result.quantity_source ??= 'UNSPECIFIED';
+    else if (result.quantity_source === 'UNSPECIFIED') delete result.quantity_source;
+  }
+  for (const field of optionalReferenceFields(objectType)) if (result[field] === ZERO_UUID) delete result[field];
+  return result;
+}
+
 /** How the validator and the writers disagree about an object, if they do. */
 function disagreement(object: OcfRecord): string | undefined {
   const objectType = object.object_type as string;
@@ -70,7 +95,7 @@ function disagreement(object: OcfRecord): string | undefined {
 
   if ((ledgerData === undefined) !== rules.includes('not_writable')) return describe('Refusals differ');
   if (ledgerData === undefined) return undefined;
-  const isKept = isSameValue(normalizeOcfData(object), readFromLedgerData(entityType, ledgerData));
+  const isKept = isSameValue(inCurrentSpelling(object), readFromLedgerData(entityType, ledgerData));
   return isKept || rules.some((rule) => LOSSES.has(rule)) ? undefined : describe('A change goes unseen');
 }
 
