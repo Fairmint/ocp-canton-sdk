@@ -482,6 +482,30 @@ describe('a certificate that is dated before its event', () => {
     expect(joined('2019-12-31')).toEqual(['output_before_source']);
   });
 
+  it('may do so when its sources come from several events', () => {
+    const exercised = (date: string) =>
+      findings([
+        option('a'),
+        option('b', { date: '2020-06-01' }),
+        optionExercise('x', 'a', '100', ['m'], { date: '2020-01-15' }),
+        optionExercise('y', 'b', '100', ['m'], { date: '2020-06-15' }),
+        stock('m', { date, quantity: '200' }),
+      ]);
+    expect(exercised('2020-01-01')).toEqual([EARLY, EARLY, 'successor_shared?']);
+    expect(exercised('2020-01-15')).toEqual([EARLY, 'successor_shared?']);
+    expect(exercised('2019-12-31')).toEqual(['output_before_source', 'output_before_source', 'successor_shared?']);
+    const transferred = (date: string) =>
+      findings([
+        stock('a'),
+        stock('b', { date: '2020-06-01' }),
+        stockTransfer('x', 'a', '100', ['m'], { date: '2020-01-15' }),
+        stockTransfer('y', 'b', '100', ['m'], { date: '2020-06-15' }),
+        stock('m', { date, quantity: '200', stakeholder_id: 'bob' }),
+      ]);
+    expect(transferred('2020-01-15')).toEqual([EARLY, 'successor_shared?']);
+    expect(transferred('2019-12-31')).toEqual(['output_before_source', 'output_before_source', 'successor_shared?']);
+  });
+
   it('may be in the units from before a split in between', () => {
     expect(sold('1050', 10, '1050')).toEqual([EARLY]);
     expect(sold('105', 10, '1050')).toEqual(['split_units_ambiguous?', EARLY]);

@@ -49,6 +49,12 @@ function checkEventDates(book: Book, report: Reporter): void {
 }
 
 function checkOutputDates(book: Book, report: Reporter): void {
+  // Read once for each certificate, because thousands of events can share one.
+  const firstSources = new Map<string, string | undefined>();
+  const firstSourceOf = (id: string): string | undefined => {
+    if (!firstSources.has(id)) firstSources.set(id, firstSourceDate(id, book));
+    return firstSources.get(id);
+  };
   for (const { record, action, sourceIds, balanceId, resultIds } of book.events) {
     const { date } = record;
     if (date === undefined) continue;
@@ -81,20 +87,21 @@ function checkOutputDates(book: Book, report: Reporter): void {
       });
     };
     // A certificate may be made out some days before its event is recorded, but not before there was anything to turn
-    // into it. A security of several sources may keep the date of the first.
-    const sourceDates = sourceIds.map((id) => book.securities.get(id)?.issuance.date);
-    const isBeforeSources = (issuedOn: string): boolean =>
-      sourceDates.length > 0 && sourceDates.every((sourceDate) => sourceDate !== undefined && issuedOn < sourceDate);
+    // into it. A security of several sources may keep the date of the first, also when several events share it.
+    const isBeforeSources = ({ id, issuedOn = '' }: (typeof outputs)[number]): boolean => {
+      const first = firstSourceOf(id);
+      return first !== undefined && issuedOn < first;
+    };
     const early = outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn < earliest);
     reportOutputs(
       'output_before_source',
       'earlier, before its source was issued',
-      early.filter(({ issuedOn = '' }) => isBeforeSources(issuedOn))
+      early.filter((output) => isBeforeSources(output))
     );
     reportOutputs(
       'output_before_event',
       'earlier',
-      early.filter(({ issuedOn = '' }) => !isBeforeSources(issuedOn))
+      early.filter((output) => !isBeforeSources(output))
     );
     reportOutputs(
       'output_after_event',
@@ -102,6 +109,19 @@ function checkOutputDates(book: Book, report: Reporter): void {
       outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn > latest)
     );
   }
+}
+
+/** The day the first source of a security was issued, over all events that create it, when all their dates are known. */
+function firstSourceDate(securityId: string, book: Book): string | undefined {
+  let first: string | undefined;
+  for (const { event } of book.claims.get(securityId) ?? []) {
+    for (const sourceId of event.sourceIds) {
+      const date = book.securities.get(sourceId)?.issuance.date;
+      if (date === undefined) return undefined;
+      if (first === undefined || date < first) first = date;
+    }
+  }
+  return first;
 }
 
 const DEFINITION_CHANGES = [
