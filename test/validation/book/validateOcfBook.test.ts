@@ -363,6 +363,12 @@ describe('validateOcfBook findings', () => {
 });
 
 describe('validateOcfBook options', () => {
+  it.each([Number.NaN, -1, Infinity, -Infinity, '90', null])('refuses a window of %p days', (days) => {
+    const options = { splitAuthorizationWindowDays: days as number };
+    expect(() => validateOcfBook([], options)).toThrow(OcpValidationError);
+    expect(() => assertValidOcfBook([], options)).toThrow('options.splitAuthorizationWindowDays');
+  });
+
   const partial = [
     stock('s'),
     stock('t', { date: '2021-01-01' }),

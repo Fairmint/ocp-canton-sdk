@@ -93,7 +93,7 @@ export interface ValidateOcfBookOptions {
   readonly acknowledged?: readonly OcfBookAcknowledgement[];
   /**
    * How many days may lie between a forward split and an authorized-shares adjustment of the same class before
-   * `split_without_authorized_adjustment` is reported. Defaults to 90.
+   * `split_without_authorized_adjustment` is reported: a finite number of at least 0. Defaults to 90.
    */
   readonly splitAuthorizationWindowDays?: number;
   /**
