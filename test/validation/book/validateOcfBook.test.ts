@@ -31,7 +31,12 @@ import {
   tx,
   vestingTerms,
   warrant,
+  type OcfJson,
 } from './bookFixtures';
+
+const fail = (): never => {
+  throw new Error('no value');
+};
 
 const refs = (violations: readonly OcfBookViolation[]): OcfBookViolationRef[] =>
   violations.map(({ rule, subject }) => ({ rule, subject }));
@@ -147,6 +152,18 @@ describe('validateOcfBook on bad data', () => {
         report.violations.filter(({ rule }) => rule === 'unreadable_object').map(({ subject }) => subject)
       ).toEqual(subjects);
     }
+  });
+
+  it.each<[string, ProxyHandler<OcfJson>, boolean]>([
+    ['whether it has a member', { has: () => fail() }, false],
+    ['for its members', { ownKeys: () => fail() }, true],
+  ])('reports an input that throws when it is asked %s, and checks what it could read', (_name, traps, isRead) => {
+    const input = new Proxy({ issuer: issuer(), stakeholders: [stakeholder('alice', { name: 7 })] }, traps);
+    const { ok, violations, counts } = validateOcfBook(input);
+    expect(ok).toBe(false);
+    expect(refs(violations)).toContainEqual({ rule: 'unreadable_object', subject: 'input' });
+    expect(counts.objects).toBe(isRead ? 2 : 0);
+    expect(violations.some(({ rule }) => rule === 'schema_violation')).toBe(isRead);
   });
 
   it('takes a manifest member without a value as absent', () => {

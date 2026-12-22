@@ -8,6 +8,7 @@ import {
   accelerationsOf,
   hasVesting,
   roundingTolerance,
+  sharesTaken,
   statedVestings,
   VestedShares,
   type StatedVestings,
@@ -194,23 +195,21 @@ function checkAccelerations(
 }
 
 function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVestings, report: Reporter): void {
-  const { family, issuance, steps, splits, securityId } = security;
+  const { family, issuance, splits, securityId } = security;
   if (family !== 'equity_compensation' || issuance.data.early_exercisable === true || splits.hasUnreadable) return;
-  const vestedShares = new VestedShares(security, vestings);
-  let taken = 0n;
-  let day = '';
-  for (const step of steps) {
-    const { action, record } = step.event;
-    if ((action !== 'exercise' && action !== 'release') || step.endedBy !== undefined) continue;
-    const units = movedUnits(step);
-    if (units <= 0n) continue;
-    taken = splits.scaleBetween(taken, day, step.date) + units;
-    day = step.date;
-    const vested = largest([vestedShares.atMost(day), vestedShares.unadjusted(day)]);
+  const [vestedShares, takenShares] = [new VestedShares(security, vestings), sharesTaken(security)];
+  for (const { date, event } of takenShares.steps) {
+    // A split may have left the terms of the grant unchanged. What was taken and what had vested are then as stated.
+    const [adjusted, unadjusted] = [
+      { taken: takenShares.through(date), vested: vestedShares.atMost(date) },
+      { taken: takenShares.unadjusted(date), vested: vestedShares.unadjusted(date) },
+    ];
+    const excess = ({ taken, vested }: typeof adjusted): Units => taken - vested;
+    const { taken, vested } = excess(unadjusted) < excess(adjusted) ? unadjusted : adjusted;
     if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
     report.add('exercise_unvested', {
-      record,
-      message: `${record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested`,
+      record: event.record,
+      message: `${event.record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested`,
       securityIds: [securityId],
       details: { taken: formatUnits(taken), vested: formatUnits(vested) },
     });

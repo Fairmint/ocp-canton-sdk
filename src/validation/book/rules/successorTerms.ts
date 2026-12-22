@@ -6,7 +6,7 @@ import { nameSome, type Reporter } from '../report';
 import { exactly } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import { formatUnits, largest, ONE, scaleUnits, smallest, sum, type Units } from '../units';
-import { hasVesting, roundingTolerance, statedVestings, VestedShares } from '../vesting';
+import { hasVesting, roundingTolerance, sharesTaken, statedVestings, VestedShares, type StepTotals } from '../vesting';
 
 /** What a balance or result takes over from its source: the holder, the class, the terms and the vesting. */
 export function checkSuccessorTerms(book: Book, report: Reporter): void {
@@ -40,6 +40,8 @@ interface SourceTerms {
   readonly repricings: readonly SecurityStep[];
   /** `undefined` when no readable vestings tell. */
   readonly vested: VestedShares | undefined;
+  /** What was taken of the vested shares, or `undefined` when unvested ones may have been taken too. */
+  readonly taken: StepTotals | undefined;
 }
 
 function sourceTerms(source: SecurityTimeline): SourceTerms {
@@ -47,6 +49,7 @@ function sourceTerms(source: SecurityTimeline): SourceTerms {
   return {
     repricings: source.steps.filter(({ event }) => event.action === 'repricing'),
     vested: vestings?.isReadable === true ? new VestedShares(source, vestings) : undefined,
+    taken: source.issuance.data.early_exercisable === true ? undefined : sharesTaken(source),
   };
 }
 
@@ -216,7 +219,7 @@ const HANDS_OVER: ReadonlySet<EventAction> = new Set(['transfer', 'cancellation'
 interface Handover {
   readonly event: BookEvent;
   readonly source: SecurityTimeline;
-  readonly date: string;
+  readonly step: SecurityStep;
   readonly unvesting: readonly SecurityTimeline[];
 }
 
@@ -237,7 +240,7 @@ function handedOverTogether(book: Book): Handover[][] {
     if (unvesting.length === 0) continue;
     // The certificates that carry out a split are in other units than their source.
     const isComparable = step.endedBy === undefined && textOf(record.data, 'split_transaction_id') === undefined;
-    if (isComparable) handovers.set(event, { event, source, date: step.date, unvesting });
+    if (isComparable) handovers.set(event, { event, source, step, unvesting });
     for (const successor of unvesting) {
       // Thousands of events can share one certificate, so its claims are read once.
       if (seen.has(successor)) continue;
@@ -292,32 +295,38 @@ function checkVestingLost(
 
 /** The most fully vested shares that an event can bring to its successors, or `undefined` when nothing tells. */
 function mostVested(
-  { event, source, date, unvesting }: Handover,
-  { vested }: SourceTerms,
+  { event, source, step, unvesting }: Handover,
+  { vested, taken }: SourceTerms,
   isShared: boolean
 ): Units | undefined {
   const { splits } = source;
+  const { date } = step;
+  // Performance units that paid out more than their target, for one, took fewer than the releases state.
+  const used = step.uncertainty === undefined ? taken : undefined;
+  const left = (most: Units, usedOfThem = 0n): Units => largest([most - usedOfThem, 0n]);
   // An event on the day of a split may be in the units from before it, and a later successor in those after another.
   const byVestings =
     vested === undefined
       ? undefined
       : largest([
           // The terms of a grant or warrant may not have been adjusted for a split.
-          source.family === 'stock' ? 0n : vested.unadjusted(date),
-          ...unvesting.flatMap(({ issuedOn }) =>
-            [
-              ...splits.readingsOn(issuedOn, exactly(vested.atMost(date)), splits.countThrough(date)),
-              ...splits.readingsOn(issuedOn, exactly(vested.beforeSplit(date)), splits.countBefore(date)),
-            ].map(({ units }) => units)
+          source.family === 'stock' ? 0n : left(vested.unadjusted(date), used?.unadjusted(date)),
+          ...[
+            { units: left(vested.atMost(date), used?.through(date)), from: splits.countThrough(date) },
+            { units: left(vested.beforeSplit(date), used?.beforeSplit(date)), from: splits.countBefore(date) },
+          ].flatMap(({ units, from }) =>
+            unvesting
+              .flatMap(({ issuedOn }) => splits.readingsOn(issuedOn, exactly(units), from))
+              .map((reading) => reading.units)
           ),
         ]);
   const { quantity, balanceId } = event;
   if (!isShared || quantity === undefined || quantity.units < 0n) return byVestings;
   // Of a shared certificate, an event brings no more than it takes, whether or not all of that had vested.
   const balance = unvesting.find(({ securityId }) => securityId === balanceId);
-  const taken = unvesting
+  const brought = unvesting
     .filter((successor) => successor !== balance)
     .flatMap(({ issuedOn }) => splits.readingsBetween(exactly(quantity.units), date, issuedOn));
-  const brought = largest(taken.map(({ units }) => units)) + (balance?.issued?.units ?? 0n);
-  return byVestings === undefined ? brought : smallest([byVestings, brought]);
+  const most = largest(brought.map(({ units }) => units)) + (balance?.issued?.units ?? 0n);
+  return byVestings === undefined ? most : smallest([byVestings, most]);
 }

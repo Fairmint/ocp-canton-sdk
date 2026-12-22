@@ -1,4 +1,4 @@
-import { DisjointSets, pushTo } from './collections';
+import { pushTo } from './collections';
 import { ISSUANCE_FAMILIES, issuedQuantity, readEvent, type BookEvent, type SecurityFamily } from './events';
 import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from './records';
 import { indexSplits, NO_SPLITS, type ClassSplits } from './splits';
@@ -53,11 +53,6 @@ export interface Book {
   readonly splitsOf: (classId: string | undefined) => ClassSplits;
   /** The days of the splits of all classes. */
   readonly splitDays: ReadonlySet<string | undefined>;
-  /**
-   * The security that stands for all those made of the same shares: by transfers, balances, reissuances,
-   * consolidations, exercises and releases. A conversion makes other shares, so it starts a new lineage.
-   */
-  readonly lineageOf: (securityId: string) => string;
   /** The triggers a warrant or convertible was issued with, by `trigger_id`. The first of several with one id counts. */
   readonly triggersOf: (security: SecurityTimeline) => ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /** The graph of a VestingTerms object, or `undefined` when the book has none with this id. */
@@ -161,13 +156,6 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     for (const step of security.steps) pushTo(effects, step.event, { security, step });
   }
 
-  const lineages = new DisjointSets<string>();
-  for (const [securityId, claimed] of claims) {
-    for (const { event } of claimed) {
-      if (event.action !== 'conversion') for (const id of event.sourceIds) lineages.merge(id, securityId);
-    }
-  }
-
   const triggers = new Map<SecurityTimeline, Map<string, Readonly<Record<string, unknown>>>>();
   const triggersOf: Book['triggersOf'] = (security) => {
     const known = triggers.get(security);
@@ -208,7 +196,6 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     claims,
     splitsOf,
     splitDays: new Set(ofType('TX_STOCK_CLASS_SPLIT').map(({ date }) => date)),
-    lineageOf: (securityId) => lineages.find(securityId),
     triggersOf,
     vestingGraphOf,
   };
