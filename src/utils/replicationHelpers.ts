@@ -399,9 +399,9 @@ export function replicationComparison(entityType: OcfEntityType): OcfComparisonO
 }
 
 /**
- * Issuance entity types, whose security_id must be unique across all four. The CapTable contract keeps one
- * `*_by_security_id` map per type and refuses a repeat within a type ("security_id already exists"); it does not
- * notice one shared between types.
+ * Issuance entity types, whose security_id should be unique across all four. The v34 contract keeps one
+ * `*_by_security_id` map per type, so it refuses a repeat within a type ("security_id already exists") and accepts one
+ * shared between types.
  */
 const ISSUANCE_ENTITY_TYPES: ReadonlySet<OcfEntityType> = new Set([
   'stockIssuance',
@@ -443,6 +443,12 @@ export interface SourceReplicationItem {
 
 /**
  * Two issuances that claim one security_id: two source items, or a proposed create and an issuance on Canton.
+ *
+ * Whether the v34 contract refuses the write depends on the types. It refuses a security_id that two issuances of one
+ * type share (`heldBy.entityType === entityType`). It accepts one shared between types, but refuses a vesting
+ * transaction on a security_id that stock, warrant and equity compensation issuances share, because it cannot tell which
+ * one vests. When the holder is unknown, the clash is within one type if the `securityIds` option lists `securityId` for
+ * `entityType`.
  */
 export interface SecurityIdConflict {
   /** The canonical OCF object ID of the source item that claims a taken security_id */
@@ -453,7 +459,7 @@ export interface SecurityIdConflict {
   securityId: string;
   /** Where the other claim is: another source item, or only on Canton */
   origin: 'source' | 'canton';
-  /** The object that holds the security_id, when known */
+  /** The object that holds the security_id; one of the same type as this item if there is any. Absent when unknown. */
   heldBy?: { entityType: OcfEntityType; id: string };
   /** Human-readable description of the conflict */
   message: string;
@@ -484,8 +490,9 @@ export interface ReplicationDiff {
   /**
    * Security IDs claimed twice, across all four issuance types. A claim by two source items is always reported; a
    * create whose security_id is taken on Canton is reported when the `securityIds` option is given, unless this diff
-   * also deletes or renames the holder. The conflicting items are still included in the operations (they represent
-   * real source-vs-Canton diffs), but callers should handle conflicts before submitting to DAML.
+   * also deletes or renames the holder. The v34 contract refuses a clash within one type and accepts
+   * most between types; see {@link SecurityIdConflict} to tell them apart. The conflicting items are still included in the operations (they
+   * represent real source-vs-Canton diffs), but callers should handle conflicts before submitting to DAML.
    */
   conflicts: SecurityIdConflict[];
   /** Source items skipped because an earlier item has the same entity type and object ID; the first one wins. */
@@ -527,8 +534,8 @@ export interface ComputeReplicationDiffOptions {
   /**
    * Security IDs currently on Canton, grouped by issuance entity type.
    * When provided, creates for issuance types (stockIssuance, convertibleIssuance,
-   * equityCompensationIssuance, warrantIssuance) are checked against this map
-   * to detect security_id conflicts before DAML rejects them.
+   * equityCompensationIssuance, warrantIssuance) are checked against all of them to
+   * detect security_id conflicts, those that DAML rejects included, before submitting.
    *
    * Populated from `CapTableState.securityIds` (returned by `getCapTableState`).
    */
@@ -660,9 +667,10 @@ export function computeReplicationDiff(
   // Track seen items to prevent duplicate create/edit operations
   const seenItems = new Map<string, Record<string, unknown>>();
 
-  // The first source item to claim each security_id, and the items reported for claiming it again
-  const securityIdClaims = new Map<string, { entityType: OcfEntityType; id: string; existsInCanton: boolean }>();
-  const conflictedItems = new Set<string>();
+  // The first source item of each issuance type to claim each security_id, and the clashes already reported, by the
+  // holder's type and the claiming item
+  const securityIdClaims = new Map<string, Array<{ entityType: OcfEntityType; id: string; existsInCanton: boolean }>>();
+  const reportedClashes = new Set<string>();
 
   // Process each source item
   for (const item of sourceItems) {
@@ -698,14 +706,16 @@ export function computeReplicationDiff(
     const securityId = getIssuanceSecurityId(entityType, sourceData);
     if (securityId !== undefined) {
       const claim = { entityType, id: objectId, existsInCanton };
-      const earlierClaim = securityIdClaims.get(securityId);
-      if (!earlierClaim) {
-        securityIdClaims.set(securityId, claim);
-      } else {
+      const claims = securityIdClaims.get(securityId) ?? [];
+      // Prefer the claim that the contract refuses, one of the same type, over one it accepts.
+      const sameTypeClaim = claims.find((other) => other.entityType === entityType);
+      const earlierClaim = sameTypeClaim ?? claims[0];
+      if (!sameTypeClaim) securityIdClaims.set(securityId, [...claims, claim]);
+      if (earlierClaim) {
         // Report the item that is still to be created, whichever order the source lists them in.
         const [holder, claimant] =
           existsInCanton && !earlierClaim.existsInCanton ? [claim, earlierClaim] : [earlierClaim, claim];
-        conflictedItems.add(`${claimant.entityType}:${claimant.id}`);
+        reportedClashes.add(`${holder.entityType}:${claimant.entityType}:${claimant.id}`);
         conflicts.push({
           id: claimant.id,
           entityType: claimant.entityType,
@@ -802,10 +812,10 @@ export function computeReplicationDiff(
     for (const { entityType, id } of creates) {
       const itemKey = `${entityType}:${id}`;
       const securityId = getIssuanceSecurityId(entityType, seenItems.get(itemKey) ?? {});
-      if (securityId === undefined || conflictedItems.has(itemKey)) continue;
+      if (securityId === undefined) continue;
 
       for (const holderType of ISSUANCE_ENTITY_TYPES) {
-        if (!securityIds.get(holderType)?.has(securityId)) continue;
+        if (reportedClashes.has(`${holderType}:${itemKey}`) || !securityIds.get(holderType)?.has(securityId)) continue;
         const holderId = findHolder(holderType, securityId);
         if (holderId !== undefined && isFreed(holderType, holderId, securityId)) continue;
         conflicts.push({

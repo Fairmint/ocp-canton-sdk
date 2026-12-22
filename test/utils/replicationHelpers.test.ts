@@ -1205,6 +1205,37 @@ describe('computeReplicationDiff', () => {
       }
     });
 
+    // v34 refuses a clash within a type and accepts one between types, so the first must not hide behind the second.
+    it('names the holder of the same type when a security_id is claimed in several types', () => {
+      const diff = computeReplicationDiff(
+        [
+          issuance('tx-stock', 'sec-1'),
+          issuance('tx-warrant-1', 'sec-1', 'warrantIssuance'),
+          issuance('tx-warrant-2', 'sec-1', 'warrantIssuance'),
+        ],
+        createEmptyCantonState()
+      );
+
+      expect(diff.conflicts).toMatchObject([
+        { id: 'tx-warrant-1', heldBy: { entityType: 'stockIssuance', id: 'tx-stock' } },
+        { id: 'tx-warrant-2', heldBy: { entityType: 'warrantIssuance', id: 'tx-warrant-1' } },
+      ]);
+    });
+
+    it('still checks the same type on Canton after a clash with a source item of another type', () => {
+      // The source gives tx-old another security_id, but without the ledger data the diff holds no such edit.
+      const diff = diffWithHolder([
+        issuance('tx-old', 'sec-2'),
+        issuance('tx-warrant', 'sec-1', 'warrantIssuance'),
+        issuance('tx-new', 'sec-1'),
+      ]);
+
+      expect(diff.conflicts.filter(({ id }) => id === 'tx-new')).toMatchObject([
+        { origin: 'source', heldBy: { entityType: 'warrantIssuance', id: 'tx-warrant' } },
+        { origin: 'canton', heldBy: { entityType: 'stockIssuance', id: 'tx-old' } },
+      ]);
+    });
+
     it('accepts a replacement that reuses the security_id of an issuance deleted in the same diff', () => {
       const diff = diffWithHolder([issuance('tx-new', 'sec-1')]);
 
