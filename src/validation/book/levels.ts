@@ -96,7 +96,7 @@ export function findExcesses(input: LevelInput): { excesses: Excess[]; totals: A
     totals.push({ date, total });
 
     const allowed = limit === undefined ? undefined : limit + added;
-    if (allowed === undefined || total - allowed <= tolerance) {
+    if (allowed === undefined || total <= allowed || total - allowed < tolerance) {
       if (open !== undefined) excesses.push({ ...open, to: date });
       open = undefined;
     } else if (open === undefined) {

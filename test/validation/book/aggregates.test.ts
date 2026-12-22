@@ -17,6 +17,7 @@ import {
   stockSplit,
   stockTransfer,
   tx,
+  usd,
   type OcfJson,
 } from './bookFixtures';
 
@@ -89,6 +90,30 @@ describe('authorized shares', () => {
     expect(findings([small('66'), lot('s'), stockSplit('split', '2', '3', { stock_class_id: 'b' })])).toEqual([
       'class_over_authorized?',
     ]);
+  });
+
+  it('allow for rounding after a split, but not for a whole share', () => {
+    const split = [small('100'), lot('s'), stockSplit('x', '3', '2', { stock_class_id: 'b' }), raise('a', '150', D)];
+    expect(findings([...split, lot('t', { quantity: '0.9', date: LATER })])).toEqual([]);
+    expect(findings([...split, lot('t', { quantity: '1', date: LATER })])).toEqual(['class_over_authorized?']);
+  });
+
+  it('count certificates that were reissued for a split before its day only once', () => {
+    const history = (quantity: string) =>
+      findings([
+        small('100'),
+        lot('s'),
+        stockSplit('x', '2', '1', { stock_class_id: 'b', date: '2021-01-05' }),
+        raise('a', '200', D),
+        tx('TX_STOCK_REISSUANCE', 'r', { security_id: 's', resulting_security_ids: ['t'], split_transaction_id: 'x' }),
+        lot('t', { date: D, quantity: '200' }),
+        // Another split applies to the new certificate as well.
+        stockSplit('y', '3', '1', { stock_class_id: 'b', date: '2021-02-01' }),
+        raise('c', '600', '2021-02-01'),
+        lot('u', { date: LATER, quantity }),
+      ]);
+    expect(history('0.5')).toEqual(['reissuance_split_mismatch?']);
+    expect(history('10')).toEqual(['reissuance_split_mismatch?', 'class_over_authorized?']);
   });
 
   it('have no limit when the class is unlimited, until an adjustment sets one', () => {
@@ -278,5 +303,63 @@ describe('stock plan pools', () => {
       ]);
     expect(history('40')).toEqual([]);
     expect(history('41')).toEqual(['return_exceeds_released']);
+  });
+
+  describe('of two plans whose grants end in one certificate', () => {
+    const plans = (behaviorOfA: string, behaviorOfB: string): OcfJson[] => [
+      stockPlan('pa', { initial_shares_reserved: '100', default_cancellation_behavior: behaviorOfA }),
+      stockPlan('pb', { initial_shares_reserved: '100', default_cancellation_behavior: behaviorOfB }),
+    ];
+    const history = (isShared: boolean): OcfJson[] => [
+      option('g1', { stock_plan_id: 'pa' }),
+      option('g2', { stock_plan_id: 'pb' }),
+      optionExercise('e1', 'g1', '100', ['c1']),
+      optionExercise('e2', 'g2', '50', [isShared ? 'c1' : 'c2']),
+      stock('c1', { date: D, quantity: isShared ? '150' : '100' }),
+      ...(isShared ? [] : [stock('c2', { date: D, quantity: '50' })]),
+      optionCancellation('x', 'g2', '50', { date: '2021-02-01' }),
+    ];
+    const poolFindings = (book: OcfJson[]) =>
+      violations(book)
+        .filter(({ rule }) => rule !== 'successor_shared')
+        .map(({ rule, subject }) => `${rule} ${subject}`);
+
+    it('are each counted for themselves', () => {
+      for (const [a, b] of [
+        ['RETIRE', 'RETURN_TO_POOL'],
+        ['RETURN_TO_POOL', 'RETIRE'],
+      ] as const) {
+        for (const isShared of [true, false]) {
+          const again = option('g4', { stock_plan_id: 'pb', quantity: '50', date: '2021-03-01' });
+          expect(poolFindings([...plans(a, b), ...history(isShared), again])).toEqual(
+            b === 'RETIRE'
+              ? ['plan_over_reserved STOCK_PLAN:pb/2021-03-01']
+              : ['cancelled_without_return STOCK_PLAN:pb']
+          );
+        }
+      }
+    });
+
+    it('get back what is repurchased of the certificate, but no more than it had', () => {
+      const repurchased = (quantity: string, granted: string) =>
+        poolFindings([
+          ...plans('RETURN_TO_POOL', 'RETIRE'),
+          ...history(true),
+          tx('TX_STOCK_REPURCHASE', 'y', {
+            security_id: 'c1',
+            quantity: '150',
+            price: usd('1'),
+            date: '2021-03-01',
+          }),
+          poolReturn('r', 'c1', quantity, { stock_plan_id: 'pa', date: '2021-03-01' }),
+          option('g5', { stock_plan_id: 'pa', quantity: granted, date: '2021-04-01' }),
+        ]);
+      expect(repurchased('100', '100')).toEqual([]);
+      expect(repurchased('100', '101')).toEqual(['plan_over_reserved STOCK_PLAN:pa/2021-04-01']);
+      expect(repurchased('500', '151')).toEqual([
+        'return_quantity_uncertain TX_STOCK_PLAN_RETURN_TO_POOL:r',
+        'plan_over_reserved STOCK_PLAN:pa/2021-04-01',
+      ]);
+    });
   });
 });

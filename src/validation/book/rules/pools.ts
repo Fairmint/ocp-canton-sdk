@@ -1,11 +1,11 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { compareText, groupBy, pushTo } from '../collections';
+import { compareText, DisjointSets, groupBy, pushTo } from '../collections';
 import { addPeriod } from '../dates';
 import { EVER, findExcesses, type LevelChange, type LimitChange } from '../levels';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { NO_SPLITS, type ClassSplits } from '../splits';
+import type { ClassSplits } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import { formatUnits, ONE, sum, type Units } from '../units';
 import { reportExcesses } from './ceilings';
@@ -65,34 +65,81 @@ interface PoolReturn {
   readonly units: Units;
 }
 
-/** All securities made of the same granted shares, as `Book.lineageOf` groups them. */
+/** All securities made of the same granted shares. */
 interface Lineage {
   readonly securities: readonly SecurityTimeline[];
   /** The plan that granted the shares. */
   readonly planId: string | undefined;
+  /** The certificate they all come from, when it holds shares of several plans. Its grants are counted elsewhere. */
+  readonly mixture: SecurityTimeline | undefined;
   readonly splits: ClassSplits;
   /** In date order, like the returns. */
   readonly released: readonly Released[];
   readonly returns: readonly PoolReturn[];
-  /** Whether shares were exercised or released, some of which may have been withheld without a record. */
+  /** Whether shares were, or may have been, exercised or released. Some may have been withheld without a record. */
   readonly delivers: boolean;
   /** Whether some quantity cannot be read or told. */
   readonly isUncertain: boolean;
 }
 
+const isPooled = ({ family }: SecurityTimeline): boolean => family === 'stock' || family === 'equity_compensation';
+
+/**
+ * Groups the securities made of the same granted shares. Grants of different plans that end in one certificate stay
+ * apart, and so does the certificate, whose shares have no one plan: it is among the returned `mixed`.
+ */
+function groupByGrant(book: Book): { groups: Map<string, SecurityTimeline[]>; mixed: ReadonlySet<string> } {
+  const sourcesOf = (securityId: string): string[] => {
+    const claims = (book.claims.get(securityId) ?? []).filter(({ event }) => event.action !== 'conversion');
+    return [...new Set(claims.flatMap(({ event }) => event.sourceIds))].filter((id) => book.securities.has(id));
+  };
+  const successors = new Map<string, string[]>();
+  const waiting = new Map<string, number>();
+  const ready: string[] = [];
+  for (const id of book.securities.keys()) {
+    const sources = sourcesOf(id);
+    for (const source of sources) pushTo(successors, source, id);
+    if (sources.length === 0) ready.push(id);
+    else waiting.set(id, sources.length);
+  }
+
+  // Sources come before what is made of them. Securities in a circle never get their turn and stay apart.
+  const sets = new DisjointSets<string>();
+  const origins = new Map<string, string>();
+  const mixed = new Set<string>();
+  for (const id of ready) {
+    const sources = sourcesOf(id);
+    const [origin, ...others] = new Set(sources.map((source) => origins.get(source)));
+    if (sources.length === 0) {
+      const planId = textOf(book.securities.get(id)?.issuance.data ?? {}, 'stock_plan_id');
+      origins.set(id, planId === undefined ? 'no plan' : `plan ${planId}`);
+    } else if (origin !== undefined && others.length === 0) {
+      origins.set(id, origin);
+      for (const source of sources) sets.merge(source, id);
+    } else {
+      origins.set(id, `security ${id}`);
+      mixed.add(id);
+    }
+    for (const successor of successors.get(id) ?? []) {
+      const left = (waiting.get(successor) ?? 0) - 1;
+      waiting.set(successor, left);
+      if (left === 0) ready.push(successor);
+    }
+  }
+  const pooled = [...book.securities.values()].filter(isPooled);
+  return { groups: groupBy(pooled, ({ securityId }) => sets.find(securityId)), mixed };
+}
+
 function readLineages(book: Book): Lineage[] {
-  const groups = groupBy(book.securities.values(), (security) =>
-    security.family === 'stock' || security.family === 'equity_compensation'
-      ? book.lineageOf(security.securityId)
-      : undefined
-  );
+  const { groups, mixed } = groupByGrant(book);
   const lineages: Lineage[] = [];
   for (const securities of groups.values()) {
     const roots = securities.filter(({ securityId }) => !book.claims.has(securityId));
     const planned = [...roots, ...securities].find(({ issuance }) => textOf(issuance.data, 'stock_plan_id'));
+    const mixture = securities.find(({ securityId }) => mixed.has(securityId));
     const released: Released[] = [];
     const returns: PoolReturn[] = [];
-    let [delivers, isUncertain] = [false, false];
+    let [delivers, isUncertain] = [mixture !== undefined, false];
     for (const security of securities) {
       isUncertain ||= security.issued === undefined || security.splits.hasUnreadable;
       for (const step of security.steps) {
@@ -116,7 +163,8 @@ function readLineages(book: Book): Lineage[] {
     lineages.push({
       securities,
       planId: textOf(planned?.issuance.data ?? {}, 'stock_plan_id'),
-      splits: securities.find(({ splits }) => splits.splits.length > 0)?.splits ?? NO_SPLITS,
+      mixture,
+      splits: book.splitsOf(securities.find(({ classId }) => book.splitsOf(classId).splits.length > 0)?.classId),
       released: released.sort((a, b) => compareText(a.date, b.date)),
       returns: returns.sort((a, b) => compareText(a.date, b.date)),
       delivers,
@@ -136,7 +184,7 @@ function checkReturns(lineage: Lineage, report: Reporter): void {
   const { record } = last;
   const recordIds = returns.map((entry) => entry.record.id);
 
-  if (planId === undefined) {
+  if (planId === undefined && lineage.mixture === undefined) {
     report.add('return_of_planless_security', {
       record: first.record,
       message: `${first.record.subject} returns shares of ${first.securityId}, which came from no stock plan`,
@@ -217,9 +265,9 @@ function checkReturnDates({ returns, released, splits }: Lineage, tolerance: Uni
  * return of too many cannot hide an over-allocation. Returns the cancellations that no return answers.
  */
 function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book): Released[] {
-  const { planId, securities, splits, returns } = lineage;
-  let granted = 0n;
-  let grantedOn = '';
+  const { planId, securities, splits, returns, mixture } = lineage;
+  let granted = mixture?.issued?.units ?? 0n;
+  let grantedOn = mixture?.issuedOn ?? '';
   for (const { securityId, issuance, issued, issuedOn, end } of securities) {
     const ownPlan = textOf(issuance.data, 'stock_plan_id');
     // Successors hold shares that were counted when they were granted, and a retracted grant never took effect.

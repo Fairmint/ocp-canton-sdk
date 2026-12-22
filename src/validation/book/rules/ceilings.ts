@@ -64,7 +64,12 @@ function holdingChanges({ intervals, splits, issuance }: SecurityTimeline): Leve
   return intervals.map(({ from, units = 0n }) => {
     const before = splits.scaleBetween(held.units, held.from, from);
     held = { units, from };
-    return { date: from, units: units - before, record: issuance };
+    const change = units - before;
+    // The class total scales on the day of every split, so shares already in the units of one count from that day.
+    const day = splits.leftOut?.date ?? from;
+    return day > from
+      ? { date: day, units: splits.scaleBetween(change, from, day), record: issuance }
+      : { date: from, units: change, record: issuance };
   });
 }
 
