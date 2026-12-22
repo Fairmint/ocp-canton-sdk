@@ -90,6 +90,35 @@ function buildConvertibleNoteInput(interestRate: unknown) {
   } as unknown as Parameters<typeof convertibleIssuanceDataToDaml>[0];
 }
 
+describe('exit_multiple with one side', () => {
+  it.each([
+    ['numerator', { denominator: '1' }],
+    ['denominator', { numerator: '2' }],
+  ])('refuses a ratio without its %s instead of dropping it', (side, exitMultiple) => {
+    const input = {
+      ...BASE_INPUT,
+      conversion_triggers: [
+        {
+          ...SAFE_TRIGGER_BASE,
+          conversion_right: {
+            ...SAFE_TRIGGER_BASE.conversion_right,
+            conversion_mechanism: {
+              ...SAFE_TRIGGER_BASE.conversion_right.conversion_mechanism,
+              exit_multiple: exitMultiple,
+            },
+          },
+        },
+      ],
+    };
+
+    expect(captureError(() => convertibleIssuanceDataToDaml(input))).toMatchObject({
+      name: 'OcpValidationError',
+      code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+      fieldPath: `${conversionMechanismPath()}.exit_multiple.${side}`,
+    });
+  });
+});
+
 describe('SAFE conversion_timing DAML constructor names', () => {
   it('emits OcfConvTimingPostMoney for POST_MONEY (not OcfConversionTimingPostMoney)', () => {
     const input = {

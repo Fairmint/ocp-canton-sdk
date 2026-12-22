@@ -1,7 +1,7 @@
 /** Schema-valid OCF spellings must survive write, read back, and the replication comparison. */
 
 import { ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
-import { expectConvergentRoundTrip, writeToLedgerData } from '../utils/ledgerRoundTrip';
+import { expectConvergentRoundTrip, replicationEdits, writeToLedgerData } from '../utils/ledgerRoundTrip';
 
 const stockIssuance = {
   object_type: 'TX_STOCK_ISSUANCE',
@@ -188,5 +188,39 @@ describe('ledger round trip', () => {
         fieldPath: `stockIssuance.share_numbers_issued[1].${field}`,
       })
     );
+  });
+
+  test.each([
+    ['note', noteMechanism],
+    ['SAFE', { type: 'SAFE_CONVERSION', conversion_mfn: false }],
+  ])('the exit multiple of a %s is kept', (_name, mechanism) => {
+    const exit_multiple = { numerator: '2', denominator: '1' };
+
+    expect(
+      expectConvergentRoundTrip(
+        'convertibleIssuance',
+        convertibleWithRight({
+          type: 'CONVERTIBLE_CONVERSION_RIGHT',
+          conversion_mechanism: { ...mechanism, exit_multiple },
+        })
+      )
+    ).toMatchObject({ conversion_triggers: [{ conversion_right: { conversion_mechanism: { exit_multiple } } }] });
+  });
+
+  test('replication repairs a note whose exit multiple is missing on the ledger', () => {
+    const note = (extra: Record<string, unknown>) =>
+      convertibleWithRight({
+        type: 'CONVERTIBLE_CONVERSION_RIGHT',
+        conversion_mechanism: { ...noteMechanism, ...extra },
+      });
+    const ledgerObject = expectConvergentRoundTrip('convertibleIssuance', note({}));
+
+    expect(
+      replicationEdits(
+        'convertibleIssuance',
+        note({ exit_multiple: { numerator: '2', denominator: '1' } }),
+        ledgerObject
+      )
+    ).toBe(1);
   });
 });

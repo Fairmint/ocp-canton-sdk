@@ -79,6 +79,27 @@ function triggerTypeToDamlEnum(
   }
 }
 
+/** Convert the optional exit multiple a SAFE or a note may carry; a ratio needs both of its sides. */
+function exitMultipleToDaml(
+  exitMultiple: unknown,
+  fieldPath: string
+): Fairmint.OpenCapTable.Types.Stock.OcfRatio | null {
+  if (exitMultiple === undefined || exitMultiple === null) return null;
+  const ratio = isRecord(exitMultiple) ? exitMultiple : {};
+  const requireSide = (side: 'numerator' | 'denominator'): string => {
+    const value = ratio[side];
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      throw new OcpValidationError(`${fieldPath}.${side}`, `exit_multiple requires a ${side}`, {
+        code: value === undefined || value === null ? OcpErrorCodes.REQUIRED_FIELD_MISSING : OcpErrorCodes.INVALID_TYPE,
+        expectedType: 'OCF Numeric string',
+        receivedValue: value,
+      });
+    }
+    return normalizeNumericString(value, `${fieldPath}.${side}`);
+  };
+  return { numerator: requireSide('numerator'), denominator: requireSide('denominator') };
+}
+
 function mechanismInputToDamlEnum(
   m: ConvertibleConversionMechanismInput | (Record<string, unknown> & { type?: string }) | undefined,
   mechanismPath: string
@@ -144,21 +165,6 @@ function mechanismInputToDamlEnum(
     switch (typeStr) {
       case 'SAFE_CONVERSION': {
         const anyM = m as Record<string, unknown>;
-        const exitMultipleValue = (() => {
-          const r = (anyM as { exit_multiple?: unknown }).exit_multiple as
-            { numerator?: string; denominator?: string } | undefined;
-          if (!r) return null;
-          const num =
-            r.numerator !== undefined
-              ? normalizeNumericString(String(r.numerator), mechanismField('exit_multiple.numerator'))
-              : undefined;
-          const den =
-            r.denominator !== undefined
-              ? normalizeNumericString(String(r.denominator), mechanismField('exit_multiple.denominator'))
-              : undefined;
-          if (!num || !den) return null;
-          return { numerator: num, denominator: den };
-        })();
         return {
           tag: 'OcfConvMechSAFE',
           value: {
@@ -169,7 +175,7 @@ function mechanismInputToDamlEnum(
             conversion_valuation_cap: anyM.conversion_valuation_cap
               ? monetaryToDaml(anyM.conversion_valuation_cap as Monetary, mechanismField('conversion_valuation_cap'))
               : null,
-            exit_multiple: exitMultipleValue,
+            exit_multiple: exitMultipleToDaml(anyM.exit_multiple, mechanismField('exit_multiple')),
             conversion_mfn: (anyM.conversion_mfn as boolean | null) ?? null,
             conversion_timing: safeTiming(anyM.conversion_timing),
             capitalization_definition: optionalString(anyM.capitalization_definition as string | undefined),
@@ -310,7 +316,7 @@ function mechanismInputToDamlEnum(
               : null,
             capitalization_definition: optionalString(anyM.capitalization_definition as string | undefined),
             capitalization_definition_rules: mapCapRules(anyM.capitalization_definition_rules),
-            exit_multiple: null,
+            exit_multiple: exitMultipleToDaml(anyM.exit_multiple, mechanismField('exit_multiple')),
             conversion_mfn: (anyM.conversion_mfn as boolean | null) ?? null,
           },
         } as Fairmint.OpenCapTable.Types.Conversion.OcfConvertibleConversionMechanism;
