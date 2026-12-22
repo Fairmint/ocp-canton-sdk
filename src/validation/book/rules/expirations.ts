@@ -65,7 +65,8 @@ function checkExpired(security: SecurityTimeline, expiresOn: string, asOf: strin
   if (expiresOn >= asOf || issuedOn > asOf) return;
   const held = security.quantityOn(asOf);
   // Nobody can tell whether an exercised warrant has a remainder.
-  if (held === 0n || (family === 'warrant' && steps.some(({ event }) => event.action === 'exercise'))) return;
+  const isExercised = steps.some(({ event, date }) => event.action === 'exercise' && date <= asOf);
+  if (held === 0n || (family === 'warrant' && isExercised)) return;
   report.add('expired_outstanding', {
     record: issuance,
     message: `${securityId} expired on ${expiresOn}, but ${held === undefined ? 'nothing' : `${formatUnits(held)} of it is outstanding: no event`} ends it`,

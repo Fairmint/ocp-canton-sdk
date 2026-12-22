@@ -342,6 +342,29 @@ describe('expiration', () => {
     ).toEqual([]);
   });
 
+  it('is not met by a warrant exercise after the given day', () => {
+    const exercised = (date: string, asOf: string) =>
+      findings(
+        [
+          warrant('w', { warrant_expiration_date: D }),
+          tx('TX_WARRANT_EXERCISE', 'x', {
+            security_id: 'w',
+            trigger_id: 't1',
+            resulting_security_ids: ['s'],
+            date,
+          }),
+          stock('s', { date }),
+        ],
+        { asOf }
+      );
+    const late = ['exercise_after_expiration?'];
+    const future = ['transaction_after_as_of?', 'transaction_after_as_of?'];
+    expect(exercised(LATER, '2021-12-31').sort()).toEqual([...late, 'expired_outstanding?', ...future].sort());
+    // Nobody can tell what these leave.
+    expect(exercised(LATER, LATER)).toEqual(late);
+    expect(exercised(D, LATER)).toEqual([]);
+  });
+
   it('may already have passed for a transferred security', () => {
     expect(
       findings([
