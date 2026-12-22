@@ -16,24 +16,57 @@ import {
 } from './bookFixtures';
 import { day, largeBook } from './largeBook';
 
+/** Sixteen times the input takes up to sixteen times as long, or 256 times when the work grows with the square. */
+const GROWTH = 16;
+const GROWTH_LIMIT = 40;
+const ATTEMPTS = 3;
+const TIMEOUT_MS = 300_000;
+
+/**
+ * Expects the time of some work to grow with the size of its input. It compares two sizes instead of setting a limit, and
+ * counts the processor time of this process, so that neither a slow nor a busy machine matters. What disturbs a run only
+ * makes it longer, so the shortest of several counts.
+ */
+function expectLinearGrowth(size: number, prepare: (size: number) => () => void, growthLimit = GROWTH_LIMIT): void {
+  const timeOf = (run: () => void): number => {
+    const start = process.cpuUsage();
+    run();
+    const { user, system } = process.cpuUsage(start);
+    return user + system;
+  };
+  const shortest = (run: () => void): number => Math.min(...Array.from({ length: ATTEMPTS }, () => timeOf(run)));
+
+  const [small, large] = [prepare(size / GROWTH), prepare(size)];
+  // The first runs also compile the code.
+  shortest(small);
+  const limit = shortest(small) * growthLimit;
+  let time = timeOf(large);
+  for (let attempt = 1; attempt < ATTEMPTS && time >= limit; attempt += 1) time = Math.min(time, timeOf(large));
+  expect(time).toBeLessThan(limit);
+}
+
 describe('a large legal book', () => {
-  // About twenty seconds on a busy four-core machine. The bound only has to catch work that grows with the square.
-  const LIMIT_MS = 120_000;
+  /** Less, because a part of the book has the same size for any number of holders. */
+  const BOOK_GROWTH_LIMIT = 20;
 
   it(
-    'of 200,000 objects gives no finding, in time that grows with its size',
+    'gives no finding, in time that grows with its size',
     () => {
-      const book = largeBook(8_000);
-      const start = performance.now();
-      const report = validateOcfBook(book, { asOf: '2024-01-01' });
-      const elapsed = performance.now() - start;
-
-      expect(report.violations.slice(0, 5)).toEqual([]);
-      expect(report.ok).toBe(true);
-      expect(report.counts.objects).toBeGreaterThan(200_000);
-      expect(elapsed).toBeLessThan(LIMIT_MS);
+      expectLinearGrowth(
+        1_600,
+        (holders) => {
+          const book = largeBook(holders);
+          return () => {
+            const report = validateOcfBook(book, { asOf: '2024-01-01' });
+            expect(report.violations.slice(0, 5)).toEqual([]);
+            expect(report.ok).toBe(true);
+            expect(report.counts.objects).toBeGreaterThan(25 * holders);
+          };
+        },
+        BOOK_GROWTH_LIMIT
+      );
     },
-    LIMIT_MS * 2
+    TIMEOUT_MS
   );
 
   it('with one fault among many objects gives only the findings that follow from it', () => {
@@ -67,44 +100,36 @@ describe('a large legal book', () => {
   });
 });
 
-/**
- * Lists that many events have in common. Reading one of them again for every event takes from forty seconds to several
- * minutes at this size. Once is enough, and takes a few seconds, or up to twenty for the largest of these books on a busy
- * machine.
- */
+/** Lists that many events have in common. Reading one of them again for every event takes time that grows with the square. */
 describe('one list for thousands of events', () => {
-  const COUNT = 20_000;
-  const LIMIT_MS = 20_000;
-  /** For the largest books, where the repeated reading takes nearly two minutes or more. */
-  const LARGE_LIMIT_MS = 60_000;
-  const each = (make: (index: number) => OcfJson[]): OcfJson[] =>
-    Array.from({ length: COUNT }, (_, index) => make(index)).flat();
+  const COUNT = 8_000;
+  const each = (count: number, make: (index: number) => OcfJson[]): OcfJson[] =>
+    Array.from({ length: count }, (_, index) => make(index)).flat();
   const authorized = { initial_shares_authorized: '100000000' };
-  const exercised = (quantity: string) => [
-    ...each((index) => [
+  /** Exercises of 100 shares each that all result in one certificate. */
+  const exercised = (count: number, quantity: number) => [
+    stockClass('b', authorized),
+    stockPlan('wide', { stock_class_ids: ['b'], initial_shares_reserved: `${count * 100}` }),
+    ...each(count, (index) => [
       option(`o${index}`, { stock_plan_id: 'wide', stock_class_id: 'b' }),
       optionExercise(`x${index}`, `o${index}`, '100', ['s']),
     ]),
-    stock('s', { stock_class_id: 'b', date: '2021-01-01', quantity }),
-  ];
-  const wide = [
-    stockClass('b', authorized),
-    stockPlan('wide', { stock_class_ids: ['b'], initial_shares_reserved: '2000000' }),
+    stock('s', { stock_class_id: 'b', date: '2021-01-01', quantity: `${quantity}` }),
   ];
 
-  it.each<[string, OcfJson[], string[], number?]>([
-    ['the claims on a shared certificate', [...wide, ...exercised('2000000')], ['successor_shared?']],
+  it.each<[string, (count: number) => OcfJson[], string[]]>([
+    ['the claims on a shared certificate', (count) => exercised(count, count * 100), ['successor_shared?']],
     [
       'the claims on a certificate of one share too many',
-      [...wide, ...exercised('2000001')],
+      (count) => exercised(count, count * 100 + 1),
       ['exercise_output_exceeds', 'successor_shared?'],
     ],
     [
       'the conversion ratios of a class',
-      [
+      (count) => [
         stockClass('b', authorized),
         stockClass('preferred', { ...authorized, class_type: 'PREFERRED', conversion_rights: [ratioRight('b')] }),
-        ...each((index) => [
+        ...each(count, (index) => [
           tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', `r${index}`, {
             stock_class_id: 'preferred',
             new_ratio_conversion_mechanism: ratioMechanism(),
@@ -121,17 +146,16 @@ describe('one list for thousands of events', () => {
         ]),
       ],
       [],
-      LARGE_LIMIT_MS,
     ],
     [
       'the triggers of a warrant',
-      [
+      (count) => [
         stockClass('b', authorized),
         warrant('w', {
-          quantity: `${COUNT}`,
-          exercise_triggers: Array.from({ length: COUNT }, (_, index) => exerciseTrigger(`t${index}`, 'b')),
+          quantity: `${count}`,
+          exercise_triggers: Array.from({ length: count }, (_, index) => exerciseTrigger(`t${index}`, 'b')),
         }),
-        ...each((index) => [
+        ...each(count, (index) => [
           tx('TX_WARRANT_EXERCISE', `x${index}`, {
             security_id: 'w',
             trigger_id: `t${index}`,
@@ -141,16 +165,15 @@ describe('one list for thousands of events', () => {
         ]),
       ],
       ['warrant_second_exercise?'],
-      LARGE_LIMIT_MS,
     ],
     [
       'the classes of a plan',
-      [
+      (count) => [
         stockPlan('wide', {
-          stock_class_ids: Array.from({ length: COUNT }, (_, index) => `c${index}`),
-          initial_shares_reserved: '2000000',
+          stock_class_ids: Array.from({ length: count }, (_, index) => `c${index}`),
+          initial_shares_reserved: `${count * 100}`,
         }),
-        ...each((index) => [
+        ...each(count, (index) => [
           stockClass(`c${index}`),
           option(`o${index}`, { stock_plan_id: 'wide', stock_class_id: undefined }),
         ]),
@@ -159,12 +182,13 @@ describe('one list for thousands of events', () => {
     ],
   ])(
     'is read once: %s',
-    (_name, history, expected, limit = LIMIT_MS) => {
-      const start = performance.now();
-      expect(findings(history)).toEqual(expected);
-      expect(performance.now() - start).toBeLessThan(limit);
+    (_name, make, expected) => {
+      expectLinearGrowth(COUNT, (count) => {
+        const history = make(count);
+        return () => expect(findings(history)).toEqual(expected);
+      });
     },
-    LARGE_LIMIT_MS * 2
+    TIMEOUT_MS
   );
 
   it(
@@ -175,6 +199,6 @@ describe('one list for thousands of events', () => {
       );
       expect(findings(changes)).toEqual([]);
     },
-    LARGE_LIMIT_MS * 2
+    TIMEOUT_MS
   );
 });
