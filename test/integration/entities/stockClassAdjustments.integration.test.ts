@@ -1,23 +1,4 @@
-/**
- * Integration tests for stock class adjustment types via batch API.
- *
- * Tests creating and reading:
- * - StockClassSplit (SKIPPED - JSON API v2 nested Numeric limitation)
- * - StockClassConversionRatioAdjustment (SKIPPED - JSON API v2 nested Numeric limitation)
- * - StockConsolidation
- * - StockReissuance
- *
- * Known Limitation: StockClassSplit and StockClassConversionRatioAdjustment use OcfRatio and
- * OcfRatioConversionMechanism types which have nested Numeric fields. The DAML JSON API v2
- * has encoding issues with nested Numeric fields (expects objects but receives strings).
- * These tests are skipped until the JSON API v2 limitation is resolved.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates stock class adjustments, consolidations, and reissuances through the batch API. */
 
 import { createIntegrationTestSuite } from '../setup';
 import {
@@ -32,25 +13,15 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
-  /**
-   * Test: Create a stock class split via batch API.
-   *
-   * Stock splits multiply existing shares by a ratio (e.g., 2-for-1 split).
-   *
-   * Previously skipped: StockClassSplit uses OcfRatio which has nested Numeric fields.
-   * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-   */
   test('creates stock class split', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create a real stock class first; DAML validates stock_class_id references.
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -85,25 +56,16 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create a stock class conversion ratio adjustment via batch API.
-   *
-   * Adjusts the conversion ratio for convertible instruments targeting a stock class.
-   *
-   * Skipped: OcfRatioConversionMechanism nested Numeric + DAML 0.3.33 ratio-right validation
-   * (JSON API v2 does not persist stock class conversion_rights reliably for LocalNet batch tests).
-   */
+  // Skipped: JSON API v2 does not reliably persist the ratio conversion_rights that DAML requires on the stock class.
   test.skip('creates stock class conversion ratio adjustment', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create a preferred stock class with a ratio conversion right for adjustment validation.
     const stockClasses = await setupPreferredStockClassWithRatioConversionRight(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -139,30 +101,21 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create a stock consolidation via batch API.
-   *
-   * Combines multiple existing securities into a single new security (reverse split).
-   */
   test('creates stock consolidation', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock securities (V30 DAML contracts validate security_ids exist)
-    // Create multiple securities for consolidation
     const stockSecurity1 = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table details for next security
     let events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity1.capTableContractId });
     let currentCapTableDetails = events.created?.createdEvent
       ? {
@@ -195,7 +148,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       capTableContractDetails: currentCapTableDetails,
     });
 
-    // The resulting security must resolve to an existing stock issuance in the cap table's final state.
     const resultingSecurityId = generateTestId('consolidated-security');
     const consolidationDate = generateDateString(0);
     const resultingSecurity = await issueStockSecurities(ctx.ocp, {
@@ -212,7 +164,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       issuanceDate: consolidationDate,
     });
 
-    // Create stock consolidation event
     const consolidationId = generateTestId('consolidation');
 
     const batch = ctx.ocp.OpenCapTable.capTable.update({
@@ -236,29 +187,21 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create a stock reissuance via batch API.
-   *
-   * Reissues previously cancelled or forfeited shares to a new holder.
-   */
   test('creates stock reissuance', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // The resulting security must resolve to an existing stock issuance in the cap table's final state.
     const resultingSecurityId = generateTestId('reissued-security');
     const reissuanceDate = generateDateString(0);
     const resultingSecurity = await issueStockSecurities(ctx.ocp, {
@@ -275,7 +218,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       issuanceDate: reissuanceDate,
     });
 
-    // Create stock reissuance event
     const reissuanceId = generateTestId('reissuance');
 
     const batch = ctx.ocp.OpenCapTable.capTable.update({
@@ -299,24 +241,15 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create multiple stock class adjustments in a single batch.
-   *
-   * Demonstrates atomic batch updates with multiple adjustment types.
-   * Uses stockConsolidation + stockReissuance since stockClassSplit has JSON API v2 issues.
-   */
   test('creates multiple adjustments in single batch', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock securities (V30 DAML contracts validate security_ids exist)
-    // For consolidation we need at least 2 securities, plus 1 for reissuance
     const stockSecurity1 = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -355,7 +288,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       capTableContractDetails: currentCapTableDetails,
     });
 
-    // Resulting securities must resolve to existing stock issuances in the cap table's final state.
     const consolidatedSecurityId = generateTestId('batch-consolidated-security');
     const reissuedSecurityId = generateTestId('batch-reissued-security');
     const batchDate = generateDateString(0);
@@ -379,8 +311,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       actAs: [ctx.issuerParty],
     });
 
-    // Create a stock consolidation and reissuance in one batch
-    // Note: Using stockConsolidation instead of stockClassSplit due to JSON API v2 nested Numeric issues
     const result = await batch
       .create('stockConsolidation', {
         id: generateTestId('batch-consolidation'),
@@ -404,19 +334,10 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create stock class split with approval dates.
-   *
-   * Note: board_approval_date and stockholder_approval_date are internal SDK extensions,
-   * not OCF StockClassSplit schema fields, and the DAML contract does not support them.
-   *
-   * Previously skipped: StockClassSplit uses OcfRatio which has nested Numeric fields.
-   * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-   */
+  // The approval dates are neither OCF StockClassSplit fields nor supported by the DAML contract.
   test('rejects stock class split approval dates not supported by the OCF schema', async () => {
     const ctx = getContext();
 
-    // Create issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,

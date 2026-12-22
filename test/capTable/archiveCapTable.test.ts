@@ -1,10 +1,3 @@
-/**
- * Unit tests for archiveCapTable function.
- *
- * Tests the archive operation including validation, command building,
- * and ledger submission via mocked LedgerJsonApiClient.
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { CapTable } from '@fairmint/open-captable-protocol-daml-js/lib/Fairmint/OpenCapTable/CapTable/module';
 import { OcpValidationError } from '../../src/errors';

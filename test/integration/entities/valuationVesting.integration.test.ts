@@ -1,21 +1,4 @@
-/**
- * Integration tests for Valuation and Vesting types via batch API.
- *
- * Tests the batch API for:
- * - Valuation (409A valuations) - Previously skipped: requires existing stock class
- * - VestingStart (when vesting schedule begins)
- * - VestingEvent (milestone-based vesting events)
- * - VestingAcceleration (accelerated vesting due to M&A, etc.)
- *
- * Valuation tests create a real stock class prerequisite before submitting valuation payloads,
- * because DAML validates stock_class_id references.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration -- test/integration/entities/valuationVesting.integration.test.ts
- * ```
- */
+/** Creates valuations and vesting transactions through the batch API. */
 
 import { requireFirst } from '../../../src/utils/requireDefined';
 import { createIntegrationTestSuite } from '../setup';
@@ -41,11 +24,6 @@ function extractContractIdString(cid: { value: unknown }): string {
 }
 
 createIntegrationTestSuite('Valuation and Vesting types via batch API', (getContext) => {
-  /**
-   * Test: Create a valuation (409A) via batch API.
-   *
-   * Valuations require a valid stock_class_id that exists in the DAML contract.
-   */
   test('creates valuation entity via batch API', async () => {
     const ctx = getContext();
 
@@ -92,11 +70,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(ocfResult.data.price_per_share.currency).toBe(valuationData.price_per_share.currency);
   });
 
-  /**
-   * Test: Create multiple valuations in a single batch.
-   *
-   * Valuations require valid stock class references.
-   */
   test('creates multiple valuations in batch', async () => {
     const ctx = getContext();
 
@@ -151,11 +124,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(ocfResults.map((ocf) => ocf.data.id)).toEqual([valuation1.id, valuation2.id]);
   });
 
-  /**
-   * Test: Create a vesting start transaction via batch API.
-   *
-   * VestingStart marks when a vesting schedule begins for a security.
-   */
   test('creates vesting start transaction via batch API', async () => {
     const ctx = getContext();
 
@@ -165,8 +133,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security with VestingTerms; DAML validates the security has VestingTerms and that
-    // vesting_condition_id names a VESTING_START_DATE condition in them.
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -174,7 +140,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       withVestingTerms: true,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -212,11 +177,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(ocfResult.data.vesting_condition_id).toBe(vestingStartData.vesting_condition_id);
   });
 
-  /**
-   * Test: Create a vesting event transaction via batch API.
-   *
-   * VestingEvent records when a milestone-based vesting condition is satisfied.
-   */
   test('creates vesting event transaction via batch API', async () => {
     const ctx = getContext();
 
@@ -226,8 +186,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security with VestingTerms; DAML validates the security has VestingTerms and that
-    // vesting_condition_id names a VESTING_EVENT condition in them.
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -235,7 +193,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       withVestingTerms: true,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -273,11 +230,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(ocfResult.data.vesting_condition_id).toBe(vestingEventData.vesting_condition_id);
   });
 
-  /**
-   * Test: Create a vesting acceleration transaction via batch API.
-   *
-   * VestingAcceleration records when vesting is accelerated (e.g., due to M&A, termination).
-   */
   test('creates vesting acceleration transaction via batch API', async () => {
     const ctx = getContext();
 
@@ -287,14 +239,12 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -333,11 +283,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(ocfResult.data.reason_text).toBe(vestingAccelerationData.reason_text);
   });
 
-  /**
-   * Test: Create all vesting types in a single batch.
-   *
-   * This tests creating multiple vesting-related transactions atomically.
-   */
   test('creates multiple vesting transactions in a single batch', async () => {
     const ctx = getContext();
 
@@ -347,7 +292,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock securities; VestingStart/VestingEvent target a security with VestingTerms
     const stockSecurity1 = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -419,11 +363,6 @@ createIntegrationTestSuite('Valuation and Vesting types via batch API', (getCont
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create valuation and vesting types together in a batch.
-   *
-   * This test includes valuation, which requires valid stock class references.
-   */
   test('creates valuation and vesting types together in batch', async () => {
     const ctx = getContext();
 

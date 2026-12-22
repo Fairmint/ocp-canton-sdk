@@ -119,7 +119,6 @@ function objectTypeToDaml(t: OcfObjectReference['object_type']): string {
     case 'TX_VESTING_EVENT':
       return 'OcfObjTxVestingEvent';
     default: {
-      // This should never happen if all cases are handled
       const exhaustiveCheck: never = t;
       throw new OcpParseError(`Unsupported object reference type: ${exhaustiveCheck as string}`, {
         source: 'objectReference.object_type',

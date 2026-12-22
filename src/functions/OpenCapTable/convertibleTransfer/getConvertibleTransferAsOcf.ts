@@ -5,13 +5,9 @@ import type { OcfConvertibleTransfer } from '../../../types/native';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Convertible Transfer Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/ConvertibleTransfer.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/ConvertibleTransfer.schema.json */
 export interface OcfConvertibleTransferEvent extends Omit<OcfConvertibleTransfer, 'amount'> {
   object_type: 'TX_CONVERTIBLE_TRANSFER';
-  /** Amount as Monetary type with string amount for OCF JSON serialization */
   amount: { amount: string; currency: string };
 }
 
@@ -22,7 +18,6 @@ export interface GetConvertibleTransferAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML ConvertibleTransfer contract createArgument */
 type ConvertibleTransferCreateArgument = Fairmint.OpenCapTable.OCF.ConvertibleTransfer.ConvertibleTransfer;
 
 export async function getConvertibleTransferAsOcf(
@@ -35,7 +30,7 @@ export async function getConvertibleTransferAsOcf(
   const contract = createArgument as ConvertibleTransferCreateArgument;
   const data = contract.transfer_data;
 
-  // Convert amount to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const amountValue = data.amount.amount as string | number;
   const amountStr = typeof amountValue === 'number' ? amountValue.toString() : amountValue;
 

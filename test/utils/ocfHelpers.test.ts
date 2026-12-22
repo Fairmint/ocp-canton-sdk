@@ -1,5 +1,3 @@
-/** Tests for OCF helper utilities */
-
 import { extractOcfIdFromCreateArgs, getOcfDataFieldName, getOcfTypeLabel } from '../../src/utils/ocfHelpers';
 
 describe('getOcfDataFieldName', () => {

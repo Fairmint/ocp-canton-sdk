@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for Valuation entities.
- */
-
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { OcfValuation, ValuationType } from '../../../types';
 import {
@@ -10,18 +6,10 @@ import {
   optionalDamlTimeToDateString,
 } from '../../../utils/typeConversions';
 
-/** DAML ValuationType to OCF ValuationType mapping. */
 const DAML_VALUATION_TYPE_MAP: Record<string, ValuationType> = {
   OcfValuationType409A: '409A',
 };
 
-/**
- * Convert DAML OcfValuationType to OCF ValuationType.
- *
- * @param damlType - The DAML valuation type string
- * @returns The OCF valuation type
- * @throws OcpParseError if the DAML type is unknown
- */
 export function damlValuationTypeToNative(damlType: string): ValuationType {
   const valuationType = DAML_VALUATION_TYPE_MAP[damlType];
   if (!Object.prototype.hasOwnProperty.call(DAML_VALUATION_TYPE_MAP, damlType) || valuationType === undefined) {
@@ -33,10 +21,6 @@ export function damlValuationTypeToNative(damlType: string): ValuationType {
   return valuationType;
 }
 
-/**
- * DAML Valuation data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlValuationData {
   id: string;
   stock_class_id: string;
@@ -49,12 +33,6 @@ export interface DamlValuationData {
   comments: string[];
 }
 
-/**
- * Convert DAML Valuation data to native OCF format.
- *
- * @param d - The DAML valuation data object
- * @returns The native OCF Valuation object
- */
 export function damlValuationToNative(d: DamlValuationData): OcfValuation {
   const boardApprovalDate = optionalDamlTimeToDateString(d.board_approval_date, 'valuation.board_approval_date');
   const stockholderApprovalDate = optionalDamlTimeToDateString(

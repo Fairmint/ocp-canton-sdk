@@ -5,12 +5,9 @@ import { OcpContractError, OcpErrorCodes } from '../../../errors';
 import { submitObservedTransaction, type CommandObservabilityOptions } from '../../../observability';
 
 export interface CreateFactoryParams extends CommandObservabilityOptions {
-  /** Party ID that will own the factory (submits the create as this party). */
+  /** Party that will own the factory; the create is submitted as this party. */
   systemOperator: string;
-  /**
-   * Override when your ledger uses a different `OcpFactory` template id than this SDK's
-   * bundled default (`OCP_TEMPLATES.ocpFactory`).
-   */
+  /** Overrides the bundled `OcpFactory` template id (`OCP_TEMPLATES.ocpFactory`). */
   templateId?: string;
 }
 
@@ -21,13 +18,10 @@ export interface CreateFactoryResult {
 }
 
 /**
- * Deploy a new OCP Factory contract on the ledger.
+ * Deploy a new OCP Factory contract.
  *
- * Use this when setting up a custom Canton network (localnet, staging, or any deployment
- * that is not mainnet or devnet). After creating the factory, pass the result as
+ * Only needed on networks without a bundled factory: mainnet and devnet already have one. Pass the result as
  * `factory` to `new OcpClient({ ledger, factory: result })`.
- *
- * On mainnet and devnet the factory is already deployed — you do not need to call this.
  */
 export async function createFactory(
   client: LedgerJsonApiClient,

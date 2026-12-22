@@ -7,7 +7,6 @@ class OcfSchemaValidator {
   private readonly schemasAvailable: boolean;
 
   constructor() {
-    // Default path shown in diagnostics for discoverability.
     this.schemaDir = path.resolve(__dirname, '../..', 'libs/Open-Cap-Format-OCF/schema');
     try {
       resolveOcfSchemaDir();
@@ -17,26 +16,15 @@ class OcfSchemaValidator {
     }
   }
 
-  /**
-   * Check if OCF schemas are available.
-   *
-   * Returns false if the OCF submodule is not initialized. This allows tests to conditionally skip validation or
-   * provide helpful error messages.
-   */
+  /** False when the OCF submodule is not initialized. */
   isAvailable(): boolean {
     return this.schemasAvailable;
   }
 
-  /**
-   * Get the schema directory path.
-   *
-   * Useful for error messages that tell users how to initialize the submodule.
-   */
   getSchemaDir(): string {
     return this.schemaDir;
   }
 
-  /** Validate an OCF object against its schema */
   async validate(ocfObject: Record<string, unknown>): Promise<{ valid: boolean; errors: string[] }> {
     try {
       await Promise.resolve(parseOcfObject(ocfObject));
@@ -56,44 +44,31 @@ class OcfSchemaValidator {
   }
 }
 
-// Singleton instance
 let validatorInstance: OcfSchemaValidator | undefined;
 
-/** Get the global validator instance */
 export function getOcfValidator(): OcfSchemaValidator {
   validatorInstance ??= new OcfSchemaValidator();
   return validatorInstance;
 }
 
-/**
- * Check if OCF schema validation is available.
- *
- * Returns false if the OCF submodule is not initialized.
- */
+/** False when the OCF submodule is not initialized. */
 export function isOcfValidationAvailable(): boolean {
   return getOcfValidator().isAvailable();
 }
 
-/**
- * Validate an OCF object against its schema.
- *
- * @throws Error if validation fails or if OCF schemas are not available (unless OCP_SKIP_OCF_VALIDATION=true is set)
- */
+/** @throws Error if the object is invalid, or if schemas are missing and OCP_SKIP_OCF_VALIDATION is not `true` */
 export async function validateOcfObject(ocfObject: Record<string, unknown>): Promise<void> {
   const validator = getOcfValidator();
 
-  // Allow skipping validation in development (but not CI)
   if (!validator.isAvailable()) {
     const skipValidation = process.env.OCP_SKIP_OCF_VALIDATION === 'true';
     if (skipValidation) {
-      // In development, allow skipping validation with a warning
       console.warn(
         '[OCF Validation] Skipping validation - OCF submodule not initialized.\n' +
           '  Run: git submodule update --init --recursive libs/Open-Cap-Format-OCF'
       );
       return;
     }
-    // In CI or when strict validation is needed, fail with helpful message
     throw new Error(
       `OCF schema validation unavailable.\n\n` +
         `The OCF schema submodule is not initialized at:\n` +
@@ -113,13 +88,7 @@ export async function validateOcfObject(ocfObject: Record<string, unknown>): Pro
   }
 }
 
-/**
- * Reset the validator instance.
- *
- * Useful for testing the validator itself.
- *
- * @internal
- */
+/** @internal */
 export function resetOcfValidator(): void {
   validatorInstance = undefined;
   resetOcfSchemaRegistryForTests();

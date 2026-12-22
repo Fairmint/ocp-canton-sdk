@@ -2,9 +2,6 @@ import { OcpValidationError } from '../../../errors';
 import type { OcfConvertibleAcceptance } from '../../../types';
 import { cleanComments, damlTimeToDateString, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlConvertibleAcceptanceData {
   id: string;
   date: string;
@@ -12,12 +9,6 @@ export interface DamlConvertibleAcceptanceData {
   comments: string[];
 }
 
-/**
- * Convert OCF Convertible Acceptance data to DAML format.
- *
- * @param d - The native OCF convertible acceptance data
- * @returns The DAML-formatted convertible acceptance data
- */
 export function convertibleAcceptanceDataToDaml(d: OcfConvertibleAcceptance): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('convertibleAcceptance.id', 'Required field is missing or empty', {
@@ -33,12 +24,6 @@ export function convertibleAcceptanceDataToDaml(d: OcfConvertibleAcceptance): Re
   };
 }
 
-/**
- * Convert DAML Convertible Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted convertible acceptance data
- * @returns The native OCF convertible acceptance object
- */
 export function damlConvertibleAcceptanceToNative(damlData: DamlConvertibleAcceptanceData): OcfConvertibleAcceptance {
   return {
     object_type: 'TX_CONVERTIBLE_ACCEPTANCE',

@@ -1,9 +1,6 @@
 /**
- * Compile-time contract tests for the public CapTableBatch API.
- *
- * This file is included by tsconfig.tests.json but intentionally does not match
- * Jest's test-file pattern. `npm run typecheck` is the test runner: every
- * `@ts-expect-error` must continue to describe a real compiler error.
+ * Compile-time tests for the public CapTableBatch API, run by `npm run typecheck` rather than Jest: every
+ * `@ts-expect-error` must describe a real compiler error.
  */
 
 import {

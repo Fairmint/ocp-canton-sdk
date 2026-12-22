@@ -1,5 +1,3 @@
-/** Unit tests for stock issuance DAML→OCF read conversions. */
-
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
 import { damlStockIssuanceDataToNative } from '../../src/functions/OpenCapTable/stockIssuance/getStockIssuanceAsOcf';
 import { parseOcfEntityInput } from '../../src/utils/ocfZodSchemas';

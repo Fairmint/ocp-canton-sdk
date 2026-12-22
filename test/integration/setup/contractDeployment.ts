@@ -1,9 +1,3 @@
-/**
- * Contract deployment utilities for integration tests.
- *
- * This module handles deploying DAML contracts and creating the OcpFactory for LocalNet integration tests.
- */
-
 import { type DisclosedContract, type LedgerJsonApiClient, type ValidatorApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import * as fs from 'fs';
@@ -11,33 +5,24 @@ import * as fs from 'fs';
 import { resolveOpenCapTableDarForOcpSdkRepo } from '../../../scripts/lib/resolveOpenCapTableDarForOcpSdkRepo';
 import { requireFirst } from '../../../src/utils/requireDefined';
 
-/** Result of deploying contracts and creating the factory. */
 export interface DeploymentResult {
-  /** The OcpFactory contract ID */
   ocpFactoryContractId: string;
-  /** The OcpFactory template ID */
   ocpFactoryTemplateId: string;
-  /** Package IDs that were uploaded */
   packageIds: string[];
 }
 
-/** Check if the OCP packages are already deployed on the ledger. */
+/** Querying for OcpFactory contracts succeeds, even with no results, only when the packages are uploaded. */
 async function arePackagesDeployed(client: LedgerJsonApiClient): Promise<boolean> {
   try {
-    // Try to query for OcpFactory contracts - if this succeeds, packages are deployed
-    // (Even if no contracts exist, the query will succeed if the template is known)
     await client.getActiveContracts({
       templateIds: [Fairmint.OpenCapTable.OcpFactory.OcpFactory.templateId],
     });
-    // If we got here without an error, the template is known, so packages are deployed
     return true;
   } catch {
-    // If the template is unknown, we'll get an error, meaning packages aren't deployed
     return false;
   }
 }
 
-/** Deploy OCP DAML contracts to the ledger. */
 async function deployContracts(client: LedgerJsonApiClient): Promise<string[]> {
   const darPath = resolveOpenCapTableDarForOcpSdkRepo();
 
@@ -51,18 +36,14 @@ async function deployContracts(client: LedgerJsonApiClient): Promise<string[]> {
   return packageIds;
 }
 
-/** Find an existing OcpFactory contract on the ledger. */
 async function findExistingFactory(client: LedgerJsonApiClient, systemOperatorParty: string): Promise<string | null> {
   const { templateId } = Fairmint.OpenCapTable.OcpFactory.OcpFactory;
 
-  // Get active contracts - response is an array of items with contractEntry
-  // We need to filter by parties to satisfy the Canton API requirements
   const response = await client.getActiveContracts({
     parties: [systemOperatorParty],
     templateIds: [templateId],
   });
 
-  // Look for a contract owned by the system operator
   for (const item of response) {
     const entry = item.contractEntry;
     if (!('JsActiveContract' in entry)) continue;
@@ -77,7 +58,6 @@ async function findExistingFactory(client: LedgerJsonApiClient, systemOperatorPa
   return null;
 }
 
-/** Create the OcpFactory contract. */
 async function createOcpFactory(
   client: LedgerJsonApiClient,
   systemOperatorParty: string
@@ -103,7 +83,6 @@ async function createOcpFactory(
     actAs: [systemOperatorParty],
   });
 
-  // Extract contract ID from response
   const { events } = response.transaction;
   if (events.length === 0) {
     throw new Error('No events found in OcpFactory creation response');
@@ -122,7 +101,6 @@ async function createOcpFactory(
   return { contractId, templateId };
 }
 
-/** Get the disclosed contract for the OcpFactory. */
 export async function getOcpFactoryDisclosedContract(
   client: LedgerJsonApiClient,
   contractId: string
@@ -133,47 +111,32 @@ export async function getOcpFactoryDisclosedContract(
     throw new Error('Missing createdEventBlob for OcpFactory contract');
   }
 
-  // Get synchronizer ID from a recent transaction
   const { templateId } = Fairmint.OpenCapTable.OcpFactory.OcpFactory;
 
   return {
     contractId,
     templateId,
     createdEventBlob: events.created.createdEvent.createdEventBlob,
-    // Use empty string as default - will be overridden when used in actual transactions
+    // Callers set the synchronizer when they use the contract in a transaction.
     synchronizerId: '',
   };
 }
 
-/** Result of creating a FeaturedAppRight. */
 export interface FeaturedAppRightResult {
-  /** The FeaturedAppRight contract ID */
   contractId: string;
-  /** The FeaturedAppRight template ID */
   templateId: string;
-  /** The createdEventBlob for disclosed contracts */
   createdEventBlob: string;
-  /** The synchronizer ID */
   synchronizerId: string;
 }
 
-/**
- * Lookup an existing FeaturedAppRight via the Scan API.
- *
- * @param providerPartyId - The party ID to look up
- * @param synchronizerId - The synchronizer ID (domain ID)
- * @returns The FeaturedAppRight result if found, null otherwise
- */
 export async function lookupFeaturedAppRightViaScanApi(
   providerPartyId: string,
   synchronizerId: string
 ): Promise<FeaturedAppRightResult | null> {
   const encodedPartyId = encodeURIComponent(providerPartyId);
 
-  // Use a promise wrapper around http.request because:
-  // - Node.js fetch() doesn't properly support overriding the Host header
-  // - We need to use 127.0.0.1 with Host: scan.localhost for nginx routing
-  // - Node.js doesn't resolve *.localhost subdomains like the browser does
+  // http.request rather than fetch(): nginx routes on `Host: scan.localhost`, Node's fetch() cannot override the Host
+  // header, and Node does not resolve *.localhost subdomains.
   return new Promise((resolve) => {
     const http = require('http') as typeof import('http');
 
@@ -235,21 +198,12 @@ export async function lookupFeaturedAppRightViaScanApi(
   });
 }
 
-/**
- * Create a FeaturedAppRight for a party by exercising AmuletRules_DevNet_FeatureApp.
- *
- * This is only available on DevNet (like LocalNet). It allows self-granting a FeaturedAppRight without DSO approval.
- *
- * @param client - The ledger client
- * @param providerParty - The party to grant the FeaturedAppRight to
- * @param validatorClient - The validator API client (pre-configured with correct auth)
- */
+/** Self-grant a FeaturedAppRight through AmuletRules_DevNet_FeatureApp, which needs no DSO approval on DevNet/LocalNet. */
 export async function createFeaturedAppRight(
   client: LedgerJsonApiClient,
   providerParty: string,
   validatorClient: ValidatorApiClient
 ): Promise<FeaturedAppRightResult> {
-  // Get AmuletRules contract via Validator API
   const amuletRulesResponse = await validatorClient.getAmuletRules();
   const amuletRulesContractId = amuletRulesResponse.amulet_rules.contract.contract_id;
   const amuletRulesTemplateId = amuletRulesResponse.amulet_rules.contract.template_id;
@@ -259,10 +213,8 @@ export async function createFeaturedAppRight(
   console.log(`Creating FeaturedAppRight for party: ${providerParty}`);
   console.log(`  AmuletRules contract: ${amuletRulesContractId}`);
 
-  // Exercise AmuletRules_DevNet_FeatureApp choice
-  // We use disclosed contracts to provide visibility into the AmuletRules contract.
-  // NOTE: Do NOT include DSO in readAs - the OAuth2 client doesn't have CanReadAs rights for DSO.
-  // The disclosed contracts mechanism provides the necessary visibility.
+  // The disclosed AmuletRules contract provides visibility. The OAuth2 client has no CanReadAs for the DSO party, so do
+  // not add it to readAs.
   const response = await client.submitAndWaitForTransaction({
     commands: [
       {
@@ -277,7 +229,6 @@ export async function createFeaturedAppRight(
       },
     ],
     actAs: [providerParty],
-    // Don't include readAs: [dsoParty] - OAuth2 client doesn't have CanReadAs for DSO
     disclosedContracts: [
       {
         templateId: amuletRulesTemplateId,
@@ -288,7 +239,6 @@ export async function createFeaturedAppRight(
     ],
   });
 
-  // Find the created FeaturedAppRight contract
   const { events } = response.transaction;
 
   let featuredAppRightContractId: string | null = null;
@@ -297,7 +247,6 @@ export async function createFeaturedAppRight(
   for (const event of events) {
     if ('CreatedEvent' in event) {
       const created = event.CreatedEvent;
-      // FeaturedAppRight template ID contains "FeaturedAppRight"
       if (created.templateId.includes('FeaturedAppRight')) {
         featuredAppRightContractId = created.contractId;
         featuredAppRightTemplateId = created.templateId;
@@ -310,7 +259,6 @@ export async function createFeaturedAppRight(
     throw new Error('FeaturedAppRight contract not found in AmuletRules_DevNet_FeatureApp response');
   }
 
-  // Get the createdEventBlob for disclosed contracts
   const contractEvents = await client.getEventsByContractId({ contractId: featuredAppRightContractId });
   if (!contractEvents.created?.createdEvent.createdEventBlob) {
     throw new Error('Missing createdEventBlob for FeaturedAppRight contract');
@@ -326,28 +274,13 @@ export async function createFeaturedAppRight(
   };
 }
 
-/** Result of authorizing an issuer. */
 export interface AuthorizeIssuerResult {
-  /** The IssuerAuthorization contract ID */
   contractId: string;
-  /** The IssuerAuthorization template ID */
   templateId: string;
-  /** The createdEventBlob for disclosed contracts */
   createdEventBlob: string;
-  /** The synchronizer ID */
   synchronizerId: string;
 }
 
-/**
- * Authorize an issuer using a specific OcpFactory contract.
- *
- * This is used for LocalNet testing where we create the factory dynamically.
- *
- * @param client - The ledger client
- * @param ocpFactoryContractId - The OcpFactory contract ID
- * @param systemOperatorParty - The system operator party (owner of the factory)
- * @param issuerParty - The party to authorize as an issuer
- */
 export async function authorizeIssuerWithFactory(
   client: LedgerJsonApiClient,
   ocpFactoryContractId: string,
@@ -374,7 +307,6 @@ export async function authorizeIssuerWithFactory(
     actAs: [systemOperatorParty],
   });
 
-  // Find the created IssuerAuthorization contract
   const { events } = response.transaction;
 
   let authContractId: string | null = null;
@@ -384,11 +316,10 @@ export async function authorizeIssuerWithFactory(
   for (const event of events) {
     if ('CreatedEvent' in event) {
       const created = event.CreatedEvent;
-      // Match by template name since the full template ID includes package hash
+      // The full template ID includes the package hash.
       if (created.templateId.includes('IssuerAuthorization')) {
         authContractId = created.contractId;
         foundTemplateId = created.templateId;
-        // Get createdEventBlob directly from the transaction event (may be empty string)
         createdEventBlob = created.createdEventBlob ?? null;
         break;
       }
@@ -396,7 +327,6 @@ export async function authorizeIssuerWithFactory(
   }
 
   if (!authContractId || !foundTemplateId) {
-    // Log available events for debugging
     const eventTypes = events.map((e) => {
       if ('CreatedEvent' in e) return `Created: ${e.CreatedEvent.templateId}`;
       if ('ExercisedEvent' in e) return `Exercised: ${e.ExercisedEvent.choice}`;
@@ -407,15 +337,12 @@ export async function authorizeIssuerWithFactory(
     );
   }
 
-  // If createdEventBlob wasn't in the transaction, try to fetch it
-  // Note: In LocalNet with OAuth2, getEventsByContractId may fail with 403
-  // In that case, we use an empty string - this works when the party is a signatory
+  // getEventsByContractId may return 403 on LocalNet with OAuth2. An empty blob works when the party is a signatory.
   if (!createdEventBlob) {
     try {
       const contractEvents = await client.getEventsByContractId({ contractId: authContractId });
       createdEventBlob = contractEvents.created?.createdEvent.createdEventBlob ?? null;
     } catch {
-      // If we can't fetch it, use empty string - works for signatories
       console.log('   Note: Could not fetch createdEventBlob, using empty string (works for signatories)');
       createdEventBlob = '';
     }
@@ -429,19 +356,11 @@ export async function authorizeIssuerWithFactory(
   };
 }
 
-/**
- * Deploy contracts and create the OcpFactory.
- *
- * This is idempotent - if contracts are already deployed and factory exists, it will return the existing factory.
- *
- * @param client - The ledger client
- * @param systemOperatorParty - The party that will be the system operator
- */
+/** Deploy the packages and create the OcpFactory, reusing whatever already exists. */
 export async function deployAndCreateFactory(
   client: LedgerJsonApiClient,
   systemOperatorParty: string
 ): Promise<DeploymentResult> {
-  // Check if packages are deployed
   const packagesDeployed = await arePackagesDeployed(client);
 
   let packageIds: string[];
@@ -454,7 +373,6 @@ export async function deployAndCreateFactory(
     packageIds = existingIds;
   }
 
-  // Check if factory already exists
   const existingFactoryId = await findExistingFactory(client, systemOperatorParty);
 
   if (existingFactoryId) {
@@ -466,7 +384,6 @@ export async function deployAndCreateFactory(
     };
   }
 
-  // Create new factory
   const factory = await createOcpFactory(client, systemOperatorParty);
 
   return {

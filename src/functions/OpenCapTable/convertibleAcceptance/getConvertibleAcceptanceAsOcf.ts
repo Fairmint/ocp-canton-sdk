@@ -5,9 +5,6 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Convertible Acceptance event with object_type discriminator.
- */
 export interface OcfConvertibleAcceptanceEvent extends OcfConvertibleAcceptance {
   object_type: 'TX_CONVERTIBLE_ACCEPTANCE';
 }
@@ -19,9 +16,6 @@ export interface GetConvertibleAcceptanceAsOcfResult {
   contractId: string;
 }
 
-/**
- * DAML ConvertibleAcceptance contract createArgument structure.
- */
 interface ConvertibleAcceptanceCreateArgument {
   acceptance_data: {
     id: string;
@@ -36,13 +30,6 @@ function hasConvertibleAcceptanceData(arg: unknown): arg is ConvertibleAcceptanc
   return typeof record.acceptance_data === 'object' && record.acceptance_data !== null;
 }
 
-/**
- * Retrieve a Convertible Acceptance contract and convert to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contractId
- * @returns The OCF-formatted convertible acceptance event
- */
 export async function getConvertibleAcceptanceAsOcf(
   client: LedgerJsonApiClient,
   params: GetConvertibleAcceptanceAsOcfParams

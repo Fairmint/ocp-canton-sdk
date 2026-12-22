@@ -2,9 +2,6 @@ import { OcpValidationError } from '../../../errors';
 import type { OcfEquityCompensationAcceptance } from '../../../types';
 import { cleanComments, damlTimeToDateString, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlEquityCompensationAcceptanceData {
   id: string;
   date: string;
@@ -12,12 +9,6 @@ export interface DamlEquityCompensationAcceptanceData {
   comments: string[];
 }
 
-/**
- * Convert OCF Equity Compensation Acceptance data to DAML format.
- *
- * @param d - The native OCF equity compensation acceptance data
- * @returns The DAML-formatted equity compensation acceptance data
- */
 export function equityCompensationAcceptanceDataToDaml(d: OcfEquityCompensationAcceptance): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('equityCompensationAcceptance.id', 'Required field is missing or empty', {
@@ -33,12 +24,6 @@ export function equityCompensationAcceptanceDataToDaml(d: OcfEquityCompensationA
   };
 }
 
-/**
- * Convert DAML Equity Compensation Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted equity compensation acceptance data
- * @returns The native OCF equity compensation acceptance object
- */
 export function damlEquityCompensationAcceptanceToNative(
   damlData: DamlEquityCompensationAcceptanceData
 ): OcfEquityCompensationAcceptance {

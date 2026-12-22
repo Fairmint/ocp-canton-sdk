@@ -455,7 +455,7 @@ export function vestingTermsDataToDaml(d: OcfVestingTerms): Record<string, unkno
     trigger: Fairmint.OpenCapTable.OCF.VestingTerms.OcfVestingTrigger;
   }
 
-  // Normalize Optional fields for JSON API: use direct value for Some, null for None
+  // The JSON API encodes Optional as the bare value or null.
   const result = {
     id: damlData.id,
     name: damlData.name,
@@ -463,7 +463,6 @@ export function vestingTermsDataToDaml(d: OcfVestingTerms): Record<string, unkno
     allocation_type: damlData.allocation_type,
     comments: damlData.comments,
     vesting_conditions: damlData.vesting_conditions.map((c): VestingConditionJson => {
-      // Extract portion value from Optional<OcfVestingConditionPortion>
       let portion: Fairmint.OpenCapTable.OCF.VestingTerms.OcfVestingConditionPortion | null = null;
       if (c.portion && typeof c.portion === 'object' && 'tag' in c.portion) {
         const portionOpt = c.portion as {
@@ -475,7 +474,6 @@ export function vestingTermsDataToDaml(d: OcfVestingTerms): Record<string, unkno
         }
       }
 
-      // Normalize trigger for JSON API
       const trigger = ((): Fairmint.OpenCapTable.OCF.VestingTerms.OcfVestingTrigger => {
         if (typeof c.trigger === 'object' && 'tag' in c.trigger) {
           const t = c.trigger as { tag: string; value?: unknown };

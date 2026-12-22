@@ -1,21 +1,7 @@
 /**
- * Integration tests for IssuerAuthorization operations.
+ * Authorize, withdraw, and re-authorize an issuer.
  *
- * Tests the authorization workflow:
- *
- * - Authorize issuer using the dynamically deployed factory
- * - Withdraw authorization
- * - Re-authorize after withdrawal
- *
- * Note: These tests use authorizeIssuerWithFactory from the test harness rather than the SDK's authorizeIssuer, because
- * the SDK's version reads factory contract IDs from a JSON file that only has devnet/mainnet entries. LocalNet requires
- * the dynamically deployed factory from the test harness.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
+ * Uses the harness's authorizeIssuerWithFactory because LocalNet has no bundled factory: it is deployed per run.
  */
 
 import { createIntegrationTestSuite } from '../setup';
@@ -25,8 +11,6 @@ createIntegrationTestSuite('IssuerAuthorization operations', (getContext) => {
   test('authorizes an issuer using the harness factory', async () => {
     const ctx = getContext();
 
-    // Use authorizeIssuerWithFactory which uses the dynamically deployed factory
-    // The SDK's authorizeIssuer would fail with "Unsupported network: localnet"
     const authResult = await authorizeIssuerWithFactory(
       ctx.ocp.ledger,
       ctx.ocpFactoryContractId,
@@ -43,7 +27,6 @@ createIntegrationTestSuite('IssuerAuthorization operations', (getContext) => {
   test('withdraws authorization', async () => {
     const ctx = getContext();
 
-    // First authorize using the harness factory
     const authResult = await authorizeIssuerWithFactory(
       ctx.ocp.ledger,
       ctx.ocpFactoryContractId,
@@ -51,7 +34,7 @@ createIntegrationTestSuite('IssuerAuthorization operations', (getContext) => {
       ctx.issuerParty
     );
 
-    // Then withdraw - use systemOperatorParty since they own the authorization
+    // The system operator owns the authorization.
     const withdrawResult = await ctx.ocp.OpenCapTable.issuerAuthorization.withdraw({
       issuerAuthorizationContractId: authResult.contractId,
       systemOperatorParty: ctx.systemOperatorParty,
@@ -63,7 +46,6 @@ createIntegrationTestSuite('IssuerAuthorization operations', (getContext) => {
   test('can re-authorize after withdrawal', async () => {
     const ctx = getContext();
 
-    // Authorize using the harness factory
     const authResult1 = await authorizeIssuerWithFactory(
       ctx.ocp.ledger,
       ctx.ocpFactoryContractId,
@@ -71,13 +53,11 @@ createIntegrationTestSuite('IssuerAuthorization operations', (getContext) => {
       ctx.issuerParty
     );
 
-    // Withdraw - use systemOperatorParty
     await ctx.ocp.OpenCapTable.issuerAuthorization.withdraw({
       issuerAuthorizationContractId: authResult1.contractId,
       systemOperatorParty: ctx.systemOperatorParty,
     });
 
-    // Re-authorize using the harness factory
     const authResult2 = await authorizeIssuerWithFactory(
       ctx.ocp.ledger,
       ctx.ocpFactoryContractId,

@@ -15,20 +15,14 @@ export interface GetStockPlanPoolAdjustmentAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockPlanPoolAdjustment contract createArgument */
 type StockPlanPoolAdjustmentCreateArgument = Fairmint.OpenCapTable.OCF.StockPlanPoolAdjustment.StockPlanPoolAdjustment;
 
-/** Type alias for DAML StockPlanPoolAdjustment OCF data */
 type StockPlanPoolAdjustmentOcfData = Fairmint.OpenCapTable.OCF.StockPlanPoolAdjustment.StockPlanPoolAdjustmentOcfData;
 
-/**
- * Converts DAML StockPlanPoolAdjustment data to native OCF format.
- * Used by the dispatcher pattern in damlToOcf.ts.
- */
 export function damlStockPlanPoolAdjustmentDataToNative(
   data: StockPlanPoolAdjustmentOcfData
 ): OcfStockPlanPoolAdjustment {
-  // Convert shares_reserved to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const sharesReserved = data.shares_reserved as string | number;
   const sharesReservedStr = typeof sharesReserved === 'number' ? sharesReserved.toString() : sharesReserved;
   const boardApprovalDate = optionalDamlTimeToDateString(
