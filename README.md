@@ -41,6 +41,7 @@ import {
   type OcfIssuer,
 } from '@open-captable-protocol/canton';
 import {
+  assertCapTableCapacity,
   assessCapTableCapacity,
   buildCantonOcfDataMap,
   computeReplicationDiff,
@@ -71,10 +72,7 @@ const diff = computeReplicationDiff(source, state, {
 if (diff.issuerMismatch) throw new Error(diff.issuerMismatch.message);
 const duplicate = diff.duplicates.find(({ identical }) => !identical);
 if (duplicate) throw new Error(`The source has two versions of ${duplicate.id}`);
-const conflict = diff.conflicts.find(
-  ({ entityType, heldBy }) => !heldBy || heldBy.entityType === entityType
-);
-if (conflict) throw new Error(conflict.message);
+if (diff.conflicts[0]) throw new Error(diff.conflicts[0].message);
 
 // 4. Plan the batches of a first load: only the issuer is there already.
 if (diff.deletes.length > 0 || diff.edits.some(({ entityType }) => entityType !== 'issuer')) {
@@ -84,6 +82,7 @@ const creates = diff.creates.map(
   ({ entityType, data }) => ({ type: entityType, data }) as OcfCreateOperation
 );
 const batches = planCapTableCreateBatches(creates);
+assertCapTableCapacity(state, { creates: creates.length });
 
 // 5. Write them, each on the cap table that the one before it left.
 let { capTableContractId } = state;
@@ -105,8 +104,10 @@ for (const { operations } of batches) {
    failing for a network reason. Do not compute a diff from a manifest that lacks objects.
 2. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
    one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
-   given the numbers of creates, edits and deletes, how close a write comes. `CapTableBatch` logs a
-   warning when it is given `capacity` and a `logger`, or refuses the write with `enforce: true`.
+   given the numbers of creates, edits and deletes, how close a write comes. The last batch of a
+   load holds all of its creates, so the example gives their total to `assertCapTableCapacity`,
+   which throws when that is too many, before the first write. `CapTableBatch` logs a warning when
+   it is given `capacity` and a `logger`, or refuses the write with `enforce: true`.
 3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
    Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
    before you go on. The diff never creates or deletes the issuer, because the contract cannot.
@@ -150,10 +151,11 @@ an edit.
 
 **`conflicts` lists more.** It now has security ids that two source items share, with or without the
 `securityIds` option, and ids that issuances of different types share. The contract refuses a clash
-within one type, where `heldBy.entityType` equals `entityType`, and accepts most others, so a job
-that stops on any conflict should filter them. A create that replaces an issuance deleted in the
-same diff is no longer a conflict. `duplicates` lists repeated source items, which were dropped
-without a word.
+within one type, where `heldBy.entityType` equals `entityType`. It accepts one between types, but
+then refuses vesting transactions on an id that two of a stock, a warrant and an equity compensation
+issuance share. A job that stops on any conflict can let the others pass. A create that replaces an
+issuance deleted in the same diff is no longer a conflict. `duplicates` lists repeated source items,
+which were dropped without a word.
 
 **The diff no longer creates or deletes the issuer.** The batch always refused both. When the source
 has no issuer or another one, or the state has none, the diff now sets `issuerMismatch`, so check

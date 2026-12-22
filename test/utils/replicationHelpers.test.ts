@@ -1291,6 +1291,26 @@ describe('computeReplicationDiff', () => {
       ]);
     });
 
+    // The contract refuses a vesting transaction on a security_id that two of these types share, so that clash must not
+    // hide behind the harmless one with a convertible.
+    it.each<[OcfEntityType, OcfEntityType]>([
+      ['stockIssuance', 'warrantIssuance'],
+      ['warrantIssuance', 'equityCompensationIssuance'],
+      ['equityCompensationIssuance', 'stockIssuance'],
+    ])('reports the clash of types %s and %s wherever a convertible also claims the security_id', (first, second) => {
+      const convertible = issuance('tx-convertible', 'sec-1', 'convertibleIssuance');
+      const items = [issuance('tx-1', 'sec-1', first), issuance('tx-2', 'sec-1', second)];
+      for (const position of [0, 1, 2]) {
+        const { conflicts } = computeReplicationDiff(
+          [...items.slice(0, position), convertible, ...items.slice(position)],
+          createEmptyCantonState()
+        );
+
+        expect(conflicts).toHaveLength(2);
+        expect(conflicts.find(({ id }) => id === 'tx-2')).toMatchObject({ heldBy: { entityType: first, id: 'tx-1' } });
+      }
+    });
+
     it('still checks the same type on Canton after a clash with a source item of another type', () => {
       // The source gives tx-old another security_id, but without the ledger data the diff holds no such edit.
       const diff = diffWithHolder([
