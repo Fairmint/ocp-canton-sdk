@@ -105,9 +105,10 @@ for (const { operations } of batches) {
 2. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
    one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
    given the numbers of creates, edits and deletes, how close a write comes. The last batch of a
-   load holds all of its creates, so the example gives their total to `assertCapTableCapacity`,
-   which throws when that is too many, before the first write. `CapTableBatch` logs a warning when
-   it is given `capacity` and a `logger`, or refuses the write with `enforce: true`.
+   load is written on a book that holds all the others, so the example gives the total of the
+   creates to `assertCapTableCapacity`, which throws before the first write when that is too many.
+   `CapTableBatch` logs a warning when it is given `capacity` and a `logger`, or refuses the write
+   with `enforce: true`.
 3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
    Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
    before you go on. The diff never creates or deletes the issuer, because the contract cannot.
@@ -153,9 +154,9 @@ an edit.
 `securityIds` option, and ids that issuances of different types share. The contract refuses a clash
 within one type, where `heldBy.entityType` equals `entityType`. It accepts one between types, but
 then refuses vesting transactions on an id that two of a stock, a warrant and an equity compensation
-issuance share. A job that stops on any conflict can let the others pass. A create that replaces an
-issuance deleted in the same diff is no longer a conflict. `duplicates` lists repeated source items,
-which were dropped without a word.
+issuance share. A job that stops on any conflict can therefore let only a clash between a
+convertible and another type pass. A create that replaces an issuance deleted in the same diff is no
+longer a conflict. `duplicates` lists repeated source items, which were dropped without a word.
 
 **The diff no longer creates or deletes the issuer.** The batch always refused both. When the source
 has no issuer or another one, or the state has none, the diff now sets `issuerMismatch`, so check
