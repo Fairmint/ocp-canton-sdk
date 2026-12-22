@@ -158,6 +158,11 @@ describe('planCapTableCreateBatches', () => {
       expect.objectContaining({ name: 'OcpValidationError' })
     );
     expect(() => planCapTableCreateBatches([operation('newThing' as OcfEntityType, { id: 'b' })])).toThrow();
+    // A batch takes no other field in an operation, and would say so only when the earlier batches are on the ledger.
+    const withSource = { ...stakeholder('b'), source: 'import' };
+    expect(() => planCapTableCreateBatches([stakeholder('a'), withSource], { maxOperations: 1 })).toThrow(
+      expect.objectContaining({ name: 'OcpValidationError', fieldPath: 'operations[1].source' })
+    );
     for (const option of ['maxOperations', 'maxBytes']) {
       expect(() => planCapTableCreateBatches([], { [option]: 0 })).toThrow(
         expect.objectContaining({ code: OcpErrorCodes.OUT_OF_RANGE, fieldPath: option })

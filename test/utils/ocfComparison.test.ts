@@ -133,6 +133,24 @@ describe('ocfDeepEqual', () => {
     }
   });
 
+  test('does not let an ignored field of a row hide that two vestings arrays are the same', () => {
+    const stored = [
+      { date: '2024-02-01', amount: '5' },
+      { date: '2024-03-01', amount: '7' },
+    ];
+    const source = [
+      { _id: 'row-3', date: '2024-04-01', amount: '0' },
+      { _id: 'row-2', date: '2024-03-01', amount: '7' },
+      { _id: 'row-1', date: '2024-02-01', amount: '5' },
+    ];
+    const options = { ignoredFields: DEFAULT_INTERNAL_FIELDS };
+    expect(DEFAULT_INTERNAL_FIELDS).toContain('_id');
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, options)).toBe(true);
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, { deprecatedFields: ['_id'] })).toBe(true);
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored })).toBe(false);
+    expect(ocfDeepEqual({ vestings: source.slice(1) }, { vestings: stored.slice(1) }, options)).toBe(false);
+  });
+
   test('returns false for different values', () => {
     expect(ocfDeepEqual({ quantity: '100' }, { quantity: '200' })).toBe(false);
   });

@@ -649,13 +649,14 @@ function findIssuerMismatch(
   const [cantonId] = cantonIds ?? [];
   const sourceId = [...(sourceIds ?? [])].find((id) => id !== cantonId);
   if (cantonId === undefined) {
-    if (sourceId === undefined) return undefined;
+    const compared =
+      sourceId === undefined ? 'issuer, and neither has the source' : `issuer to compare issuer id="${sourceId}" with`;
     return {
       kind: 'missing_on_canton',
-      sourceId,
+      ...(sourceId === undefined ? {} : { sourceId }),
       message:
-        `The Canton state has no issuer to compare issuer id="${sourceId}" with. Every cap table has one, so the ` +
-        `ledger did not return its contract. Read the state again.`,
+        `The Canton state has no ${compared}. Every cap table has one, so the ledger did not return its contract. ` +
+        `Read the state again.`,
     };
   }
   if (sourceId !== undefined) {

@@ -978,6 +978,7 @@ describe('computeReplicationDiff', () => {
       ['has another id', [issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b', cantonId: 'a' }],
       ['is in the source twice', [issuer('a'), issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b' }],
       ['was not found on Canton', [issuer('a')], undefined, { kind: 'missing_on_canton', sourceId: 'a' }],
+      ['is missing on both sides', [], undefined, { kind: 'missing_on_canton' }],
     ])('is neither created nor deleted, but reported, when it %s', (_case, sourceItems, cantonIssuer, mismatch) => {
       expect(diffWith(sourceItems, cantonIssuer)).toMatchObject({
         creates: [],
