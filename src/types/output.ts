@@ -185,7 +185,8 @@ export type OcfStockPlanPoolAdjustmentOutput = WithObjectType<
 
 export type OcfStockPlanReturnToPoolOutput = WithObjectType<OcfStockPlanReturnToPool, 'TX_STOCK_PLAN_RETURN_TO_POOL'>;
 
-// Accepted as schema input only. Ledger reads and `OcfObject` use the EquityCompensation family.
+// The PlanSecurity types are accepted as schema input only: ledger reads and `OcfObject` use the EquityCompensation
+// family.
 
 export type OcfPlanSecurityIssuanceOutput = WithObjectType<OcfPlanSecurityIssuance, 'TX_PLAN_SECURITY_ISSUANCE'>;
 

@@ -35,7 +35,7 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Resolves to a stock issuance, so the resulting security needs a stock class + issuance.
+    // A warrant exercise resolves to a stock issuance, so the resulting security needs a stock class + issuance.
     const resultingStockSecurityId = generateTestId('resulting-stock');
     const warrantExerciseData = createTestWarrantExerciseData({
       security_id: warrantSecurity.securityId,
@@ -89,7 +89,7 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Resolves to a stock issuance, so the resulting security needs a stock class + issuance.
+    // A convertible conversion resolves to a stock issuance, so the resulting security needs a stock class + issuance.
     const resultingStockSecurityId = generateTestId('resulting-stock');
     const convertibleConversionData = createTestConvertibleConversionData({
       security_id: convertibleSecurity.securityId,

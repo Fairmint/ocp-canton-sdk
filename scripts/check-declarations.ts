@@ -10,7 +10,7 @@ const replicationDeclarationEntryPoint = path.join(projectRoot, 'dist', 'replica
 const replicationConsumerEntryPoint = path.join(projectRoot, 'test', 'declarations', 'replication.types.ts');
 const declarationRoot = `${path.dirname(declarationEntryPoint)}${path.sep}`;
 const generatedDamlPackage = '@fairmint/open-captable-protocol-daml-js';
-// Such imports break when the package narrows its `exports` map; shipped code must use public entry points.
+// Shipped code must not import `build/` or `dist/` subpaths: they break when a package narrows its `exports` map.
 const fairmintDeepImport = /@fairmint\/[a-z0-9._-]+\/(?:build|dist)(?=[/'"`])/;
 const diagnosticHost: ts.FormatDiagnosticsHost = {
   getCanonicalFileName: (fileName) => fileName,

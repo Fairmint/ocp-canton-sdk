@@ -7,7 +7,7 @@ export type { ClientConfig, LedgerJsonApiClient, ValidatorApiClient } from '@fai
 
 /**
  * The response of `LedgerJsonApiClient.submitAndWaitForTransaction`. Derived from the client's signature because
- * canton-node-sdk's root exports this type by name only from 0.0.266, and this SDK accepts it from 0.0.223.
+ * canton-node-sdk exports this type by name only from 0.0.266, and this SDK accepts canton-node-sdk from 0.0.223.
  */
 export type SubmitAndWaitForTransactionResponse = Awaited<
   ReturnType<LedgerJsonApiClient['submitAndWaitForTransaction']>
