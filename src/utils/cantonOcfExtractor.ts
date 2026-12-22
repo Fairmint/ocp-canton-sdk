@@ -502,7 +502,7 @@ export interface ExtractCantonOcfOptions {
 export interface ExtractionProgress {
   /** Objects read or skipped so far */
   completed: number;
-  /** Objects to read, the issuer included if the state has its ID */
+  /** Objects that the cap table lists, an issuer that `getCapTableState` did not find included */
   total: number;
 }
 
@@ -784,7 +784,6 @@ export async function extractCantonOcfManifestWithReport(
           },
         ]
       : [];
-  for (const { contractId, message } of missingIssuer) log(`  ⚠️ No issuer [not_found]: ${message} (${contractId})`);
 
   const listedObjects = [...cantonState.contractIds].flatMap(([entityType, idToContractId]) =>
     [...idToContractId].map(([objectId, contractId]): ListedObject => ({ entityType, objectId, contractId }))
@@ -794,7 +793,17 @@ export async function extractCantonOcfManifestWithReport(
   const entries = new Array<ManifestEntry | undefined>(total);
   const skippedByPosition = new Array<SkippedCantonObject | undefined>(total);
   let completed = 0;
+  const reportCompleted = (): void => {
+    completed += 1;
+    const progress = { completed, total: total + missingIssuer.length };
+    runBestEffort(() => onProgress?.(progress));
+  };
   let consecutiveNetworkFailures = 0;
+
+  for (const { contractId, message } of missingIssuer) {
+    log(`  ⚠️ No issuer [not_found]: ${message} (${contractId})`);
+    reportCompleted();
+  }
 
   await forEachConcurrently(listedObjects, concurrency, signal, async (listed, index, stopSignal) => {
     const { entityType, objectId, contractId } = listed;
@@ -844,9 +853,7 @@ export async function extractCantonOcfManifestWithReport(
     }
 
     if (stopSignal.aborted) return;
-    completed += 1;
-    const progress = { completed, total };
-    runBestEffort(() => onProgress?.(progress));
+    reportCompleted();
   });
 
   const skipped = [...missingIssuer, ...skippedByPosition.filter((item) => item !== undefined)];

@@ -459,7 +459,7 @@ export interface SecurityIdConflict {
   securityId: string;
   /** Where the other claim is: another source item, or only on Canton */
   origin: 'source' | 'canton';
-  /** The object that holds the security_id, when known. A holder of this item's own type comes before any other. */
+  /** The object that holds the security_id, when known: one of this item's own type first, a convertible last. */
   heldBy?: { entityType: OcfEntityType; id: string };
   /** Human-readable description of the conflict */
   message: string;
@@ -777,9 +777,11 @@ export function computeReplicationDiff(
     if (securityId !== undefined) {
       const claim = { entityType, id: objectId, existsInCanton };
       const claims = securityIdClaims.get(securityId) ?? [];
-      // Prefer the claim that the contract refuses, one of the same type, over one it accepts.
+      // Prefer the claim that the contract refuses, one of the same type, over one it accepts. Of those, prefer any
+      // over a convertible, the only type whose clash cannot make a vesting transaction ambiguous.
       const sameTypeClaim = claims.find((other) => other.entityType === entityType);
-      const earlierClaim = sameTypeClaim ?? claims[0];
+      const earlierClaim =
+        sameTypeClaim ?? claims.find((other) => other.entityType !== 'convertibleIssuance') ?? claims[0];
       if (!sameTypeClaim || (existsInCanton && !sameTypeClaim.existsInCanton)) {
         securityIdClaims.set(securityId, [...claims.filter((other) => other !== sameTypeClaim), claim]);
       }

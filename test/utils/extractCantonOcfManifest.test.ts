@@ -135,6 +135,38 @@ describe('extractCantonOcfManifest', () => {
       ]);
       expect(logs).toEqual([expect.stringContaining('stale-issuer-contract-00ffded09f')]);
     });
+
+    it('should count in the progress of the extraction', async () => {
+      getStakeholderAsOcf.mockResolvedValue(readStakeholder('cid-00'));
+      const progressOf = async (cantonState: CapTableState) => {
+        const progress: Array<{ completed: number; total: number }> = [];
+        await extractCantonOcfManifest(mockClient, cantonState, {
+          failOnReadErrors: false,
+          onProgress: (value) => progress.push(value),
+        });
+        return progress;
+      };
+
+      expect(await progressOf(state)).toEqual([{ completed: 1, total: 1 }]);
+      expect(
+        await progressOf({ ...stateWithStakeholders(1), issuerContractId: 'stale-issuer-contract-00ffded09f' })
+      ).toEqual([
+        { completed: 1, total: 2 },
+        { completed: 2, total: 2 },
+      ]);
+    });
+
+    it('should not raise the number of failed reads that stops the extraction', async () => {
+      getStakeholderAsOcf.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:3975'));
+
+      await expect(
+        extractCantonOcfManifest(
+          mockClient,
+          { ...stateWithStakeholders(1), issuerContractId: 'stale-issuer-contract-00ffded09f' },
+          { failOnReadErrors: false }
+        )
+      ).rejects.toMatchObject({ classification: 'network' });
+    });
   });
 
   describe('valid issuer contract reference', () => {
