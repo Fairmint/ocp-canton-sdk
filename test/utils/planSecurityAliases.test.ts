@@ -305,7 +305,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(JSON.stringify(dbResult)).toBe(JSON.stringify(cantonResult));
     });
 
-    it('keeps an explicit empty current_relationships authoritative over the legacy field', async () => {
+    it('keeps the legacy current_relationship beside an empty current_relationships', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -318,11 +318,11 @@ describe('PlanSecurity alias utilities', () => {
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result.current_relationships).toEqual([]);
+      expect(result.current_relationships).toEqual(['INVESTOR']);
       expect(result).not.toHaveProperty('current_relationship');
     });
 
-    it('appends a legacy current_relationship that a non-empty array lacks', async () => {
+    it('appends a legacy current_relationship that the array lacks', async () => {
       const stakeholder = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',

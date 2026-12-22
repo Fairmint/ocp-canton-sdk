@@ -421,7 +421,7 @@ describe('ledger round trip', () => {
         current_relationship: 'FOUNDER',
         current_relationships: [],
       })
-    ).toMatchObject({ current_relationships: [] });
+    ).toMatchObject({ current_relationships: ['FOUNDER'] });
   });
 
   test('relationships stored sorted and without repeats are not edited, but a missing one is', () => {
