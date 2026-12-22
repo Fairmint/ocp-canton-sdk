@@ -97,6 +97,12 @@ export class ClassSplits {
     return this.scale(units, this.countThrough(from), this.countThrough(to));
   }
 
+  /** A quantity stated on a day in the units of the class on that day, which come before those of a split to come. */
+  inUnitsOf(date: string, units: Units): Units {
+    const ahead = this.leftOut;
+    return ahead === undefined || ahead.date <= date ? units : scaleUnits(units, ahead.denominator, ahead.numerator);
+  }
+
   /** Like {@link scale}, for quantities that sources round to whole shares at any of the splits. */
   carry({ units, tolerance }: RoundedUnits, from: number, to: number): RoundedUnits {
     let carried = { units, tolerance };

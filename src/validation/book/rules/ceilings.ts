@@ -7,7 +7,7 @@ import { textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import type { ClassSplits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { formatUnits, ONE, scaleUnits, type Units } from '../units';
+import { formatUnits, ONE, type Units } from '../units';
 
 /**
  * Outstanding stock against authorized shares, over the whole history. Repurchased shares leave the total, because OCF
@@ -70,7 +70,7 @@ function holdingChanges({ intervals, splits, issuance }: SecurityTimeline, class
     const ahead = splits.leftOut;
     if (ahead === undefined || ahead.date <= from) return [{ date: from, units: change, record: issuance }];
     // Shares already in the units of a split to come count in today's until its day, when the class total scales.
-    const today = scaleUnits(change, ahead.denominator, ahead.numerator);
+    const today = splits.inUnitsOf(from, change);
     const rounding = splits.scaleBetween(change, from, ahead.date) - classSplits.scaleBetween(today, from, ahead.date);
     return [
       { date: from, units: today, record: issuance },

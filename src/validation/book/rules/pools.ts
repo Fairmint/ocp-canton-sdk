@@ -49,7 +49,7 @@ interface Pool {
   readonly fromOthers: LevelChange[];
 }
 
-/** Shares that an event set free, in the units of its date. */
+/** Shares that an event set free, in the units of the class on its date. */
 interface Released {
   readonly step: SecurityStep;
   readonly security: SecurityTimeline;
@@ -65,6 +65,8 @@ interface PoolReturn {
   readonly planId: string | undefined;
   readonly date: string;
   readonly units: Units;
+  /** The fewest that the record may mean: next to a certificate made ahead of a split, its units are not certain. */
+  readonly fewest: Units;
 }
 
 /** All securities made of the same granted shares. */
@@ -74,6 +76,10 @@ interface Lineage {
   readonly planId: string | undefined;
   /** The certificate they all come from, when it holds shares of several plans. Its grants are counted elsewhere. */
   readonly mixture: SecurityTimeline | undefined;
+  /**
+   * All splits of the class. Quantities of a certificate made ahead of a split are kept in the units of the class on
+   * their date, so that these splits scale them like the others.
+   */
   readonly splits: ClassSplits;
   /** In date order, like the returns and the grants. */
   readonly released: readonly Released[];
@@ -167,9 +173,11 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
     const released: Released[] = [];
     const returns: PoolReturn[] = [];
     const paidOut: Dated[] = [];
+    const splitsOfAny = [...new Set(securities.map(({ splits }) => splits))];
     let [delivers, converts, isUncertain] = [mixture !== undefined, false, false];
     for (const security of securities) {
-      isUncertain ||= security.issued === undefined || security.splits.hasUnreadable;
+      const { splits } = security;
+      isUncertain ||= security.issued === undefined || splits.hasUnreadable;
       for (const step of security.steps) {
         const { action, record, quantity } = step.event;
         if (action === 'exercise' || action === 'release') delivers = true;
@@ -179,14 +187,23 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         if (action === 'return_to_pool') {
           const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
           if (units === undefined) isUncertain = true;
-          else if (units > 0n)
-            returns.push({ record, securityId: security.securityId, planId, date: step.date, units });
+          else if (units > 0n) {
+            returns.push({
+              record,
+              securityId: security.securityId,
+              planId,
+              date: step.date,
+              units: splits.inUnitsOf(step.date, units),
+              fewest: smallest([units, ...splitsOfAny.map((other) => other.inUnitsOf(step.date, units))]),
+            });
+          }
           continue;
         }
         if (action !== 'cancellation' && action !== 'repurchase' && action !== 'retraction') continue;
         const units = action === 'retraction' ? (step.before?.[0]?.units ?? undefined) : quantity?.units;
         if (units === undefined) isUncertain = true;
-        else if (units > 0n) released.push({ step, security, date: step.date, units });
+        else if (units > 0n)
+          released.push({ step, security, date: step.date, units: splits.inUnitsOf(step.date, units) });
       }
     }
     const mix = mixes.find(securities[0]?.securityId ?? '');
@@ -203,10 +220,10 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
       delivers,
       converts,
       granted: securities
-        .flatMap(({ securityId, issued, issuedOn }): Dated[] =>
+        .flatMap(({ securityId, issued, issuedOn, splits }): Dated[] =>
           issued === undefined || issued.units < 0n || derived.has(securityId)
             ? []
-            : [{ date: issuedOn, units: issued.units }]
+            : [{ date: issuedOn, units: splits.inUnitsOf(issuedOn, issued.units) }]
         )
         .concat(paidOut)
         .sort((a, b) => compareText(a.date, b.date)),
@@ -383,6 +400,9 @@ interface Tally {
 const readingsOf = ({ date, units }: Dated, splits: ClassSplits, end: string): Units[] =>
   splits.readingsBetween(exactly(units), date, end).map((reading) => reading.units);
 
+const leastOf = ({ date, fewest }: PoolReturn, splits: ClassSplits, end: string): Units =>
+  smallest(readingsOf({ date, units: fewest }, splits, end));
+
 function tallyOn(end: string, { securities, splits, ...lineage }: Lineage): Tally {
   const known = <T extends Dated>(entries: readonly T[]): T[] => entries.filter(({ date }) => date <= end);
   const [returns, released, granted] = [known(lineage.returns), known(lineage.released), known(lineage.granted)];
@@ -392,8 +412,8 @@ function tallyOn(end: string, { securities, splits, ...lineage }: Lineage): Tall
     returns,
     returned: totalOn(end, returns, splits),
     freed: totalOn(end, released, splits),
-    outstanding: sum(securities.map((security) => security.quantityOn(end) ?? 0n)),
-    least: sum(returns.map((entry) => smallest(readingsOf(entry, splits, end)))),
+    outstanding: sum(securities.map(({ splits: own, quantityOn }) => own.inUnitsOf(end, quantityOn(end) ?? 0n))),
+    least: sum(returns.map((entry) => leastOf(entry, splits, end))),
     most: mostOf(released),
     grantedAtMost: mostOf(granted),
     tolerance: toleranceOf({ splits, returns, released }),
@@ -407,7 +427,7 @@ function firstExcess(lineage: Lineage, end: string): Tally | undefined {
   let [grant, release] = [0, 0];
   for (const [index, entry] of returns.entries()) {
     const { date } = entry;
-    least += smallest(readingsOf(entry, splits, end));
+    least += leastOf(entry, splits, end);
     for (let next = granted[grant]; next !== undefined && next.date <= date; next = granted[grant]) {
       grantedAtMost += largest(readingsOf(next, splits, end));
       grant += 1;
@@ -467,8 +487,11 @@ function checkReturnDates(
  */
 function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book): Released[] {
   const { planId, securities, splits, returns, mixture } = lineage;
-  const granted: Dated[] =
-    mixture?.issued === undefined ? [] : [{ date: mixture.issuedOn, units: mixture.issued.units }];
+  const granted: Dated[] = [];
+  if (mixture?.issued !== undefined) {
+    const { issued, issuedOn, splits: own } = mixture;
+    granted.push({ date: issuedOn, units: own.inUnitsOf(issuedOn, issued.units) });
+  }
   for (const { securityId, issuance, issued, issuedOn, end } of securities) {
     const ownPlan = textOf(issuance.data, 'stock_plan_id');
     // Successors hold shares that were counted when they were granted, and a retracted grant never took effect.

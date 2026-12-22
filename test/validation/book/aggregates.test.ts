@@ -321,6 +321,74 @@ describe('stock plan pools', () => {
     expect(findings([...history, grant('p', { date: LATER, quantity: '202' })])).toEqual(['plan_over_reserved?']);
   });
 
+  describe('of plan stock that was reissued ahead of a split', () => {
+    const EARLY = '2021-01-05';
+    const SPLIT = '2021-02-01';
+    /** 1000 shares, whose new certificate `t` is in the units after the split from its first day. */
+    const history = (ratio: [string, string], quantity: string, more: OcfJson[]) =>
+      findings([
+        plan('1000'),
+        stock('s', { quantity: '1000', stock_plan_id: 'small' }),
+        stockSplit('split', ...ratio, { date: SPLIT }),
+        authorize('a', '20000000', { date: SPLIT }),
+        tx('TX_STOCK_REISSUANCE', 'e', {
+          security_id: 's',
+          resulting_security_ids: ['t'],
+          split_transaction_id: 'split',
+        }),
+        stock('t', { date: D, quantity, stock_plan_id: 'small' }),
+        ...more,
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+    const all = (quantity: string) => stockCancellation('x', 't', quantity, { date: EARLY });
+
+    it('take back after the split what was cancelled before it', () => {
+      const returned = (ratio: [string, string], quantity: string, sentBack: string) =>
+        history(ratio, quantity, [all(quantity), back('r', 't', sentBack, { date: LATER })]);
+      expect(returned(['1', '10'], '100', '100')).toEqual([]);
+      expect(returned(['1', '10'], '100', '103')).toEqual(['return_quantity_uncertain?']);
+      expect(returned(['2', '1'], '2000', '2000')).toEqual([]);
+      expect(returned(['2', '1'], '2000', '2003')).toEqual(['return_exceeds_released']);
+    });
+
+    it('count what returned before the split in its units', () => {
+      const granted = (ratio: [string, string], quantity: string, half: string, last: string) =>
+        history(ratio, quantity, [
+          stockCancellation('x', 't', half, { date: EARLY, balance_security_id: 'b' }),
+          stock('b', { date: EARLY, quantity: half, stock_plan_id: 'small' }),
+          back('r', 't', half, { date: EARLY }),
+          grant('p', { date: LATER, quantity: last }),
+        ]);
+      expect(granted(['1', '10'], '100', '50', '50')).toEqual([]);
+      expect(granted(['1', '10'], '100', '50', '52')).toEqual(['plan_over_reserved?']);
+      expect(granted(['2', '1'], '2000', '1000', '1000')).toEqual([]);
+      expect(granted(['2', '1'], '2000', '1000', '1002')).toEqual(['plan_over_reserved?']);
+    });
+
+    it('set free no more than the grant while some are outstanding', () => {
+      const returned = (quantity: string) =>
+        history(['2', '1'], '2000', [
+          stockCancellation('x', 't', '1000', { date: EARLY, balance_security_id: 'b' }),
+          stock('b', { date: EARLY, quantity: '1000', stock_plan_id: 'small' }),
+          back('r', 't', quantity, { date: EARLY }),
+        ]);
+      expect(returned('2000')).toEqual(['return_without_cancellation?']);
+      expect(returned('2500')).toEqual(['return_exceeds_released']);
+    });
+
+    it('may state a return before the split in the units of either certificate', () => {
+      const returned = (from: string, quantity: string) =>
+        history(['2', '1'], '2000', [all('2000'), back('r', from, quantity, { date: EARLY })]);
+      expect(returned('t', '2000')).toEqual([]);
+      expect(returned('s', '1000')).toEqual([]);
+      expect(returned('s', '2000')).toEqual(['return_quantity_uncertain?']);
+      expect(returned('s', '2005')).toEqual(['return_exceeds_released']);
+      const reversed = (quantity: string) =>
+        history(['1', '10'], '100', [all('100'), back('r', 't', quantity, { date: EARLY })]);
+      expect(reversed('1000')).toEqual(['return_quantity_uncertain?']);
+      expect(reversed('1003')).toEqual(['return_exceeds_released']);
+    });
+  });
+
   it('may be told of a cancellation in the units of either side of a split', () => {
     const history = (returned: string) =>
       findings([
