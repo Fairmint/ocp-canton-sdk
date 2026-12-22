@@ -35,6 +35,7 @@ import { getStockPlanPoolAdjustmentAsOcf } from '../functions/OpenCapTable/stock
 import { getValuationAsOcf } from '../functions/OpenCapTable/valuation';
 import { getVestingTermsAsOcf } from '../functions/OpenCapTable/vestingTerms';
 import { getWarrantIssuanceAsOcf } from '../functions/OpenCapTable/warrantIssuance';
+import { runBestEffort } from './bestEffort';
 import {
   analyzeContractReadFailure,
   contractReadFailureCode,
@@ -465,7 +466,7 @@ export interface OcfManifest {
 export interface ExtractCantonOcfOptions {
   /** Log progress to console. Default: false */
   verbose?: boolean;
-  /** Callback for logging (defaults to console.log when verbose) */
+  /** Callback for logging (defaults to console.log when verbose). An error in it is ignored. */
   logger?: (message: string) => void;
   /** Optional Canton read scope for issuer-visible child contracts */
   readAs?: string[];
@@ -486,12 +487,12 @@ export interface ExtractCantonOcfOptions {
   concurrency?: number;
   /** Stops the extraction, which then rejects with the signal's reason. */
   signal?: AbortSignal;
-  /** Called after each object is read or skipped. */
+  /** Called after each object is read or skipped. An error in it is ignored. */
   onProgress?: (progress: ExtractionProgress) => void;
   /**
    * How many reads in a row may fail for a network reason, each after its retry, before a partial extraction throws
-   * too. Default: 10. During an outage a "partial" manifest would hold almost nothing. With `failOnReadErrors` the first
-   * such failure throws anyway.
+   * too. Default: three times `concurrency`. During an outage a "partial" manifest would hold almost nothing, but a blip
+   * fails all the reads under way together. With `failOnReadErrors` the first such failure throws anyway.
    */
   maxConsecutiveNetworkFailures?: number;
 }
@@ -523,7 +524,8 @@ export interface OcfExtractionReport {
 }
 
 const DEFAULT_EXTRACTION_CONCURRENCY = 10;
-const DEFAULT_MAX_CONSECUTIVE_NETWORK_FAILURES = 10;
+/** The default stop threshold in rounds of parallel reads. */
+const NETWORK_FAILURE_ROUNDS = 3;
 const MAX_READ_ATTEMPTS = 2;
 const READ_RETRY_DELAY_MS = 2000;
 /** How many missing objects an error message names. */
@@ -743,11 +745,12 @@ export async function extractCantonOcfManifestWithReport(
   const { verbose = false, failOnReadErrors = true, readAs, signal, onProgress } = options;
   const concurrency = requirePositiveInteger(options.concurrency ?? DEFAULT_EXTRACTION_CONCURRENCY, 'concurrency');
   const maxConsecutiveNetworkFailures = requirePositiveInteger(
-    options.maxConsecutiveNetworkFailures ?? DEFAULT_MAX_CONSECUTIVE_NETWORK_FAILURES,
+    options.maxConsecutiveNetworkFailures ?? NETWORK_FAILURE_ROUNDS * concurrency,
     'maxConsecutiveNetworkFailures'
   );
   // eslint-disable-next-line no-console
-  const log = options.logger ?? (verbose ? (msg: string) => console.log(msg) : () => {});
+  const logger = options.logger ?? (verbose ? (msg: string) => console.log(msg) : () => {});
+  const log = (message: string): void => runBestEffort(() => logger(message));
   const readScope = ledgerReadScope({ readAs });
 
   // Fetch issuer — only if getCapTableState confirmed the contract is alive
@@ -816,7 +819,8 @@ export async function extractCantonOcfManifestWithReport(
 
     if (stopSignal.aborted) return;
     completed += 1;
-    onProgress?.({ completed, total });
+    const progress = { completed, total };
+    runBestEffort(() => onProgress?.(progress));
   });
 
   const skipped = skippedByPosition.filter((item) => item !== undefined);

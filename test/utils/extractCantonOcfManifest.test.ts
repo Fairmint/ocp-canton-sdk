@@ -668,6 +668,51 @@ describe('extractCantonOcfManifest', () => {
       expect(getStakeholderAsOcf).toHaveBeenCalledTimes(8);
     });
 
+    it('survives a blip that fails every read under way, at the default concurrency', async () => {
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        if (contractId < 'cid-10') throw new Error('HTTP 503: upstream unavailable');
+        return readStakeholder(contractId);
+      });
+
+      const { manifest, skipped } = await extractCantonOcfManifestWithReport(mockClient, stateWithStakeholders(20), {
+        failOnReadErrors: false,
+      });
+
+      expect(manifest.stakeholders.map(({ id }) => id)).toEqual(stakeholderIds(20).slice(10));
+      expect(skipped.map(({ objectId }) => objectId)).toEqual(stakeholderIds(10));
+    });
+
+    it('stops a partial extraction by default when three rounds of reads fail', async () => {
+      getStakeholderAsOcf.mockRejectedValue(new Error('HTTP 503: upstream unavailable'));
+
+      await expect(
+        extractCantonOcfManifest(mockClient, stateWithStakeholders(20), { failOnReadErrors: false, concurrency: 2 })
+      ).rejects.toMatchObject({ message: expect.stringMatching(/^Stopped after 6 reads in a row failed\./) });
+    }, 15_000);
+
+    it.each<[string, () => unknown]>([
+      [
+        'throw',
+        () => {
+          throw new Error('The stream is closed');
+        },
+      ],
+      ['reject', async () => Promise.reject(new Error('The stream is closed'))],
+    ])('ignores progress and log hooks that %s', async (_case, hook) => {
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        if (contractId === 'cid-01') throw new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND');
+        return readStakeholder(contractId);
+      });
+
+      const manifest = await extractCantonOcfManifest(mockClient, stateWithStakeholders(3), {
+        failOnReadErrors: false,
+        logger: hook,
+        onProgress: hook,
+      });
+
+      expect(manifest.stakeholders).toHaveLength(2);
+    });
+
     it.each<[string, () => unknown, string[]]>([
       ['a successful read', () => readStakeholder('cid-01'), ['network', 'network']],
       [
