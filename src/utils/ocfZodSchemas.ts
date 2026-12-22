@@ -13,7 +13,7 @@ import {
 import { assertSafeOcfJson } from './ocfJsonValidation';
 import { normalizeOcfData } from './planSecurityAliases';
 import { omitUndefinedProperties } from './safeJson';
-import { normalizeZeroUuidSentinels } from './zeroUuidNormalization';
+import { normalizeZeroUuidReferences, ZERO_UUID } from './zeroUuidNormalization';
 
 const ENTITY_OBJECT_TYPE_MAP = Object.fromEntries(
   Object.entries(OCF_OBJECT_TYPE_TO_ENTITY_TYPE).map(([objectType, entityType]) => [entityType, objectType])
@@ -360,11 +360,51 @@ function parseWithOcfSchema(input: Record<string, unknown>, objectType: string):
   }
 }
 
+/** Top-level fields that identify an object or point at a required one. */
+const REQUIRED_REFERENCE_FIELDS = [
+  'id',
+  'issuer_id',
+  'security_id',
+  'stakeholder_id',
+  'stock_class_id',
+  'stock_plan_id',
+  'vesting_condition_id',
+  'resulting_security_id',
+  'issuance_ids',
+  'resulting_security_ids',
+  'security_ids',
+  'stock_class_ids',
+] as const;
+
+/** The issuances on which `stock_class_id` is optional, so the all-zero UUID there is kept as an ordinary string. */
+const OPTIONAL_STOCK_CLASS_TYPES: ReadonlySet<unknown> = new Set([
+  'TX_EQUITY_COMPENSATION_ISSUANCE',
+  'TX_PLAN_SECURITY_ISSUANCE',
+]);
+
+/**
+ * Path of the first required id or reference that holds the all-zero UUID, or `undefined`. Such a value is a
+ * database placeholder for data the source never filled in. Call it after {@link normalizeZeroUuidReferences}.
+ */
+function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefined {
+  for (const field of REQUIRED_REFERENCE_FIELDS) {
+    if (field === 'stock_class_id' && OPTIONAL_STOCK_CLASS_TYPES.has(data.object_type)) continue;
+    const value = data[field];
+    if (value === ZERO_UUID) return field;
+    if (Array.isArray(value)) {
+      const index = value.indexOf(ZERO_UUID);
+      if (index >= 0) return `${field}.${index}`;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Parse and validate an arbitrary OCF JSON object.
  *
- * Exact all-zero UUID database sentinels are normalized to absence before
- * validation. The declared source shape is then validated before other
+ * The all-zero UUID some databases write for an absent optional reference is
+ * dropped before validation (see {@link normalizeZeroUuidReferences}); in an id
+ * or a required reference it is refused. The declared source shape is then validated before other
  * schema-supported aliases are normalized to the SDK's canonical forms. An
  * object property set to `undefined` is treated as absent, as it serializes.
  */
@@ -378,7 +418,7 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
     });
   }
 
-  const normalizedInput = normalizeZeroUuidSentinels(omitUndefinedProperties(input));
+  const normalizedInput = normalizeZeroUuidReferences(omitUndefinedProperties(input));
   const declaredObjectType = normalizedInput.object_type;
   if (typeof declaredObjectType !== 'string' || declaredObjectType.length === 0) {
     throw new OcpValidationError('object_type', 'Required field is missing or invalid', {
@@ -386,6 +426,15 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
       expectedType: 'string',
       receivedValue: declaredObjectType,
     });
+  }
+
+  const placeholderPath = findZeroUuidPlaceholder(normalizedInput);
+  if (placeholderPath !== undefined) {
+    throw new OcpValidationError(
+      placeholderPath,
+      'The all-zero UUID is a placeholder, not an identifier; give the real one',
+      { code: OcpErrorCodes.INVALID_FORMAT, expectedType: 'identifier', receivedValue: ZERO_UUID }
+    );
   }
 
   const source = parseWithOcfSchema(normalizedInput, declaredObjectType);

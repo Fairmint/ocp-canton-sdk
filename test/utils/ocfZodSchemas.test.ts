@@ -91,15 +91,36 @@ describe('ocfZodSchemas', () => {
     expect(parsed).not.toHaveProperty('vesting_terms_id');
   });
 
-  it('rejects a required id containing the zero-UUID sentinel as missing', () => {
+  it('rejects an id holding the all-zero UUID as a placeholder', () => {
     const fixture = stripSourceMetadata(loadProductionFixture<Record<string, unknown>>('stakeholder', 'individual'));
     const error = captureValidationError(() => parseOcfObject({ ...fixture, id: ZERO_UUID }));
 
     expect(error.fieldPath).toBe('id');
-    expect(error.message).toContain('required');
+    expect(error.message).toContain('placeholder');
   });
 
-  it('preserves zero-UUID array positions so schema validation rejects the entry', () => {
+  it('names the required reference that holds the all-zero UUID', () => {
+    const fixture = stripSourceMetadata(
+      loadProductionFixture<Record<string, unknown>>('stockIssuance', 'with-vesting')
+    );
+    const error = captureValidationError(() => parseOcfObject({ ...fixture, stakeholder_id: ZERO_UUID }));
+
+    expect(error.fieldPath).toBe('stakeholder_id');
+    expect(error.message).toContain('placeholder');
+  });
+
+  it('keeps the all-zero UUID in every field that is not a reference', () => {
+    const fixture = stripSourceMetadata(
+      loadProductionFixture<Record<string, unknown>>('stockIssuance', 'with-vesting')
+    );
+
+    expect(parseOcfObject({ ...fixture, consideration_text: ZERO_UUID, comments: [ZERO_UUID] })).toMatchObject({
+      consideration_text: ZERO_UUID,
+      comments: [ZERO_UUID],
+    });
+  });
+
+  it('rejects the all-zero UUID inside a list of required references', () => {
     const error = captureValidationError(() =>
       parseOcfObject({
         object_type: 'FINANCING',
@@ -111,7 +132,7 @@ describe('ocfZodSchemas', () => {
     );
 
     expect(error.fieldPath).toBe('issuance_ids.0');
-    expect(error.message).toContain('must be string');
+    expect(error.message).toContain('placeholder');
   });
 
   it('rejects unknown fields with strict validation', () => {

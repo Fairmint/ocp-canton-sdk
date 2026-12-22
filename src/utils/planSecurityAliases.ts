@@ -1,6 +1,6 @@
 import type { CompensationType } from '../types/native';
 import { normalizeNumericString } from './typeConversions';
-import { normalizeZeroUuidSentinels } from './zeroUuidNormalization';
+import { normalizeZeroUuidReferences } from './zeroUuidNormalization';
 
 /**
  * Plan Security to Equity Compensation alias mappings.
@@ -693,7 +693,7 @@ export function deepNormalizeNumericStrings(value: unknown): unknown {
  *
  * This function applies normalizations to ensure semantically equivalent data compares as equal,
  * including:
- * - Treating exact all-zero UUID sentinel properties as absent
+ * - Treating the all-zero UUID in known optional references as absent (see normalizeZeroUuidReferences)
  * - Converting PlanSecurity object_type to the EquityCompensation equivalent
  * - Normalizing quantity_source based on quantity presence (see normalizeQuantitySource)
  * - Stripping Document fields that the DAML contract does not model (e.g. `date`)
@@ -732,7 +732,7 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   if (prototype !== Object.prototype && prototype !== null) {
     throw new Error('Invalid OCF data: expected a plain object');
   }
-  const input = normalizeZeroUuidSentinels(data as Record<string, unknown>);
+  const input = normalizeZeroUuidReferences(data as Record<string, unknown>);
   // First normalize quantity_source for consistent comparison
   let result: Record<string, unknown> = normalizeQuantitySource(input);
 

@@ -1,5 +1,6 @@
 /** Schema-valid OCF spellings must survive write, read back, and the replication comparison. */
 
+import { ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
 import { expectConvergentRoundTrip, writeToLedgerData } from '../utils/ledgerRoundTrip';
 
 const stockIssuance = {
@@ -23,5 +24,19 @@ describe('ledger round trip', () => {
 
     expect(readBack).not.toHaveProperty('consideration_text');
     expect(writeToLedgerData('stockIssuance', source)).toEqual(writeToLedgerData('stockIssuance', stockIssuance));
+  });
+
+  test('the all-zero UUID is dropped only from the optional references that hold it as a placeholder', () => {
+    const readBack = expectConvergentRoundTrip('stockIssuance', {
+      ...stockIssuance,
+      vesting_terms_id: ZERO_UUID,
+      stock_plan_id: ZERO_UUID,
+      consideration_text: ZERO_UUID,
+      comments: [ZERO_UUID],
+    });
+
+    expect(readBack).toMatchObject({ consideration_text: ZERO_UUID, comments: [ZERO_UUID] });
+    expect(readBack).not.toHaveProperty('vesting_terms_id');
+    expect(readBack).not.toHaveProperty('stock_plan_id');
   });
 });
