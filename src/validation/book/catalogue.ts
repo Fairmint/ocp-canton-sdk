@@ -84,7 +84,11 @@ export const OCF_BOOK_RULES = {
     'prose',
     'A vesting event or acceleration is dated before the issuance of its security.'
   ),
-  output_before_event: error('prose', 'A resulting or balance security is dated before the event that creates it.'),
+  output_before_source: error(
+    'prose',
+    'A resulting or balance security is dated before the event that creates it, and before any of its sources existed.'
+  ),
+  output_before_event: warning('prose', 'A resulting or balance security is dated before the event that creates it.'),
   output_after_event: warning('prose', 'A resulting or balance security is dated after the event that creates it.'),
   release_settlement_before_release: warning('prose', 'A release settles before its own date.'),
   adjustment_before_definition: warning('prose', 'A class or plan changes before its board approval date.'),

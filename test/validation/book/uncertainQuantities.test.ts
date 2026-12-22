@@ -443,6 +443,58 @@ describe('performance units after a release', () => {
   });
 });
 
+describe('a certificate that is dated before its event', () => {
+  const EARLY = 'output_before_event?';
+  const sold = (quantity: string, ratio: number, taken: string, results: string[] = [quantity]) =>
+    findings([
+      stock('s', { quantity: '105' }),
+      ...split(ratio, '2020-12-31'),
+      stockTransfer(
+        'x',
+        's',
+        taken,
+        results.map((_, index) => `t${index}`)
+      ),
+      ...results.map((held, index) =>
+        stock(`t${index}`, { date: '2020-12-30', quantity: held, stakeholder_id: 'bob' })
+      ),
+    ]);
+
+  it('is suspicious, but not an error', () => {
+    expect(
+      findings([
+        stock('s'),
+        stockTransfer('x', 's', '100', ['t']),
+        stock('t', { date: '2020-12-30', stakeholder_id: 'bob' }),
+      ])
+    ).toEqual([EARLY]);
+  });
+
+  it('may keep the date of the first of its sources, but be no older', () => {
+    const joined = (date: string) =>
+      findings([
+        stock('a'),
+        stock('b', { date: '2020-06-01' }),
+        consolidation(['a', 'b'], 'm', D),
+        stock('m', { date, quantity: '200' }),
+      ]);
+    expect(joined('2020-01-01')).toEqual([EARLY]);
+    expect(joined('2019-12-31')).toEqual(['output_before_source']);
+  });
+
+  it('may be in the units from before a split in between', () => {
+    expect(sold('1050', 10, '1050')).toEqual([EARLY]);
+    expect(sold('105', 10, '1050')).toEqual(['split_units_ambiguous?', EARLY]);
+    expect(sold('', 10, '1050', ['100', '5'])).toEqual(['split_units_ambiguous?', EARLY]);
+    for (const wrong of ['104', '106', '10500']) expect(sold(wrong, 10, '1050')).toEqual(['transfer_results', EARLY]);
+  });
+
+  it('may have had a fraction that the split dropped', () => {
+    expect(sold('105', 0.1, '10')).toEqual(['split_rounding?', 'split_units_ambiguous?', EARLY]);
+    expect(sold('111', 0.1, '10')).toEqual(['transfer_results', 'split_rounding?', EARLY]);
+  });
+});
+
 describe('results that are dated after their event', () => {
   const sp = split(10, '2021-01-10');
   const reissued = (results: Array<[quantity: string, date: string]>) =>

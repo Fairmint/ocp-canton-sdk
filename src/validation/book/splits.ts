@@ -107,13 +107,35 @@ export class ClassSplits {
     return carried;
   }
 
+  /** The quantity before the splits numbered `to` up to `from` that {@link carry} makes into this one. */
+  private carryBack({ units, tolerance }: RoundedUnits, from: number, to: number): RoundedUnits {
+    let carried = { units, tolerance };
+    for (let index = from - 1; index >= to; index -= 1) {
+      const split = this.splits[index];
+      if (split === undefined) continue;
+      const { numerator, denominator } = split;
+      // The split may have dropped up to a share of the new kind.
+      const dropped = numerator % denominator === 0n ? 0n : ONE;
+      carried = {
+        units: scaleUnits(carried.units, denominator, numerator),
+        tolerance: scaleUnits(carried.tolerance + dropped, denominator, numerator),
+      };
+    }
+    return carried;
+  }
+
   /**
    * How a record of another day may state a quantity that is in the units after the first `from` splits: in the units
    * of its own day, in those from before a split of that day, or with the number simply repeated. The first is that of
-   * the units rule. Every check of what an event creates reads the quantity through this.
+   * the units rule, or for an earlier day the repeated number. Every check of what an event creates reads the quantity
+   * through this.
    */
   readingsOn(date: string, quantity: RoundedUnits, from: number): [RoundedUnits, ...RoundedUnits[]] {
-    const ends = new Set([this.countThrough(date), this.countBefore(date), from]);
+    const [through, before] = [this.countThrough(date), this.countBefore(date)];
+    if (through < from) {
+      return [quantity, ...[...new Set([through, before])].map((end) => this.carryBack(quantity, from, end))];
+    }
+    const ends = new Set([through, before, from]);
     const [first, ...others] = [...ends].filter((end) => end >= from).map((end) => this.carry(quantity, from, end));
     return first === undefined ? [quantity] : [first, ...others];
   }

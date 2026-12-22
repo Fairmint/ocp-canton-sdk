@@ -402,6 +402,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: '2020-12-31' })]
   ),
+  output_before_source: book(
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
+    [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: '2019-12-31' })]
+  ),
   output_after_event: book(
     // Released shares may arrive up to the settlement date.
     [

@@ -80,10 +80,21 @@ function checkOutputDates(book: Book, report: Reporter): void {
         details: { outputs: wrong },
       });
     };
+    // A certificate may be made out some days before its event is recorded, but not before there was anything to turn
+    // into it. A security of several sources may keep the date of the first.
+    const sourceDates = sourceIds.map((id) => book.securities.get(id)?.issuance.date);
+    const isBeforeSources = (issuedOn: string): boolean =>
+      sourceDates.length > 0 && sourceDates.every((sourceDate) => sourceDate !== undefined && issuedOn < sourceDate);
+    const early = outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn < earliest);
+    reportOutputs(
+      'output_before_source',
+      'earlier, before its source was issued',
+      early.filter(({ issuedOn = '' }) => isBeforeSources(issuedOn))
+    );
     reportOutputs(
       'output_before_event',
       'earlier',
-      outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn < earliest)
+      early.filter(({ issuedOn = '' }) => !isBeforeSources(issuedOn))
     );
     reportOutputs(
       'output_after_event',
