@@ -8,189 +8,138 @@ export interface VestingGraphIssue {
   readonly context: Readonly<Record<string, string | number>>;
 }
 
-function getArrayItem<T>(values: readonly T[], index: number): T | undefined {
-  return index >= 0 && index < values.length ? values[index] : undefined;
+/** One reference between conditions, followed from the condition that must be met first to the one that waits on it. */
+interface VestingGraphEdge {
+  readonly targetId: string;
+  readonly fieldPath: string;
+  /** The condition whose field holds the reference, and the id that field names. */
+  readonly referencingId: string;
+  readonly referencedId: string;
 }
 
 /**
- * Find the first integrity error in an otherwise shape-valid vesting graph.
+ * Find every integrity error in an otherwise shape-valid vesting graph, in a stable order: repeated IDs, then broken
+ * references by condition, then the edges that close a cycle.
  *
- * OCF models `next_condition_ids` as directed graph edges and requires condition
- * IDs to identify nodes within the containing VestingTerms object. Its vesting
- * explainer specifies that these graphs are acyclic and that relative triggers
- * refer to a prior condition that has already been met. A relative target must
- * therefore be a strict ancestor in the `next_condition_ids` DAG.
+ * OCF models `next_condition_ids` as directed graph edges and requires condition IDs to identify nodes within the
+ * containing VestingTerms object. The rules are the ones the v34 contract enforces: unique IDs, references to
+ * conditions that exist, no relative trigger on itself, and no cycle once each relative trigger is an edge from its
+ * target. The OCF explainer adds that a relative target "has already been met", but neither the schema nor the contract
+ * says so, and a schedule may run from a condition on another branch, so such a target is accepted.
  */
-export function findVestingGraphIssue(conditions: readonly VestingCondition[]): VestingGraphIssue | undefined {
-  const conditionEntries = new Map<string, { readonly condition: VestingCondition; readonly index: number }>();
+function findVestingGraphIssues(conditions: readonly VestingCondition[]): VestingGraphIssue[] {
+  const issues: VestingGraphIssue[] = [];
+  const firstIndexById = new Map<string, number>();
 
   for (const [index, condition] of conditions.entries()) {
-    const firstEntry = conditionEntries.get(condition.id);
-    if (firstEntry !== undefined) {
-      return {
-        fieldPath: `vestingTerms.vesting_conditions[${index}].id`,
-        message: 'Vesting condition IDs must be unique within vesting terms',
-        expectedType: 'unique vesting condition ID',
-        receivedValue: condition.id,
-        context: { firstIndex: firstEntry.index },
-      };
+    const firstIndex = firstIndexById.get(condition.id);
+    if (firstIndex === undefined) {
+      firstIndexById.set(condition.id, index);
+      continue;
     }
-    conditionEntries.set(condition.id, { condition, index });
+    issues.push({
+      fieldPath: `vestingTerms.vesting_conditions[${index}].id`,
+      message: 'Vesting condition IDs must be unique within vesting terms',
+      expectedType: 'unique vesting condition ID',
+      receivedValue: condition.id,
+      context: { firstIndex },
+    });
   }
 
+  const edgesBySource = new Map<string, VestingGraphEdge[]>([...firstIndexById.keys()].map((id) => [id, []]));
+
   for (const [conditionIndex, condition] of conditions.entries()) {
+    const conditionPath = `vestingTerms.vesting_conditions[${conditionIndex}]`;
     for (const [nextIndex, nextConditionId] of condition.next_condition_ids.entries()) {
-      if (!conditionEntries.has(nextConditionId)) {
-        return {
-          fieldPath: `vestingTerms.vesting_conditions[${conditionIndex}].next_condition_ids[${nextIndex}]`,
+      const fieldPath = `${conditionPath}.next_condition_ids[${nextIndex}]`;
+      if (!firstIndexById.has(nextConditionId)) {
+        issues.push({
+          fieldPath,
           message: 'next_condition_ids must reference a condition in the same vesting terms',
           expectedType: 'existing vesting condition ID',
           receivedValue: nextConditionId,
           context: { conditionId: condition.id },
-        };
+        });
+        continue;
       }
+      edgesBySource.get(condition.id)?.push({
+        targetId: nextConditionId,
+        fieldPath,
+        referencingId: condition.id,
+        referencedId: nextConditionId,
+      });
     }
 
-    if (
-      condition.trigger.type === 'VESTING_SCHEDULE_RELATIVE' &&
-      condition.trigger.relative_to_condition_id === condition.id
-    ) {
-      return {
-        fieldPath: `vestingTerms.vesting_conditions[${conditionIndex}].trigger.relative_to_condition_id`,
+    if (condition.trigger.type !== 'VESTING_SCHEDULE_RELATIVE') continue;
+    const targetConditionId = condition.trigger.relative_to_condition_id;
+    const fieldPath = `${conditionPath}.trigger.relative_to_condition_id`;
+    if (targetConditionId === condition.id) {
+      issues.push({
+        fieldPath,
         message: 'relative_to_condition_id must reference a different condition in the same vesting terms',
         expectedType: 'existing vesting condition ID different from the current condition',
-        receivedValue: condition.trigger.relative_to_condition_id,
-        context: {
-          conditionId: condition.id,
-          targetConditionId: condition.trigger.relative_to_condition_id,
-          referenceRelation: 'self',
-        },
-      };
+        receivedValue: targetConditionId,
+        context: { conditionId: condition.id, targetConditionId, referenceRelation: 'self' },
+      });
+      continue;
     }
-
-    if (
-      condition.trigger.type === 'VESTING_SCHEDULE_RELATIVE' &&
-      !conditionEntries.has(condition.trigger.relative_to_condition_id)
-    ) {
-      return {
-        fieldPath: `vestingTerms.vesting_conditions[${conditionIndex}].trigger.relative_to_condition_id`,
+    if (!firstIndexById.has(targetConditionId)) {
+      issues.push({
+        fieldPath,
         message: 'relative_to_condition_id must reference a condition in the same vesting terms',
         expectedType: 'existing vesting condition ID',
-        receivedValue: condition.trigger.relative_to_condition_id,
-        context: {
-          conditionId: condition.id,
-          targetConditionId: condition.trigger.relative_to_condition_id,
-          referenceRelation: 'dangling',
-        },
-      };
+        receivedValue: targetConditionId,
+        context: { conditionId: condition.id, targetConditionId, referenceRelation: 'dangling' },
+      });
+      continue;
     }
+    edgesBySource.get(targetConditionId)?.push({
+      targetId: condition.id,
+      fieldPath,
+      referencingId: condition.id,
+      referencedId: targetConditionId,
+    });
   }
 
   // Iterative depth-first traversal avoids recursive stack growth for large but
   // otherwise JSON-safe condition arrays. A gray-to-gray edge is a cycle.
   const state = new Map<string, 'visiting' | 'visited'>();
-  for (const condition of conditions) {
-    if (state.has(condition.id)) continue;
-    state.set(condition.id, 'visiting');
-    const stack: Array<{ conditionId: string; nextIndex: number }> = [{ conditionId: condition.id, nextIndex: 0 }];
+  for (const rootId of edgesBySource.keys()) {
+    if (state.has(rootId)) continue;
+    state.set(rootId, 'visiting');
+    const stack = [{ conditionId: rootId, edges: (edgesBySource.get(rootId) ?? []).values() }];
 
     while (stack.length > 0) {
-      const frame = getArrayItem(stack, stack.length - 1);
+      const frame = stack[stack.length - 1];
       if (frame === undefined) break;
-      const currentEntry = conditionEntries.get(frame.conditionId);
-      if (currentEntry === undefined) break;
-      const { condition: current, index: conditionIndex } = currentEntry;
-
-      if (frame.nextIndex >= current.next_condition_ids.length) {
+      const next = frame.edges.next();
+      if (next.done === true) {
         state.set(frame.conditionId, 'visited');
         stack.pop();
         continue;
       }
 
-      const { nextIndex } = frame;
-      frame.nextIndex += 1;
-      const nextConditionId = getArrayItem(current.next_condition_ids, nextIndex);
-      if (nextConditionId === undefined) continue;
-      const nextState = state.get(nextConditionId);
-      if (nextState === 'visiting') {
-        return {
-          fieldPath: `vestingTerms.vesting_conditions[${conditionIndex}].next_condition_ids[${nextIndex}]`,
+      const edge = next.value;
+      const targetState = state.get(edge.targetId);
+      if (targetState === 'visiting') {
+        issues.push({
+          fieldPath: edge.fieldPath,
           message: 'Vesting condition graph must be acyclic',
           expectedType: 'edge to a condition outside the active traversal path',
-          receivedValue: nextConditionId,
-          context: { conditionId: current.id, targetConditionId: nextConditionId },
-        };
+          receivedValue: edge.referencedId,
+          context: { conditionId: edge.referencingId, targetConditionId: edge.referencedId },
+        });
+      } else if (targetState === undefined) {
+        state.set(edge.targetId, 'visiting');
+        stack.push({ conditionId: edge.targetId, edges: (edgesBySource.get(edge.targetId) ?? []).values() });
       }
-      if (nextState === undefined) {
-        state.set(nextConditionId, 'visiting');
-        stack.push({ conditionId: nextConditionId, nextIndex: 0 });
-      }
     }
   }
 
-  const predecessors = new Map<string, string[]>();
-  for (const condition of conditions) {
-    predecessors.set(condition.id, []);
-  }
-  for (const condition of conditions) {
-    for (const nextConditionId of condition.next_condition_ids) {
-      predecessors.get(nextConditionId)?.push(condition.id);
-    }
-  }
+  return issues;
+}
 
-  const isStrictAncestor = (ancestorId: string, conditionId: string): boolean => {
-    const visited = new Set<string>();
-    const pending = [...(predecessors.get(conditionId) ?? [])];
-    while (pending.length > 0) {
-      const predecessorId = pending.pop();
-      if (predecessorId === undefined || visited.has(predecessorId)) continue;
-      if (predecessorId === ancestorId) return true;
-      visited.add(predecessorId);
-      pending.push(...(predecessors.get(predecessorId) ?? []));
-    }
-    return false;
-  };
-
-  const shareStrictAncestor = (leftConditionId: string, rightConditionId: string): boolean => {
-    const leftAncestors = new Set<string>();
-    const leftPending = [...(predecessors.get(leftConditionId) ?? [])];
-    while (leftPending.length > 0) {
-      const predecessorId = leftPending.pop();
-      if (predecessorId === undefined || leftAncestors.has(predecessorId)) continue;
-      leftAncestors.add(predecessorId);
-      leftPending.push(...(predecessors.get(predecessorId) ?? []));
-    }
-
-    const rightVisited = new Set<string>();
-    const rightPending = [...(predecessors.get(rightConditionId) ?? [])];
-    while (rightPending.length > 0) {
-      const predecessorId = rightPending.pop();
-      if (predecessorId === undefined || rightVisited.has(predecessorId)) continue;
-      if (leftAncestors.has(predecessorId)) return true;
-      rightVisited.add(predecessorId);
-      rightPending.push(...(predecessors.get(predecessorId) ?? []));
-    }
-    return false;
-  };
-
-  for (const [conditionIndex, condition] of conditions.entries()) {
-    if (condition.trigger.type !== 'VESTING_SCHEDULE_RELATIVE') continue;
-    const targetConditionId = condition.trigger.relative_to_condition_id;
-    if (isStrictAncestor(targetConditionId, condition.id)) continue;
-
-    const relation = isStrictAncestor(condition.id, targetConditionId)
-      ? 'descendant'
-      : shareStrictAncestor(condition.id, targetConditionId)
-        ? 'sibling'
-        : 'unreachable';
-    return {
-      fieldPath: `vestingTerms.vesting_conditions[${conditionIndex}].trigger.relative_to_condition_id`,
-      message: 'relative_to_condition_id must reference a strict ancestor that has already been met',
-      expectedType: 'strict ancestor vesting condition ID',
-      receivedValue: targetConditionId,
-      context: { conditionId: condition.id, targetConditionId, referenceRelation: relation },
-    };
-  }
-
-  return undefined;
+/** The first of {@link findVestingGraphIssues}, for a reader or writer that stops at one error. */
+export function findVestingGraphIssue(conditions: readonly VestingCondition[]): VestingGraphIssue | undefined {
+  return findVestingGraphIssues(conditions)[0];
 }
