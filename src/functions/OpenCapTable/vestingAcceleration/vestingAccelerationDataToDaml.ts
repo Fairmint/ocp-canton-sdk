@@ -24,7 +24,7 @@ export function vestingAccelerationDataToDaml(d: OcfVestingAcceleration): Record
     id: d.id,
     date: dateStringToDAMLTime(d.date, 'vestingAcceleration.date'),
     security_id: d.security_id,
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'vestingAcceleration.quantity'),
     reason_text: d.reason_text,
     comments: cleanComments(d.comments),
   };

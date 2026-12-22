@@ -24,7 +24,7 @@ export function equityCompensationRepricingDataToDaml(d: OcfEquityCompensationRe
     id: d.id,
     date: dateStringToDAMLTime(d.date, 'equityCompensationRepricing.date'),
     security_id: d.security_id,
-    new_exercise_price: monetaryToDaml(d.new_exercise_price),
+    new_exercise_price: monetaryToDaml(d.new_exercise_price, 'equityCompensationRepricing.new_exercise_price'),
     comments: cleanComments(d.comments),
   };
 }

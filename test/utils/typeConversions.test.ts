@@ -6,10 +6,40 @@ import {
   ensureArray,
   monetaryToDaml,
   normalizeNumericString,
+  normalizePercentageString,
   parseDamlMap,
 } from '../../src/utils/typeConversions';
 
+describe('normalizePercentageString', () => {
+  it.each([
+    ['.2', '0.2'],
+    ['.0500', '0.05'],
+    ['0', '0'],
+    ['1.00', '1'],
+  ])('normalizes %s to %s', (value, expected) => {
+    expect(normalizePercentageString(value)).toBe(expected);
+  });
+
+  it('refuses the empty string, naming the field', () => {
+    expect(() => normalizePercentageString('', 'warrantIssuance.discount')).toThrow(
+      expect.objectContaining({
+        name: 'OcpValidationError',
+        fieldPath: 'warrantIssuance.discount',
+        message: expect.stringContaining('empty OCF Percentage') as unknown,
+      })
+    );
+  });
+});
+
 describe('normalizeNumericString', () => {
+  it('drops a leading plus sign and redundant leading zeros', () => {
+    expect(normalizeNumericString('+100')).toBe('100');
+    expect(normalizeNumericString('+0.50')).toBe('0.5');
+    expect(normalizeNumericString('007')).toBe('7');
+    expect(normalizeNumericString('-01.50')).toBe('-1.5');
+    expect(normalizeNumericString(`${'0'.repeat(300)}1`)).toBe('1');
+  });
+
   describe('valid inputs', () => {
     test('handles integers without decimal point', () => {
       expect(normalizeNumericString('5000000')).toBe('5000000');

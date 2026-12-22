@@ -20,7 +20,7 @@ export function convertibleTransferDataToDaml(d: OcfConvertibleTransfer): Record
     id: d.id,
     date: dateStringToDAMLTime(d.date, 'convertibleTransfer.date'),
     security_id: d.security_id,
-    amount: monetaryToDaml(d.amount),
+    amount: monetaryToDaml(d.amount, 'convertibleTransfer.amount'),
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
     consideration_text: optionalString(d.consideration_text),

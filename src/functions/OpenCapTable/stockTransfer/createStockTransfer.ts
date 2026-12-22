@@ -20,7 +20,7 @@ export function stockTransferDataToDaml(d: OcfStockTransfer): Record<string, unk
     id: d.id,
     security_id: d.security_id,
     date: dateStringToDAMLTime(d.date, 'stockTransfer.date'),
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'stockTransfer.quantity'),
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
     consideration_text: optionalString(d.consideration_text),

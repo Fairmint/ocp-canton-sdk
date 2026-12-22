@@ -7,7 +7,7 @@
 
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../errors';
 import type { Address, AddressType, ConversionTriggerType, Monetary } from '../types/native';
-import { canonicalizeOcfNumeric10 } from './numeric10';
+import { canonicalizeOcfNumeric10, stripLeadingIntegerZeros } from './numeric10';
 
 // Public conversion helpers use stable structural wire shapes. Generated DAML
 // package declarations stay private to the ledger implementation boundary.
@@ -153,7 +153,7 @@ export function nullableDamlTimeToDateString(value: unknown, fieldPath: string):
 /**
  * Normalize a numeric string by removing trailing zeros after the decimal point. DAML returns numbers like
  * "5000000.0000000000" but OCF expects "5000000". Also handles removing the decimal point if all fractional digits are
- * zeros.
+ * zeros, and drops a leading '+' and redundant leading zeros, which OCF Numeric allows and which carry no information.
  *
  * @throws OcpValidationError if the string contains scientific notation (e.g., "1.5e10") or is not a valid numeric string
  */
@@ -174,8 +174,8 @@ export function normalizeNumericString(value: string | number, fieldPath = 'nume
     });
   }
 
-  // Validate: must be a valid numeric string (optional minus, digits, optional decimal and more digits)
-  if (!/^-?\d+(\.\d+)?$/.test(value)) {
+  // Validate: must be a valid numeric string (optional sign, digits, optional decimal and more digits)
+  if (!/^[+-]?\d+(\.\d+)?$/.test(value)) {
     throw new OcpValidationError(fieldPath, `Invalid numeric string format`, {
       expectedType: 'string (decimal format)',
       receivedValue: value,
@@ -183,13 +183,15 @@ export function normalizeNumericString(value: string | number, fieldPath = 'nume
     });
   }
 
-  // If no decimal point, return as-is
-  if (!value.includes('.')) {
-    return value;
+  const canonical = stripLeadingIntegerZeros(value.startsWith('+') ? value.slice(1) : value);
+
+  // If no decimal point, there are no trailing zeros to remove
+  if (!canonical.includes('.')) {
+    return canonical;
   }
 
   // Remove trailing zeros after decimal point
-  const result = value.replace(/\.?0+$/, '');
+  const result = canonical.replace(/\.?0+$/, '');
 
   // If we ended up with just an empty string after the decimal, it means there was nothing before it
   // This shouldn't happen with valid numeric strings, but just in case:
@@ -198,6 +200,26 @@ export function normalizeNumericString(value: string | number, fieldPath = 'nume
   }
 
   return result;
+}
+
+/**
+ * Normalize an OCF Percentage (`^0?(\.[0-9]{1,10})?$|^1(\.0{1,10})?$`) for a DAML Decimal field.
+ *
+ * OCF makes the leading `0` optional (`".2"` is a valid Percentage), so a missing integer digit is restored. The empty
+ * string the OCF pattern also admits has no value to write, so it is refused rather than read as `"0"`.
+ *
+ * @throws OcpValidationError for the empty string, or a value that is not a decimal string
+ */
+export function normalizePercentageString(value: string | number, fieldPath = 'percentage'): string {
+  if (value === '') {
+    throw new OcpValidationError(fieldPath, 'An empty OCF Percentage has no numeric value; give one', {
+      expectedType: 'non-empty OCF Percentage string',
+      receivedValue: value,
+      code: OcpErrorCodes.INVALID_FORMAT,
+    });
+  }
+  const withIntegerDigit = typeof value === 'string' && value.startsWith('.') ? `0${value}` : value;
+  return normalizeNumericString(withIntegerDigit, fieldPath);
 }
 
 /**
@@ -509,7 +531,8 @@ export function ensureArray<T>(value: T[] | null | undefined): T[] {
 }
 
 /**
- * Filter out empty string entries from a comments array.
+ * Filter out empty string entries from a comments array: the v34 contract refuses `''`, and only that. A comment of
+ * spaces is stored as given.
  * Defensively handles null values that may appear at runtime despite TypeScript types.
  */
 export function cleanComments(comments?: Array<string | null>): string[] {
@@ -522,7 +545,7 @@ export function cleanComments(comments?: Array<string | null>): string[] {
       receivedValue: runtimeComments,
     });
   }
-  return runtimeComments.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  return runtimeComments.filter((c): c is string => typeof c === 'string' && c !== '');
 }
 
 // ===== Shared DAML-to-Native Transfer/Cancellation Helpers =====

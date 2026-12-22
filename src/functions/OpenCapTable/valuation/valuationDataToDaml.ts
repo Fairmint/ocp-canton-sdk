@@ -45,7 +45,7 @@ export function valuationDataToDaml(d: OcfValuation): Record<string, unknown> {
       d.stockholder_approval_date,
       'valuation.stockholder_approval_date'
     ),
-    price_per_share: monetaryToDaml(d.price_per_share),
+    price_per_share: monetaryToDaml(d.price_per_share, 'valuation.price_per_share'),
     effective_date: dateStringToDAMLTime(d.effective_date, 'valuation.effective_date'),
     valuation_type: damlValuationType,
     comments: cleanComments(d.comments),

@@ -1,4 +1,5 @@
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
+import { stripLeadingIntegerZeros } from '../../../utils/numeric10';
 
 const DAML_VESTING_QUANTITY_SCALE = 10n;
 const DAML_VESTING_QUANTITY_INTEGER_DIGITS = 28n;
@@ -136,7 +137,8 @@ export function ocfVestingConditionQuantityToDaml(value: unknown, fieldPath = 'v
     });
   }
 
-  if (value.length > MAX_VESTING_QUANTITY_INPUT_LENGTH) {
+  const canonicalValue = stripLeadingIntegerZeros(value);
+  if (canonicalValue.length > MAX_VESTING_QUANTITY_INPUT_LENGTH) {
     throw new OcpValidationError(fieldPath, 'Numeric representation is unreasonably long', {
       code: OcpErrorCodes.INVALID_FORMAT,
       expectedType: 'OCF Numeric string',
@@ -144,7 +146,7 @@ export function ocfVestingConditionQuantityToDaml(value: unknown, fieldPath = 'v
     });
   }
 
-  const match = OCF_VESTING_QUANTITY_PATTERN.exec(value);
+  const match = OCF_VESTING_QUANTITY_PATTERN.exec(canonicalValue);
   const captures: ReadonlyArray<string | undefined> | undefined = match ?? undefined;
   const sign = captures?.[1] ?? '';
   const integerDigits = captures?.[2];
@@ -161,8 +163,7 @@ export function ocfVestingConditionQuantityToDaml(value: unknown, fieldPath = 'v
     );
   }
 
-  const canonicalIntegerDigits = integerDigits.replace(/^0+(?=\d)/, '');
-  const damlLexicalValue = `${sign === '+' ? '' : sign}${canonicalIntegerDigits}${
+  const damlLexicalValue = `${sign === '+' ? '' : sign}${integerDigits}${
     fractionalDigits === undefined ? '' : `.${fractionalDigits}`
   }`;
   return requireNonNegativeVestingQuantity(
