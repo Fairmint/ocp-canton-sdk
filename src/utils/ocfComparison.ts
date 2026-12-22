@@ -112,6 +112,8 @@ function normalizeOcfValue(value: unknown): unknown {
   if (typeof value === 'string') {
     // Trim whitespace to avoid mismatches due to leading/trailing spaces
     const trimmed = value.trim();
+    // Number('') is 0, which would make blank text equal to a zero.
+    if (trimmed === '') return trimmed;
 
     // Normalize date strings before numeric parsing.
     // Date-only strings like "2024-01-15" would fail Number() anyway, but
@@ -142,7 +144,7 @@ function normalizeOcfValue(value: unknown): unknown {
  * Handles OCF-specific patterns where empty/null/placeholder values should match:
  *
  * - Null, undefined
- * - Empty strings or whitespace-only strings
+ * - Empty strings, which the writer drops; a string of spaces is stored, so it counts as a value
  * - Empty arrays or arrays where all elements are undefined-like
  * - Empty objects or objects where all values are undefined-like
  * - ShareNumberRange objects with 0-0 range (placeholder)
@@ -154,8 +156,7 @@ function isUndefinedLike(value: unknown): boolean {
   // Null or undefined
   if (value === undefined || value === null) return true;
 
-  // Blank string (including whitespace-only)
-  if (typeof value === 'string' && value.trim() === '') return true;
+  if (value === '') return true;
 
   // Helper: detect a ShareNumberRange object with both start/end equal to zero
   const isZeroShareRange = (v: unknown): boolean => {

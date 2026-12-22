@@ -35,10 +35,9 @@ function damlPhoneToNative(phone: Fairmint.OpenCapTable.Types.Contact.OcfPhone):
 
 function readOptionalSubdivision(value: unknown, field: string, kind: 'code' | 'name'): string | undefined {
   if (value === null || value === undefined) return undefined;
-  const valid =
-    typeof value === 'string' && (kind === 'code' ? /^[A-Z0-9]{1,3}$/.test(value) : value.trim().length > 0);
+  const valid = typeof value === 'string' && (kind === 'code' ? /^[A-Z0-9]{1,3}$/.test(value) : value.length > 0);
   if (!valid) {
-    const expected = kind === 'code' ? 'a 1-3 character uppercase alphanumeric code' : 'a non-blank string';
+    const expected = kind === 'code' ? 'a 1-3 character uppercase alphanumeric code' : 'a non-empty string';
     throw new OcpParseError(`Issuer contract field ${field} must be ${expected} when provided`, {
       source: `getIssuerAsOcf.${field}`,
       code: typeof value === 'string' ? OcpErrorCodes.INVALID_FORMAT : OcpErrorCodes.SCHEMA_MISMATCH,

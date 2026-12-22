@@ -531,7 +531,8 @@ export function ensureArray<T>(value: T[] | null | undefined): T[] {
 }
 
 /**
- * Filter out empty string entries from a comments array.
+ * Filter out empty string entries from a comments array: the v34 contract refuses `''`, and only that. A comment of
+ * spaces is stored as given.
  * Defensively handles null values that may appear at runtime despite TypeScript types.
  */
 export function cleanComments(comments?: Array<string | null>): string[] {
@@ -544,7 +545,7 @@ export function cleanComments(comments?: Array<string | null>): string[] {
       receivedValue: runtimeComments,
     });
   }
-  return runtimeComments.filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  return runtimeComments.filter((c): c is string => typeof c === 'string' && c !== '');
 }
 
 // ===== Shared DAML-to-Native Transfer/Cancellation Helpers =====

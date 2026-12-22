@@ -187,9 +187,7 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(dataWithComments);
-      // Empty strings and null should be filtered, but whitespace-only preserved if trimmed
-      expect(result.comments).toContain('Valid comment');
-      expect(result.comments).toContain('Another comment');
+      expect(result.comments).toEqual(['Valid comment', 'Another comment', '  ']);
     });
   });
 

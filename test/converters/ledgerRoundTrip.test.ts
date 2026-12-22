@@ -1,7 +1,12 @@
 /** Schema-valid OCF spellings must survive write, read back, and the replication comparison. */
 
 import { ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
-import { expectConvergentRoundTrip, replicationEdits, writeToLedgerData } from '../utils/ledgerRoundTrip';
+import {
+  expectConvergentRoundTrip,
+  readFromLedgerData,
+  replicationEdits,
+  writeToLedgerData,
+} from '../utils/ledgerRoundTrip';
 
 const stakeholder = {
   object_type: 'STAKEHOLDER',
@@ -431,5 +436,27 @@ describe('ledger round trip', () => {
         security_id: 'security-1',
       })
     ).toMatchObject({ object_type: 'TX_EQUITY_COMPENSATION_ACCEPTANCE' });
+  });
+
+  test('a comment of spaces is kept, and an empty one, which the contract cannot store, does not cause an edit', () => {
+    const source = { ...stockIssuance, comments: ['', '   ', 'Board note'] };
+    expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({ comments: ['   ', 'Board note'] });
+
+    const ledgerObject = expectConvergentRoundTrip('stockIssuance', stockIssuance);
+    expect(replicationEdits('stockIssuance', { ...stockIssuance, comments: ['   '] }, ledgerObject)).toBe(1);
+  });
+
+  test('an issuer with a blank subdivision name can be read back', () => {
+    const issuer = {
+      object_type: 'ISSUER',
+      id: 'issuer-1',
+      legal_name: 'Acme',
+      formation_date: '2024-01-15',
+      country_of_formation: 'US',
+      country_subdivision_name_of_formation: '  ',
+      tax_ids: [],
+    };
+
+    expect(readFromLedgerData('issuer', writeToLedgerData('issuer', issuer))).toMatchObject(issuer);
   });
 });
