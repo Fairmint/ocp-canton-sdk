@@ -74,14 +74,18 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
     report.add('vestings_rounding', { record, message, securityIds, details });
   }
 
-  const best = book.vestingGraphOf(textOf(record.data, 'vesting_terms_id'))?.best;
-  const share = best === undefined ? Number.NaN : best.portion * Number(issued.units);
-  if (best === undefined || !Number.isFinite(share)) return;
-  const byTerms = BigInt(Math.round(share)) + best.quantity;
+  // Nothing tells which path was taken, so the vestings may be those of any.
+  const totals = book.vestingGraphOf(textOf(record.data, 'vesting_terms_id'))?.totals ?? [];
+  const shares = totals.map(({ portion }) => portion * Number(issued.units));
+  if (totals.length === 0 || !shares.every(Number.isFinite)) return;
+  const byTerms = totals
+    .map(({ quantity }, index) => BigInt(Math.round(shares[index] ?? 0)) + quantity)
+    .reduce((a, b) => (absolute(b - total) < absolute(a - total) ? b : a));
   if (absolute(byTerms - total) < ONE) return;
+  const closest = totals.length > 1 ? ' on the path that comes closest' : '';
   report.add('vestings_and_terms_differ', {
     record,
-    message: `The vestings of ${record.subject} add up to ${details.vestings}, but its vesting terms vest ${formatUnits(byTerms)}`,
+    message: `The vestings of ${record.subject} add up to ${details.vestings}, but its vesting terms vest ${formatUnits(byTerms)}${closest}`,
     securityIds,
     details: { ...details, terms: formatUnits(byTerms) },
   });

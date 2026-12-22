@@ -193,6 +193,67 @@ describe('explicit vestings', () => {
     expect(twice('41')).toEqual(['acceleration_exceeds_quantity']);
   });
 
+  describe('beside vesting terms', () => {
+    const fixed = (quantity: string): OcfJson => ({ portion: undefined, quantity });
+    const NOTHING = fixed('0');
+    const vested = (amount: string, conditions: OcfJson[], quantity = '100') =>
+      findings([
+        vestingTerms('v', conditions),
+        option('o', { ...tranches([D, amount]), quantity, vesting_terms_id: 'v' }),
+      ]);
+    const forked = (left: OcfJson, right: OcfJson) => [
+      condition('start', ON_START, ['left', 'right'], NOTHING),
+      condition('left', ON_EVENT, [], left),
+      condition('right', ON_EVENT, [], right),
+    ];
+
+    it('may be those of any one path, but not of several together', () => {
+      expect(vested('100', forked(fixed('100'), part('1', '1')))).toEqual([]);
+      expect(vested('100', forked(fixed('100'), fixed('120')))).toEqual([]);
+      expect(vested('100', forked(NOTHING, part('1', '1')))).toEqual([]);
+      expect(vested('100', forked(fixed('90'), fixed('120')))).toEqual(['vestings_and_terms_differ?']);
+      expect(vested('200', forked(fixed('100'), part('1', '1')), '200')).toEqual([]);
+      expect(vested('200', forked(fixed('100'), fixed('90')), '200')).toEqual(['vestings_and_terms_differ?']);
+    });
+
+    it('are those of a whole path, not of its beginning', () => {
+      const chain = [
+        condition('start', ON_START, ['end'], fixed('60')),
+        condition('end', ON_EVENT, [], part('1', '2')),
+      ];
+      expect(vested('110', chain, '100')).toEqual(['vestings_exceed_quantity', 'not_writable?']);
+      expect(vested('100', chain, '80')).toEqual(['vestings_exceed_quantity', 'not_writable?']);
+      expect(vested('60', chain, '60')).toEqual(['vestings_and_terms_differ?']);
+    });
+
+    it('may follow terms that vest a part of what a fixed number leaves', () => {
+      const rest = (portion: OcfJson) => [
+        condition('start', ON_START, ['rest'], fixed('40')),
+        condition('rest', monthsAfter('start', 1, 2), [], { portion: { ...portion, remainder: true } }),
+      ];
+      expect(vested('100', rest({ numerator: '1', denominator: '1' }))).toEqual([]);
+      // 40, then half of 60, then half of 30.
+      const half = rest({ numerator: '1', denominator: '2' });
+      expect(vested('85', half)).toEqual(['vestings_below_quantity?']);
+      expect(vested('100', half)).toEqual(['vestings_and_terms_differ?']);
+      const huge = '9'.repeat(400);
+      expect(vested('100', rest({ numerator: huge, denominator: huge }))).toEqual(['not_writable?']);
+    });
+
+    it('are not compared with more paths than can be followed', () => {
+      const FORKS = 40;
+      const forks = Array.from({ length: FORKS }, (_, index) => {
+        const next = index === FORKS - 1 ? [] : [`left${index + 1}`, `right${index + 1}`];
+        const amount = 2 ** index;
+        return [
+          condition(`left${index}`, ON_EVENT, next, fixed(`${amount}`)),
+          condition(`right${index}`, ON_EVENT, next, NOTHING),
+        ];
+      }).flat();
+      expect(vested('100', forks)).toEqual([]);
+    });
+  });
+
   it('of performance units may add up to more than their target', () => {
     const units = { compensation_type: 'RSU', exercise_price: undefined };
     expect(

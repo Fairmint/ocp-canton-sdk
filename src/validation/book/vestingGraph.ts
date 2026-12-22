@@ -1,7 +1,7 @@
 import type { OcfBookRuleId } from './catalogue';
 import { findCycles, pushTo } from './collections';
 import { objectOf, objectsOf, textOf, textsOf, unitsOf, type BookRecord } from './records';
-import { formatUnits, type Units } from './units';
+import { formatUnits, scaleUnits, type Units } from './units';
 
 /** One vesting condition as its terms state it. */
 export interface VestingNode {
@@ -19,8 +19,8 @@ export interface VestingGraphIssue {
   readonly details?: Readonly<Record<string, unknown>>;
 }
 
-/** The most that any one path through the terms vests. Only one path is ever taken, so branches are never added up. */
-export interface BestPath {
+/** What one path through the terms vests. Only one path is ever taken, so branches are never added up. */
+export interface PathTotal {
   /** As a part of the whole security. */
   readonly portion: number;
   /** In shares, from the conditions that state a fixed number. */
@@ -31,8 +31,13 @@ export interface BestPath {
 export interface VestingGraph {
   readonly nodes: ReadonlyMap<string, VestingNode>;
   readonly issues: readonly VestingGraphIssue[];
-  /** `undefined` when the graph has no usable paths. */
-  readonly best: BestPath | undefined;
+  /**
+   * The largest portion and the largest quantity of any path, which need not be the same path. `undefined` when the graph
+   * has no usable paths.
+   */
+  readonly best: PathTotal | undefined;
+  /** The different totals of the paths from start to end, or `undefined` when there are none or too many to follow. */
+  readonly totals: readonly PathTotal[] | undefined;
   readonly hasPredecessor: (conditionId: string) => boolean;
   /** Whether a path leads from one condition to another. */
   readonly leadsTo: (from: string, to: string) => boolean;
@@ -165,6 +170,7 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
     nodes,
     issues,
     best: usable && inCycle.size === 0 ? bestPath(order, nodes, vests) : undefined,
+    totals: usable && inCycle.size === 0 ? pathTotals(order, nodes, vests) : undefined,
     hasPredecessor: (conditionId) => predecessors.has(conditionId),
     leadsTo,
     order: new Map(order.map((id, index) => [id, index])),
@@ -248,9 +254,9 @@ function bestPath(
   order: readonly string[],
   nodes: ReadonlyMap<string, VestingNode>,
   vests: ReadonlyMap<string, Vests>
-): BestPath {
-  const before = new Map<string, BestPath>();
-  let best: BestPath = { portion: 0, quantity: 0n };
+): PathTotal {
+  const before = new Map<string, PathTotal>();
+  let best: PathTotal = { portion: 0, quantity: 0n };
   for (const id of order) {
     const { portion, ofRemainder, quantity, occurrences } = vests.get(id) ?? NOTHING;
     const vested = before.get(id) ?? { portion: 0, quantity: 0n };
@@ -271,6 +277,59 @@ function bestPath(
 
 const NOTHING: Vests = { portion: 0, ofRemainder: false, quantity: 0n, occurrences: 1 };
 
-function highest(a: BestPath, b: BestPath): BestPath {
+function highest(a: PathTotal, b: PathTotal): PathTotal {
   return { portion: Math.max(a.portion, b.portion), quantity: a.quantity > b.quantity ? a.quantity : b.quantity };
+}
+
+/** Branches that vest different amounts can double the totals each time they meet. */
+const MAX_TOTALS = 64;
+
+function pathTotals(
+  order: readonly string[],
+  nodes: ReadonlyMap<string, VestingNode>,
+  vests: ReadonlyMap<string, Vests>
+): PathTotal[] | undefined {
+  const before = new Map<string, Map<string, PathTotal>>();
+  const totals = new Map<string, PathTotal>();
+  for (const id of order) {
+    const next = nodes.get(id)?.next ?? [];
+    const reached = next.length === 0 ? [totals] : next.map((other) => entryOf(before, other));
+    for (const vested of before.get(id)?.values() ?? [{ portion: 0, quantity: 0n }]) {
+      const after = vestedAfter(vested, vests.get(id) ?? NOTHING);
+      const key = `${after.portion.toFixed(9)}/${after.quantity}`;
+      for (const others of reached) {
+        others.set(key, after);
+        if (others.size > MAX_TOTALS) return undefined;
+      }
+    }
+    before.delete(id);
+  }
+  return [...totals.values()];
+}
+
+function entryOf<K, V>(maps: Map<string, Map<K, V>>, key: string): Map<K, V> {
+  const known = maps.get(key) ?? new Map<K, V>();
+  maps.set(key, known);
+  return known;
+}
+
+const PRECISION = 1e15;
+
+function vestedAfter(vested: PathTotal, { portion, ofRemainder, quantity, occurrences }: Vests): PathTotal {
+  if (!ofRemainder) {
+    return {
+      portion: vested.portion + portion * occurrences,
+      quantity: vested.quantity + quantity * BigInt(occurrences),
+    };
+  }
+  if (vested.portion >= 1) return vested;
+  // Of N shares, N · (1 - portion) - quantity had not vested, and this part of them still has not.
+  const left = Math.max(0, 1 - portion) ** occurrences;
+  return {
+    portion: 1 - (1 - vested.portion) * left,
+    // Numbers too large to divide leave a portion that is none, which the rules do not compare.
+    quantity: Number.isNaN(left)
+      ? 0n
+      : scaleUnits(vested.quantity, BigInt(Math.round(left * PRECISION)), BigInt(PRECISION)),
+  };
 }
