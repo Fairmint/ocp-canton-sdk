@@ -1,0 +1,271 @@
+import { validateOcfBook } from '../../../src';
+import { findings } from './bookFindings';
+import {
+  acceleration,
+  authorize,
+  condition,
+  monthsAfter,
+  ON_EVENT,
+  ON_START,
+  option,
+  optionCancellation,
+  optionExercise,
+  stock,
+  stockCancellation,
+  stockSplit,
+  stockTransfer,
+  tx,
+  vestingEvent,
+  vestingStart,
+  vestingTerms,
+  warrant,
+  type OcfJson,
+} from './bookFixtures';
+
+const D = '2021-01-01';
+const LATER = '2022-01-01';
+const part = (numerator: string, denominator: string): OcfJson => ({ portion: { numerator, denominator } });
+const tranches = (...entries: Array<[date: string, amount: string]>) => ({
+  vestings: entries.map(([date, amount]) => ({ date, amount })),
+});
+
+describe('vesting terms', () => {
+  it('may be a cliff followed by monthly parts, in whole numbers or rounded decimals', () => {
+    const schedule = (cliff: OcfJson, monthly: OcfJson) =>
+      findings([
+        vestingTerms('v', [
+          condition('start', ON_START, ['cliff'], part('0', '1')),
+          condition('cliff', monthsAfter('start', 12), ['monthly'], cliff),
+          condition('monthly', monthsAfter('cliff', 1, 36), [], monthly),
+        ]),
+      ]);
+    expect(schedule(part('12', '48'), part('1', '48'))).toEqual([]);
+    expect(schedule(part('0.25', '1'), part('0.0208333333', '1'))).toEqual([]);
+    expect(schedule(part('12', '48'), part('1', '47'))).toEqual(['vesting_terms_exceed_whole?']);
+    expect(schedule(part('12', '48'), part('1', '49'))).toEqual(['vesting_terms_below_whole?']);
+  });
+
+  it('may take a part of what remains each time', () => {
+    const remaining = (numerator: string) =>
+      findings([
+        vestingTerms('v', [
+          condition('start', ON_START, ['rest'], part('1', '2')),
+          condition('rest', monthsAfter('start'), [], {
+            portion: { numerator, denominator: '1', remainder: true },
+          }),
+        ]),
+      ]);
+    expect(remaining('1')).toEqual([]);
+    expect(remaining('0.5')).toEqual(['vesting_terms_below_whole?']);
+  });
+
+  it('add up only the largest of several paths', () => {
+    expect(
+      findings([
+        vestingTerms('v', [
+          condition('start', ON_START, ['left', 'right'], part('1', '2')),
+          condition('left', ON_EVENT, [], part('1', '2')),
+          condition('right', ON_EVENT, [], part('1', '4')),
+        ]),
+      ])
+    ).toEqual([]);
+  });
+
+  it('that count from an event need no start condition', () => {
+    expect(
+      findings([
+        vestingTerms('v', [
+          condition('sale', ON_EVENT, ['after'], part('1', '2')),
+          condition('after', monthsAfter('sale'), [], part('1', '2')),
+        ]),
+      ])
+    ).toEqual([]);
+  });
+
+  it('may be thousands of conditions long, as a chain or a circle', () => {
+    const LENGTH = 20_000;
+    const chain = (last: string[]) =>
+      vestingTerms(
+        'v',
+        Array.from({ length: LENGTH }, (_, index) =>
+          condition(`c${index}`, ON_EVENT, index === LENGTH - 1 ? last : [`c${index + 1}`], part('1', `${LENGTH}`))
+        )
+      );
+    expect(findings([chain([])])).toEqual([]);
+    expect(findings([chain(['c0'])])).toEqual(['vesting_graph_cycle', 'not_writable?']);
+  });
+
+  it('report a condition that waits for itself', () => {
+    expect(findings([vestingTerms('v', [condition('a', ON_START, ['a'])])])).toEqual([
+      'vesting_graph_cycle',
+      'not_writable?',
+    ]);
+  });
+});
+
+describe('vesting records', () => {
+  const terms = vestingTerms('two', [
+    condition('start', ON_START, ['first'], part('0', '1')),
+    condition('first', ON_EVENT, ['second'], part('1', '2')),
+    condition('second', ON_EVENT, [], part('1', '2')),
+  ]);
+  const grant = [terms, option('o', { vesting_terms_id: 'two' })];
+
+  it('may be of one day, in any order', () => {
+    expect(
+      findings([
+        ...grant,
+        vestingEvent('b', 'o', 'second', { date: '2020-01-01' }),
+        vestingEvent('a', 'o', 'first', { date: '2020-01-01' }),
+        vestingStart('v', 'o'),
+      ])
+    ).toEqual([]);
+  });
+
+  it('may leave out a condition in between, but not go back', () => {
+    const start = vestingStart('v', 'o');
+    expect(findings([...grant, start, vestingEvent('b', 'o', 'second')])).toEqual([]);
+    expect(
+      findings([...grant, start, vestingEvent('b', 'o', 'second'), vestingEvent('a', 'o', 'first', { date: LATER })])
+    ).toEqual(['vesting_off_path?']);
+  });
+
+  it('need no second start on the balance or the results of a started grant', () => {
+    const history = [
+      ...grant,
+      optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+      option('b', { date: D, quantity: '60', vesting_terms_id: 'two' }),
+    ];
+    expect(findings([...history, vestingStart('v', 'o')])).toEqual([]);
+    expect(findings(history)).toEqual(['vesting_not_started?']);
+  });
+
+  it('are not missed on a grant that has ended or in part of a book', () => {
+    expect(findings([...grant, optionCancellation('x', 'o', '100')])).toEqual([]);
+    expect(validateOcfBook(grant, { scope: 'partial' }).violations).toEqual([]);
+  });
+
+  it('may state an acceleration from before the paper was made', () => {
+    expect(
+      findings([option('o', tranches(['2025-01-01', '100'])), acceleration('a', 'o', '50', { date: '2019-12-31' })])
+    ).toEqual(['vesting_event_before_issuance?']);
+  });
+});
+
+describe('explicit vestings', () => {
+  it('may be written before or after an acceleration, but count once', () => {
+    const accelerated = (quantity: string, ...entries: Array<[string, string]>) =>
+      findings([option('o', tranches(...entries)), acceleration('a', 'o', quantity)]);
+    expect(accelerated('60', ['2020-06-01', '40'], ['2025-01-01', '60'])).toEqual([]);
+    expect(accelerated('60', ['2020-06-01', '40'], [D, '60'])).toEqual([]);
+    expect(accelerated('61', ['2020-06-01', '40'], [D, '60'])).toEqual(['acceleration_exceeds_unvested?']);
+  });
+
+  it('are not accelerated twice', () => {
+    const twice = (second: string) =>
+      findings([
+        option('o', tranches(['2025-01-01', '100'])),
+        acceleration('a', 'o', '60'),
+        acceleration('b', 'o', second, { date: LATER }),
+      ]);
+    expect(twice('40')).toEqual([]);
+    expect(twice('41')).toEqual(['acceleration_exceeds_quantity']);
+  });
+
+  it('of performance units may add up to more than their target', () => {
+    const units = { compensation_type: 'RSU', exercise_price: undefined };
+    expect(
+      findings([option('o', { ...units, ...tranches(['2025-01-01', '100']) }), acceleration('a', 'o', '150')])
+    ).toEqual(['acceleration_exceeds_unvested?']);
+    const released = tx('TX_EQUITY_COMPENSATION_RELEASE', 'x', {
+      security_id: 'o',
+      quantity: '150',
+      release_price: { amount: '1', currency: 'USD' },
+      settlement_date: D,
+      resulting_security_ids: ['s'],
+    });
+    expect(findings([option('o', units), released, stock('s', { date: D, quantity: '150' })])).toEqual([
+      'quantity_mismatch_uncertain?',
+    ]);
+  });
+
+  it('of an estimated warrant say little', () => {
+    const estimated = { quantity_source: 'HUMAN_ESTIMATED' };
+    expect(findings([warrant('w', { ...estimated, ...tranches([D, '150']) })])).toEqual(['vestings_exceed_uncertain?']);
+    expect(findings([warrant('w', tranches([D, '150']))])).toEqual(['vestings_exceed_quantity', 'not_writable?']);
+  });
+
+  it('scale with splits', () => {
+    const history = (quantity: string) =>
+      findings([
+        option('o', tranches(['2020-06-01', '50'], ['2025-01-01', '50'])),
+        stockSplit('split', '2', '1'),
+        authorize('auth', '20000000'),
+        acceleration('a', 'o', quantity, { date: LATER }),
+      ]);
+    expect(history('100')).toEqual([]);
+    expect(history('102')).toEqual(['acceleration_exceeds_unvested?']);
+    expect(history('202')).toEqual(['acceleration_exceeds_quantity']);
+  });
+
+  it('allow an exercise of what has not vested only where the grant does', () => {
+    const early = (fields: OcfJson) =>
+      findings([
+        option('o', { ...tranches(['2025-01-01', '100']), ...fields }),
+        optionExercise('x', 'o', '100', ['s']),
+        stock('s', { date: D }),
+      ]);
+    expect(early({})).toEqual(['exercise_unvested?']);
+    expect(early({ early_exercisable: true })).toEqual([]);
+  });
+
+  it('allow an exercise of what was accelerated', () => {
+    expect(
+      findings([
+        option('o', tranches(['2025-01-01', '100'])),
+        acceleration('a', 'o', '30'),
+        optionExercise('x', 'o', '30', ['s']),
+        stock('s', { date: D, quantity: '30' }),
+      ])
+    ).toEqual([]);
+  });
+
+  it('may be left out by a successor of vested shares only', () => {
+    const sold = (quantity: string) =>
+      findings([
+        stock('s', tranches(['2020-06-01', '50'], ['2025-01-01', '50'])),
+        stockTransfer('x', 's', quantity, ['t'], { balance_security_id: 'b' }),
+        stock('t', { date: D, quantity, stakeholder_id: 'bob' }),
+        stock('b', {
+          date: D,
+          quantity: `${100 - Number(quantity)}`,
+          ...tranches(['2025-01-01', `${100 - Number(quantity)}`]),
+        }),
+      ]);
+    expect(sold('50')).toEqual([]);
+    expect(sold('51')).toEqual(['successor_vesting_lost?']);
+    // Unvested shares that go back to the company leave a vested balance.
+    expect(
+      findings([
+        stock('s', tranches(['2020-06-01', '50'], ['2025-01-01', '50'])),
+        stockCancellation('x', 's', '50', { balance_security_id: 'b' }),
+        stock('b', { date: D, quantity: '50' }),
+      ])
+    ).toEqual([]);
+  });
+
+  it('counts accelerations in the units of each day', () => {
+    const accelerated = (last: string) =>
+      findings([
+        option('o', { vesting_terms_id: 'terms' }),
+        vestingStart('v', 'o'),
+        stockSplit('sp', '10', '1', { date: '2020-06-01' }),
+        authorize('au', '900000000', { date: '2020-06-01' }),
+        acceleration('a', 'o', '900', { date: '2020-07-01' }),
+        stockSplit('sq', '1', '10', { date: '2020-08-01' }),
+        acceleration('b', 'o', last, { date: '2020-09-01' }),
+      ]);
+    expect(accelerated('10')).toEqual([]);
+    expect(accelerated('12')).toEqual(['acceleration_exceeds_quantity']);
+  });
+});
