@@ -18,11 +18,13 @@ export * from './types/native';
 export * from './types/output';
 
 export type { ArchiveCapTableParams, ArchiveCapTableResult } from './functions/OpenCapTable/capTable/archiveCapTable';
+export type { CapTableCapacityOptions } from './functions/OpenCapTable/capTable/capacity';
 export {
   CapTableBatch,
   buildUpdateCapTableCommand,
   type BatchItemDetails,
   type BatchItemMeta,
+  type CapTableBatchCapacityCheck,
   type CapTableBatchParams,
 } from './functions/OpenCapTable/capTable/CapTableBatch';
 export * from './functions/OpenCapTable/capTable/entityTypes';

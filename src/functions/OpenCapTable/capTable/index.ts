@@ -19,10 +19,22 @@ export {
 // Batch API exports
 export * from './batchTypes';
 export {
+  V34_MAX_OBJECTS,
+  V34_MAX_VIEW_BYTES,
+  V34_WARN_OBJECTS,
+  assertCapTableCapacity,
+  assessCapTableCapacity,
+  countCapTableObjects,
+  type CapTableCapacity,
+  type CapTableCapacityOptions,
+  type CapTableChange,
+} from './capacity';
+export {
   CapTableBatch,
   buildUpdateCapTableCommand,
   type BatchItemDetails,
   type BatchItemMeta,
+  type CapTableBatchCapacityCheck,
   type CapTableBatchParams,
 } from './CapTableBatch';
 export { buildOcfCreateData, buildOcfDeleteData, buildOcfEditData } from './generatedBatchOperations';

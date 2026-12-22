@@ -24,6 +24,19 @@ export { archiveCapTable } from './functions/OpenCapTable/capTable/archiveCapTab
 export { getSystemOperatorPartyId } from './functions/OpenCapTable/capTable/archiveFullCapTable';
 export { classifyIssuerCapTables, getCapTableState } from './functions/OpenCapTable/capTable/getCapTableState';
 
+// ── Size and batches of a write (OpenCapTable-v34 only) ─────────────────────
+
+export {
+  V34_MAX_OBJECTS,
+  V34_MAX_VIEW_BYTES,
+  V34_WARN_OBJECTS,
+  assertCapTableCapacity,
+  assessCapTableCapacity,
+  countCapTableObjects,
+  type CapTableCapacity,
+  type CapTableChange,
+} from './functions/OpenCapTable/capTable/capacity';
+
 // ── Batch / registry constants (DAML-registry-derived, consumer-visible) ───
 
 export {

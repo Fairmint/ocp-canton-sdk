@@ -480,7 +480,7 @@ describe('extractCantonOcfManifest', () => {
     const state = stateWithStakeholders(12);
 
     beforeEach(() => {
-      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) =>
+      getStakeholderAsOcf.mockImplementation(async (_client: unknown, { contractId }: { contractId: string }) =>
         contractId < 'cid-04' ? Promise.resolve(readStakeholder(contractId)) : Promise.reject(NOT_FOUND)
       );
     });
