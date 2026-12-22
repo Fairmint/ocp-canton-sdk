@@ -100,36 +100,46 @@ function mergeRanges(ranges: readonly NumberRange[]): { merged: NumberRange[]; o
   return { merged, overlapping };
 }
 
-/** An ordered set of numbered slots, each empty or not, that finds the last one in use up to a position. */
+/** Numbered slots, each empty or with the end of a range, that find the last range up to a position to reach a number. */
 class SlotTree {
   private readonly size: number;
-  private readonly used: boolean[];
+  /** The highest end below each node, or zero, which no range reaches. */
+  private readonly ends: bigint[];
 
   constructor(length: number) {
     let size = 1;
     while (size < length) size *= 2;
     this.size = size;
-    this.used = new Array<boolean>(2 * size).fill(false);
+    this.ends = new Array<bigint>(2 * size).fill(0n);
   }
 
-  set(slot: number, value: boolean): void {
+  private endOf(node: number): bigint {
+    return this.ends[node] ?? 0n;
+  }
+
+  set(slot: number, end: bigint): void {
     let node = slot + this.size;
-    this.used[node] = value;
+    this.ends[node] = end;
     for (node >>= 1; node >= 1; node >>= 1) {
-      this.used[node] = this.used[2 * node] === true || this.used[2 * node + 1] === true;
+      const [left, right] = [this.endOf(2 * node), this.endOf(2 * node + 1)];
+      this.ends[node] = left > right ? left : right;
     }
   }
 
-  /** The highest slot in use that is not above `slot`, or -1. */
-  lastUpTo(slot: number): number {
+  clear(slot: number): void {
+    this.set(slot, 0n);
+  }
+
+  /** The highest slot that is not above `slot` and whose range ends at `number` or later, or -1. */
+  lastReaching(number: bigint, slot: number): number {
     if (slot < 0) return -1;
     let node = slot + this.size;
-    if (this.used[node] === true) return slot;
-    // Climb until a left neighbour has something in use, then go down to its highest slot.
-    while (node > 1 && (node % 2 === 0 || this.used[node - 1] !== true)) node >>= 1;
+    if (this.endOf(node) >= number) return slot;
+    // Climb until a left neighbour has such a range, then go down to its highest slot.
+    while (node > 1 && (node % 2 === 0 || this.endOf(node - 1) < number)) node >>= 1;
     if (node <= 1) return -1;
     node -= 1;
-    while (node < this.size) node = this.used[2 * node + 1] === true ? 2 * node + 1 : 2 * node;
+    while (node < this.size) node = this.endOf(2 * node + 1) >= number ? 2 * node + 1 : 2 * node;
     return node - this.size;
   }
 }
@@ -161,11 +171,9 @@ function checkReuse(
     ])
     .sort((a, b) => compareText(a.date, b.date) || Number(a.starts) - Number(b.starts));
 
-  // The ranges in use never overlap: one that overlaps them is reported and left out.
   const inUse = new SlotTree(entries.length);
-  const isInUse = new Set<number>();
   const reported = new Set<SecurityTimeline>();
-  // Ranges are in the order of their starts, so only the last one that starts within this one, or before it, can overlap.
+  // Ranges are in the order of their starts, so one overlaps this one if it is among these and reaches its start.
   const lastStartingUpTo = (number: bigint): number => {
     let low = 0;
     let high = entries.length;
@@ -179,16 +187,13 @@ function checkReuse(
   for (const { entry, starts } of moments) {
     const { slot, lot, range } = entry;
     if (!starts) {
-      if (isInUse.delete(slot)) inUse.set(slot, false);
+      inUse.clear(slot);
       continue;
     }
-    const other = entries[inUse.lastUpTo(lastStartingUpTo(range.end))];
-    if (other === undefined || other.range.end < range.start) {
-      inUse.set(slot, true);
-      isInUse.add(slot);
-      continue;
-    }
-    if (reported.has(lot)) continue;
+    const other = entries[inUse.lastReaching(range.start, lastStartingUpTo(range.end))];
+    // A lot with a finding still has its numbers, which a later one may repeat.
+    inUse.set(slot, range.end);
+    if (other === undefined || reported.has(lot)) continue;
     reported.add(lot);
     report.add('share_numbers_reused', {
       record: lot.issuance,

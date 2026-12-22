@@ -13,6 +13,7 @@ import {
   safe,
   stakeholder,
   stock,
+  stockCancellation,
   stockClass,
   stockSplit,
   stockTransfer,
@@ -500,6 +501,23 @@ describe('share numbers', () => {
     ).toEqual([]);
   });
 
+  it('are compared with a lot that has a finding itself, as long as that is outstanding', () => {
+    const history = (endOfT: string) =>
+      validateOcfBook([
+        ...definitions(),
+        stock('s', numbers([1, 100])),
+        stock('t', { ...numbers([51, 150]), date: '2020-02-01' }),
+        stockCancellation('x', 's', '100', { date: '2020-03-01' }),
+        stockCancellation('y', 't', '100', { date: endOfT }),
+        stock('u', { ...numbers([120, 150]), date: '2020-04-01' }),
+      ]).violations.map(({ rule, securityIds }) => [rule, ...securityIds]);
+    expect(history('2020-04-01')).toEqual([['share_numbers_reused', 't', 's']]);
+    expect(history('2020-04-02')).toEqual([
+      ['share_numbers_reused', 't', 's'],
+      ['share_numbers_reused', 'u', 't'],
+    ]);
+  });
+
   describe('of one certificate for several transfers', () => {
     const joined = (result: OcfJson, others: OcfJson[] = []) =>
       findings([
@@ -582,6 +600,9 @@ describe('share numbers', () => {
       const found = new Set(reused.map(({ securityIds }) => securityIds[0]));
       const rest = lots.filter(({ id }) => !found.has(id));
       expect(rest.some((a) => rest.some((b) => together(a, b)))).toBe(false);
+      // A lot is found whenever an earlier one still has a number of it, whether that one is found too or not.
+      const missed = lots.filter((a) => !found.has(a.id) && lots.some((b) => b.from < a.from && together(a, b)));
+      expect(missed).toEqual([]);
     }
   });
 });
