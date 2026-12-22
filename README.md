@@ -28,6 +28,43 @@ const ocp = new OcpClient({
 });
 ```
 
+## Upgrading
+
+### From 0.8.30 or earlier
+
+**Look at the first diff before you submit it.** `computeReplicationDiff` can return edits for data
+that has not changed, because some values that were changed or lost are now written as given: the
+all-zero UUID in a text, the exit multiple of a convertible note, and a `current_relationship` that
+`current_relationships` lacks. A record stored without them gets one edit.
+
+Text that looks like a decimal (`1.10` became `1.1`) and comments of spaces are now written as given
+too, but the comparison still takes both forms for equal. A record that already holds the changed
+text keeps it until something else on the record is edited.
+
+An omitted `type` or `discount` of a conversion right now equals the stored default and is no longer
+an edit.
+
+**Some errors come earlier, or look different.**
+
+- `create` and `edit` of a batch, `buildUpdateCapTableCommand` and `buildCreateIssuerCommand` throw
+  an `OcpValidationError` with the classification `v34_contract_limit` for a value that the contract
+  refuses, such as a cancellation of 0 shares, an unknown country code, an empty required text, or
+  vestings above the quantity. Before, the ledger refused the whole batch on submission. Expect the
+  error where you build an operation. There is no way back, as the ledger does not store the value.
+- A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
+  a required reference is reported as a placeholder, no longer as a missing or mistyped value.
+
+**More OCF is accepted.** If you relied on the SDK to refuse one of these, check for it yourself:
+numbers such as `+100` and percentages such as `.2`, properties set to `undefined`, the
+`TX_PLAN_SECURITY_*` types and a stock plan's `stock_class_id` in the typed writers, conversion
+rights without a `type`, convertible rights on a warrant, and vesting triggers relative to a
+condition on another branch. `parseOcfObject` and `normalizeOcfData` return decimals as given, so
+`1.00` stays `1.00`.
+
+**A type that changed.** `WarrantTriggerConversionRight` includes `ConvertibleConversionRight`. Code
+that takes every right but a warrant right for a stock class right has to check `type`, in plain
+JavaScript too.
+
 ## Repository setup and checks
 
 ```bash
