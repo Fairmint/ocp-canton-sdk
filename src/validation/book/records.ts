@@ -130,6 +130,12 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown failure';
 }
 
+/** JSON has no such numbers, and `JSON.stringify` turns them into `null`, which is valid in some fields. */
+function refuseNonFinite(field: string, value: unknown): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new TypeError(`${field} is ${value}`);
+  return value;
+}
+
 /**
  * Copies an entry through JSON, so that getters, proxies, cycles and class instances meet the validator once, here, and
  * the rules read only plain data.
@@ -137,7 +143,10 @@ function errorText(error: unknown): string {
 function plainCopy(entry: unknown): { value: unknown; text: string } | { failure: string } {
   try {
     const text = JSON.stringify(entry) as string | undefined;
-    return text === undefined ? { failure: 'it is not JSON data' } : { value: JSON.parse(text), text };
+    if (text === undefined) return { failure: 'it is not JSON data' };
+    // Only then, because a replacer gives up on less deeply nested data.
+    if (text.includes('null')) JSON.stringify(entry, refuseNonFinite);
+    return { value: JSON.parse(text), text };
   } catch (error) {
     return { failure: errorText(error) };
   }

@@ -3,7 +3,7 @@ import { objectsOf, textOf, unitsOf } from '../records';
 import { indexPath, type Reporter } from '../report';
 import { hasFraction } from '../splits';
 import { partsOf, type SecurityStep, type SecurityTimeline } from '../timeline';
-import { absolute, formatUnits, largest, ONE, smallest, type Units } from '../units';
+import { absolute, exceeds, formatUnits, largest, ONE, smallest, type Units } from '../units';
 import {
   accelerationsOf,
   hasVesting,
@@ -70,8 +70,8 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
   const details = { quantity: formatUnits(issued.units), vestings: formatUnits(total) };
   const message = `The vestings of ${record.subject} add up to ${details.vestings}, but its quantity is ${details.quantity}`;
   if (absolute(difference) >= ONE) {
-    const exceeds = hasFixedQuantity(security) ? 'vestings_exceed_quantity' : 'vestings_exceed_uncertain';
-    report.add(difference > 0n ? exceeds : 'vestings_below_quantity', { record, message, securityIds, details });
+    const excess = hasFixedQuantity(security) ? 'vestings_exceed_quantity' : 'vestings_exceed_uncertain';
+    report.add(difference > 0n ? excess : 'vestings_below_quantity', { record, message, securityIds, details });
   } else if (difference !== 0n) {
     report.add('vestings_rounding', { record, message, securityIds, details });
   }
@@ -174,14 +174,14 @@ function checkAccelerations(
       unadjusted - largest([byDay + sameDay.units, byFirst + stated]),
       0n,
     ]);
-    const exceeds = excess > tolerance && stated + units > unadjusted + tolerance;
+    const isTooMuch = exceeds(excess, 0n, tolerance) && exceeds(stated + units, unadjusted, tolerance);
     const isCertain =
       hasFixedQuantity(security) &&
       !isInDoubt(security, step, book) &&
       book.unitsDoubt(security.family, issuedOn, date) === undefined;
-    if (exceeds || units > most + tolerance) {
-      const unvested = exceeds ? smallest([most, units - excess]) : most;
-      report.add(exceeds && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
+    if (isTooMuch || exceeds(units, most, tolerance)) {
+      const unvested = isTooMuch ? smallest([most, units - excess]) : most;
+      report.add(isTooMuch && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
         record: event.record,
         message: `${event.record.subject} accelerates ${formatUnits(units)} shares of ${securityId}, but at most ${formatUnits(unvested)} were unvested`,
         securityIds,
@@ -206,7 +206,7 @@ function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVest
     ];
     const excess = ({ taken, vested }: typeof adjusted): Units => taken - vested;
     const { taken, vested } = excess(unadjusted) < excess(adjusted) ? unadjusted : adjusted;
-    if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
+    if (!exceeds(taken, vested, hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
     report.add('exercise_unvested', {
       record: event.record,
       message: `${event.record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested`,

@@ -56,8 +56,14 @@ export function findSplitsAhead(book: Certificates): SplitsAhead {
   // Sources come before what is made of them. Certificates in a circle never get their turn and stay candidates.
   const ready = [...candidates.keys()].filter((id) => !waiting.has(id));
   const ofSeveral = new Map<string, string>();
+  // One event can make thousands of certificates, so what they hold together is added up once.
+  const totals = new Map<readonly string[], Units | undefined>();
+  const totalOf = (ids: readonly string[]): Units | undefined => {
+    if (!totals.has(ids)) totals.set(ids, addUp(ids.map((id) => issuedUnits(book.issuances.get(id)?.[0]))));
+    return totals.get(ids);
+  };
   for (const id of ready) {
-    if (!isAhead(id, candidates, book)) candidates.delete(id);
+    if (!isAhead(id, candidates, book, totalOf)) candidates.delete(id);
     const split = candidates.get(id);
     for (const successor of successors.get(id) ?? []) {
       const other = candidates.get(successor);
@@ -91,7 +97,12 @@ function splitBehind(claims: readonly SuccessorClaim[], find: Certificates['find
  * Whether a certificate is in the units after its split. A source may name the split and still state the shares of the
  * day, or put shares of both kinds in one certificate. Its number then tells, unless both units explain it.
  */
-function isAhead(securityId: string, ahead: ReadonlyMap<string, BookRecord>, book: Certificates): boolean {
+function isAhead(
+  securityId: string,
+  ahead: ReadonlyMap<string, BookRecord>,
+  book: Certificates,
+  totalOf: (ids: readonly string[]) => Units | undefined
+): boolean {
   const split = ahead.get(securityId);
   const claims = book.claims.get(securityId) ?? [];
   const sourceIds = claims.flatMap(({ event }) => event.sourceIds);
@@ -103,7 +114,7 @@ function isAhead(securityId: string, ahead: ReadonlyMap<string, BookRecord>, boo
   const all = book.splitsOf(textOf(issuance?.data ?? {}, 'stock_class_id'));
   const named = all.splits.find(({ record }) => record === split);
   const resultIds = claims.length === 1 ? (claims[0]?.event.resultIds ?? []) : [securityId];
-  const issued = addUp(resultIds.map((id) => issuedUnits(book.issuances.get(id)?.[0])));
+  const issued = totalOf(resultIds);
   if (named === undefined || issued === undefined) return true;
   const { numerator, denominator } = named;
 

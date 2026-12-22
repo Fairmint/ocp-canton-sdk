@@ -11,6 +11,7 @@ import {
   ratioMechanism,
   ratioRight,
   safe,
+  safeTrigger,
   stakeholder,
   stock,
   stockCancellation,
@@ -51,6 +52,22 @@ describe('the price of a balance', () => {
     expect(findings(balance(usd('0.13'), forward, '160'))).toEqual([]);
     expect(findings(balance(usd('0.25'), forward, '160'))).toEqual([]);
     expect(findings(balance(usd('0.5'), forward, '160'))).toEqual(['balance_terms_differ?']);
+  });
+
+  it('may follow a split between the event and the issuance of the balance', () => {
+    const split = [
+      stockSplit('split', '2', '1', { date: '2022-02-01' }),
+      authorize('auth', '20000000', { date: '2022-02-01' }),
+    ];
+    const issuedLater = (price: string) =>
+      findings(
+        balance(usd(price), split, '120').map((object) =>
+          object.security_id === 'b' ? { ...object, date: '2022-03-01' } : object
+        )
+      );
+    expect(issuedLater('0.13')).toEqual(['output_after_event?']);
+    expect(issuedLater('0.25')).toEqual(['output_after_event?']);
+    expect(issuedLater('0.5')).toEqual(['output_after_event?', 'balance_terms_differ?']);
   });
 });
 
@@ -357,6 +374,43 @@ describe('several sellers', () => {
     expect(crossed(['100', '50', '50'], { to: ['u2'] })).toEqual(SHARED);
     const exercise = [option('o', { stakeholder_id: 'bob' }), optionExercise('z', 'o', '100', ['u0'])];
     expect(crossed(['200', '100'], { between: exercise })).toEqual(SHARED);
+  });
+});
+
+describe('what the trigger of a warrant or convertible delivers', () => {
+  const preferred = stockClass('preferred', { class_type: 'PREFERRED' });
+  const [first, second] = [exerciseTrigger('t1'), exerciseTrigger('t2', 'preferred')];
+  const exercised = (trigger: string, result: OcfJson) =>
+    findings([
+      preferred,
+      warrant('w', { exercise_triggers: [first, second] }),
+      tx('TX_WARRANT_EXERCISE', 'x', { security_id: 'w', trigger_id: trigger, resulting_security_ids: ['s'] }),
+      stock('s', { date: D, ...result }),
+    ]);
+  const converted = (toClassId: string | undefined) =>
+    findings([
+      preferred,
+      safe('c', { conversion_triggers: [safeTrigger('c1', toClassId)] }),
+      tx('TX_CONVERTIBLE_CONVERSION', 'x', {
+        security_id: 'c',
+        trigger_id: 'c1',
+        reason_text: 'Round',
+        resulting_security_ids: ['s'],
+      }),
+      stock('s', { date: D }),
+    ]);
+
+  it('is stock of the class that the trigger names', () => {
+    expect(exercised('t1', {})).toEqual([]);
+    expect(exercised('t2', { stock_class_id: 'preferred' })).toEqual([]);
+    expect(exercised('t2', {})).toEqual(['output_other_class?']);
+    expect(converted('common')).toEqual([]);
+    expect(converted(undefined)).toEqual([]);
+    expect(converted('preferred')).toEqual(['output_other_class?']);
+  });
+
+  it('belongs to the holder', () => {
+    expect(exercised('t1', { stakeholder_id: 'bob' })).toEqual(['output_other_holder?']);
   });
 });
 

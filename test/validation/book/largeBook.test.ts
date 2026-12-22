@@ -13,6 +13,7 @@ import {
   stock,
   stockClass,
   stockPlan,
+  stockSplit,
   stockTransfer,
   tx,
   vestingTerms,
@@ -165,6 +166,24 @@ describe('one list for thousands of events', () => {
         stock('s', { stock_class_id: 'b', stakeholder_id: 'bob', date: '2021-01-01', quantity: `${count * 100}` }),
       ],
       ['successor_shared?'],
+    ],
+    [
+      'the certificates that one reissuance for a split makes',
+      (count) => {
+        const ids = Array.from({ length: count }, (_, index) => `s${index}`);
+        return [
+          stockClass('b', { initial_shares_authorized: 'UNLIMITED' }),
+          stock('l', { stock_class_id: 'b', quantity: `${count * 100}` }),
+          stockSplit('sp', '2', '1', { stock_class_id: 'b' }),
+          tx('TX_STOCK_REISSUANCE', 'x', {
+            security_id: 'l',
+            split_transaction_id: 'sp',
+            resulting_security_ids: ids,
+          }),
+          ...ids.map((id) => stock(id, { stock_class_id: 'b', date: '2021-01-01', quantity: '200' })),
+        ];
+      },
+      [],
     ],
     [
       'the conversion ratios of a class',

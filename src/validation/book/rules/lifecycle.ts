@@ -148,7 +148,7 @@ function checkAdjustmentDates(book: Book, report: Reporter): void {
 }
 
 /** Whether a step took part of its security without saying where the rest went. */
-function losesRemainder({ event, draw }: SecurityStep): boolean {
+export function losesRemainder({ event, draw }: SecurityStep): boolean {
   return draw !== undefined && draw.remainder > 0n && !takesEverything(draw) && event.balanceId === undefined;
 }
 

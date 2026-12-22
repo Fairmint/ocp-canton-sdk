@@ -165,7 +165,10 @@ export const OCF_BOOK_RULES = {
   exercise_output_less: warning('accounting', 'Option exercises result in fewer shares than they take.'),
   cash_settled_with_securities: warning('prose', 'A cash-settled appreciation right results in a security.'),
   output_other_holder: warning('prose', 'A conversion, exercise or release results in a security of another holder.'),
-  output_other_class: warning('prose', 'An exercise or release results in another stock class than the grant is for.'),
+  output_other_class: warning(
+    'prose',
+    'An exercise, release or conversion results in another stock class than the grant or its trigger is for.'
+  ),
   stock_conversion_ratio: warning(
     'accounting',
     'A stock conversion does not result in the shares that the conversion ratio in force gives.'

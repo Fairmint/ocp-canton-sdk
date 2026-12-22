@@ -235,6 +235,21 @@ describe('stock plan pools', () => {
     ]);
   });
 
+  it('get back the shares of one cancellation, however often it is recorded', () => {
+    const history = (first: string, second: string, returned: string) =>
+      findings([
+        plan('100'),
+        grant('o'),
+        optionCancellation('x', 'o', first),
+        optionCancellation('y', 'o', second, { date: '2021-01-02' }),
+        back('r', 'o', returned, { date: LATER }),
+      ]);
+    expect(history('100', '100', '100')).toEqual(['two_terminal_events']);
+    expect(history('100', '100', '200')).toEqual(['two_terminal_events', 'return_exceeds_released']);
+    // A cancellation that names no balance leaves the rest to a later one.
+    expect(history('40', '60', '100')).toEqual(['partial_without_balance', 'used_after_partial']);
+  });
+
   it('never get back what was granted only later', () => {
     // The return of 150 takes back the 100 of `o`, and not 50 of `p`, whose shares end in the same certificate.
     const history = (others: string) =>

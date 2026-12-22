@@ -9,6 +9,7 @@ import { exactly, type ClassSplits } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 import { reportExcesses } from './ceilings';
+import { losesRemainder } from './lifecycle';
 
 /**
  * Stock plan pools, counted from the events: what a plan granted, less what returned to it. OCF asks for this ('The
@@ -203,6 +204,8 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
           continue;
         }
         if (action !== 'cancellation' && action !== 'repurchase' && action !== 'retraction') continue;
+        // Shares are set free once, however often their end is recorded.
+        if (step.endedBy !== undefined && !losesRemainder(step.endedBy)) continue;
         isUncertain ||= splits.doubtOn(step.date) !== undefined;
         const units = action === 'retraction' ? (step.before?.[0]?.units ?? undefined) : quantity?.units;
         if (units === undefined) isUncertain = true;

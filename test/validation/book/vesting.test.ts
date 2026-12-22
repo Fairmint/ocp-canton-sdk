@@ -843,6 +843,9 @@ describe('explicit vestings', () => {
 
     it('are at most what the split left of stock, but a grant may keep its terms', () => {
       expect(reversed(stock, '2020-06-01', [['10', D]])).toEqual([]);
+      expect(reversed(stock, '2020-06-01', [['10.9', D]])).toEqual([]);
+      // Rounding moves a number by less than a share.
+      expect(reversed(stock, '2020-06-01', [['11', D]])).toEqual(['acceleration_exceeds_quantity']);
       expect(reversed(stock, '2020-06-01', [['20', D]])).toEqual(['acceleration_exceeds_quantity']);
       for (const make of [option, warrant]) expect(reversed(make, '2020-06-01', [['100', D]])).toEqual([]);
     });

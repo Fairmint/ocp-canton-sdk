@@ -30,6 +30,8 @@ export interface PathTotal {
 /** The conditions of one VestingTerms object as a graph, and everything that is wrong with it. */
 export interface VestingGraph {
   readonly nodes: ReadonlyMap<string, VestingNode>;
+  /** The first condition that starts the vesting, if there is one. */
+  readonly start: VestingNode | undefined;
   readonly issues: readonly VestingGraphIssue[];
   /**
    * The largest portion and the largest quantity of any path, which need not be the same path. `undefined` when the graph
@@ -168,6 +170,7 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
   const order = topologicalOrder(nodes, predecessors);
   return {
     nodes,
+    start: starts[0],
     issues,
     best: usable && inCycle.size === 0 ? bestPath(order, nodes, vests) : undefined,
     totals: usable && inCycle.size === 0 ? pathTotals(order, nodes, vests) : undefined,

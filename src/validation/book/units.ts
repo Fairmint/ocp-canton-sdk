@@ -30,6 +30,11 @@ export function absolute(units: Units): Units {
   return units < 0n ? -units : units;
 }
 
+/** Whether a quantity is above a limit by more than rounding, which is always less than the tolerance. */
+export function exceeds(units: Units, limit: Units, tolerance: Units): boolean {
+  return units > limit && units - limit >= tolerance;
+}
+
 export function sum(values: Iterable<Units>): Units {
   let total = 0n;
   for (const value of values) total += value;
