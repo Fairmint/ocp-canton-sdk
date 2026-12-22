@@ -149,10 +149,12 @@ function checkAccelerations(
   // What was accelerated before, as stated and in the units of the day.
   let [stated, least, day] = [0n, 0n, first.date];
   let sameDay = { date: '', units: 0n };
-  for (const step of accelerations) {
+  let excessOfAll = 0n;
+  for (const [index, step] of accelerations.entries()) {
     const { date, event } = step;
     const units = movedUnits(step);
     const { whole, excess } = accelerate(units, date);
+    excessOfAll += excess;
     const quantity = largest([whole, unadjusted]);
     if (date !== day) {
       // What was accelerated on the day of a split may be in the units from before it.
@@ -175,6 +177,8 @@ function checkAccelerations(
     ]);
     const isTooMuch = exceeds(excess, 0n, tolerance) && exceeds(stated + units, unadjusted, tolerance);
     const isCertain =
+      // Each of several accelerations may have been rounded up by less than a share.
+      exceeds(excessOfAll, 0n, tolerance * BigInt(index + 1)) &&
       hasFixedQuantity(security) &&
       !isInDoubt(security, step, book) &&
       book.unitsDoubt(security.family, issuedOn, date) === undefined;

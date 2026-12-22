@@ -876,6 +876,20 @@ describe('explicit vestings', () => {
       for (const make of [option, warrant]) expect(reversed(make, '2020-06-01', [['100', D]])).toEqual([]);
     });
 
+    it('may each be rounded up', () => {
+      const [first, second, third, last] = [D, '2021-02-01', '2021-03-01', '2021-04-01'];
+      // Four times 2.5, and then one more share than that can be.
+      const each = (quantity: string) =>
+        reversed(stock, '2020-06-01', [
+          ['3', first],
+          ['3', second],
+          ['3', third],
+          [quantity, last],
+        ]);
+      expect(each('3')).toEqual(['acceleration_exceeds_unvested?']);
+      expect(each('5')).toEqual(['acceleration_exceeds_quantity']);
+    });
+
     it('count what was accelerated before the split', () => {
       const before = '2020-05-01';
       expect(
