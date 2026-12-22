@@ -298,7 +298,9 @@ function applySplits(reading: QuantityReading, input: TimelineInput, to: number)
     if (split === undefined) continue;
     units = scaleUnits(units, split.numerator, split.denominator);
     tolerance = scaleUnits(tolerance, split.numerator, split.denominator);
-    if (hasFraction(units)) tolerance += ONE;
+    // A number that was rounded before can be left with a fraction where the exact one is not.
+    const isWhole = !hasFraction(units) && (tolerance === 0n || split.numerator % split.denominator === 0n);
+    if (!isWhole) tolerance += ONE;
   }
   return { ...reading, units, tolerance, nextSplit: Math.max(reading.nextSplit, to) };
 }
@@ -340,7 +342,10 @@ export function balanceReadings(
     .filter((end) => end > nextSplit)
     .map((end): BalanceReading => {
       const units = splits.scale(remainder, nextSplit, end);
-      return { units, tolerance: splits.scale(tolerance, nextSplit, end) + (hasFraction(units) ? ONE : 0n) };
+      return {
+        units,
+        tolerance: splits.scale(tolerance, nextSplit, end) + (hasFraction(units) || tolerance > 0n ? ONE : 0n),
+      };
     });
   return first === undefined ? [asStated] : [first, ...others, asStated];
 }
@@ -358,7 +363,7 @@ function drawTerminal(
     if (remainder < 0n && !equalWithin(remainder, 0n, reading.tolerance)) return false;
     if (event.balanceId !== undefined && balance?.quantity === undefined) return remainder > 0n;
     const held = balance?.quantity;
-    if (held === undefined || remainder <= 0n) return equalWithin(held ?? 0n, remainder, reading.tolerance);
+    if (held === undefined) return equalWithin(remainder, 0n, reading.tolerance);
     return balanceReadings(reading, remainder, input.splits, balance?.date ?? date).some(({ units, tolerance }) =>
       equalWithin(held, units, tolerance)
     );

@@ -39,7 +39,7 @@ export function indexPath(field: string, indexes: readonly number[]): string {
   const ranges: Array<[number, number]> = [];
   for (const index of indexes) {
     const last = ranges[ranges.length - 1];
-    if (last !== undefined && last[1] === index - 1) last[1] = index;
+    if (last?.[1] === index - 1) last[1] = index;
     else ranges.push([index, index]);
   }
   return `${field}[${ranges.map(([from, to]) => (from === to ? `${from}` : `${from}-${to}`)).join(',')}]`;

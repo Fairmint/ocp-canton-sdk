@@ -106,8 +106,7 @@ function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
   };
 
   if (!isJsonObject(input) || isIterable(input)) {
-    if (input === undefined) refuse('input', 'it is not a list');
-    read('input', () => input);
+    read('input', () => (isIterable(input) ? input : null));
     return entries;
   }
   if ('object_type' in input || !['issuer', ...MANIFEST_LISTS].some((key) => key in input)) {
@@ -120,7 +119,7 @@ function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
   for (const key of Object.keys(input)) {
     if (key === 'issuer' || (MANIFEST_LISTS as readonly string[]).includes(key)) continue;
     read(key, () => {
-      const value = (input as JsonObject)[key];
+      const value = input[key];
       if (value === undefined || value === null) return undefined;
       throw new TypeError('a manifest has no such member');
     });

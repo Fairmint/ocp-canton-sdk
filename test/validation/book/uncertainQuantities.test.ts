@@ -373,3 +373,41 @@ describe('several events on the days of splits', () => {
     expect(violations.map(({ rule }) => rule)).toContain('quantity_mismatch_uncertain');
   });
 });
+
+describe('a quantity that a split rounded', () => {
+  const ratio = (numerator: string, denominator: string, date: string): OcfJson[] => [
+    stockSplit(`split-${date}`, numerator, denominator, { date }),
+    authorize(`auth-${date}`, '900000000', { date }),
+  ];
+
+  it('may stay off by that when later splits make it whole again', () => {
+    // 39 halved is 19 or 20, doubled 38 or 40, and a third of that 12 to 14, while 39 / 3 is exactly 13.
+    const history = (taken: string) =>
+      findings([
+        option('o', { quantity: '39' }),
+        ...ratio('1', '2', '2020-03-01'),
+        ...ratio('2', '1', '2020-04-01'),
+        ...ratio('1', '3', '2020-05-01'),
+        optionCancellation('x', 'o', taken),
+      ]);
+    expect(history('13')).toEqual([]);
+    expect(history('12')).toEqual(['split_rounding?']);
+    expect(history('9')).toEqual(['partial_without_balance']);
+    expect(history('40')).toEqual(['overdraw']);
+  });
+
+  it('may leave a share that grows before its certificate is made', () => {
+    // 3 halved is 1.5 or, rounded, 2. One is sold, and the other is 4 when the balance is issued.
+    const history = (balance: string) =>
+      findings([
+        stock('s', { quantity: '3' }),
+        ...ratio('1', '2', '2020-06-01'),
+        stockTransfer('x', 's', '1', ['t'], { balance_security_id: 'b' }),
+        stock('t', { date: D, quantity: '1', stakeholder_id: 'bob' }),
+        ...ratio('4', '1', LATER),
+        stock('b', { date: LATER, quantity: balance }),
+      ]);
+    expect(history('4')).toEqual(['split_rounding?', 'output_after_event?']);
+    expect(history('20')).toEqual(['balance_quantity', 'output_after_event?']);
+  });
+});

@@ -201,18 +201,18 @@ function checkDraw(
 
   const held = balanceId === undefined ? 0n : issuedTo(balanceId, security, book);
   if (takesEverything(draw)) {
-    if (balanceId !== undefined && (held === undefined || held === 0n)) {
+    if (balanceId === undefined) {
+      if (remainder !== 0n) reportRounding(event, 'balance_security_id', available, quantity, [securityId], report);
+      return;
+    }
+    if (held === undefined || held === 0n) {
       report.add('balance_on_full_event', {
         record,
         message: `${record.subject} takes all of ${securityId}, but names ${balanceId} as its balance`,
         securityIds: [securityId, balanceId],
       });
-    } else if (held !== undefined && !equalWithin(held, remainder, reading.tolerance)) {
-      reportBalance(event, security, draw, held, uncertainty, report);
-    } else if (held !== undefined && held !== remainder) {
-      reportRounding(event, 'balance_security_id', available, quantity + held, [securityId], report);
+      return;
     }
-    return;
   }
 
   if (balanceId === undefined) {
