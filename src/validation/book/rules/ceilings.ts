@@ -5,8 +5,9 @@ import { parseDate } from '../dates';
 import { EVER, findExcesses, type Excess, type LevelChange, type LimitChange } from '../levels';
 import { textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
+import type { ClassSplits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { formatUnits, ONE, type Units } from '../units';
+import { formatUnits, ONE, scaleUnits, type Units } from '../units';
 
 /**
  * Outstanding stock against authorized shares, over the whole history. Repurchased shares leave the total, because OCF
@@ -55,22 +56,26 @@ function outstandingByClass(book: Book): Map<string, LevelChange[]> {
     const { family, classId, end } = security;
     // A retracted issuance never took effect.
     if (family !== 'stock' || classId === undefined || end?.event.action === 'retraction') continue;
-    for (const change of holdingChanges(security)) pushTo(classes, classId, change);
+    for (const change of holdingChanges(security, book.splitsOf(classId))) pushTo(classes, classId, change);
   }
   return classes;
 }
 
-function holdingChanges({ intervals, splits, issuance }: SecurityTimeline): LevelChange[] {
+function holdingChanges({ intervals, splits, issuance }: SecurityTimeline, classSplits: ClassSplits): LevelChange[] {
   let held = { units: 0n, from: EVER };
-  return intervals.map(({ from, units = 0n }) => {
+  return intervals.flatMap(({ from, units = 0n }) => {
     const before = splits.scaleBetween(held.units, held.from, from);
     held = { units, from };
     const change = units - before;
-    // The class total scales on the day of every split, so shares already in the units of one count from that day.
-    const day = splits.leftOut?.date ?? from;
-    return day > from
-      ? { date: day, units: splits.scaleBetween(change, from, day), record: issuance }
-      : { date: from, units: change, record: issuance };
+    const ahead = splits.leftOut;
+    if (ahead === undefined || ahead.date <= from) return [{ date: from, units: change, record: issuance }];
+    // Shares already in the units of a split to come count in today's until its day, when the class total scales.
+    const today = scaleUnits(change, ahead.denominator, ahead.numerator);
+    const rounding = splits.scaleBetween(change, from, ahead.date) - classSplits.scaleBetween(today, from, ahead.date);
+    return [
+      { date: from, units: today, record: issuance },
+      { date: ahead.date, units: rounding, record: issuance },
+    ];
   });
 }
 

@@ -117,6 +117,22 @@ describe('authorized shares', () => {
     expect(history('10')).toEqual(['reissuance_split_mismatch?', 'class_over_authorized?']);
   });
 
+  it('count certificates that were reissued for a split in the old units until its day', () => {
+    const history = (quantity: string) =>
+      findings([
+        small('100'),
+        lot('s'),
+        stockSplit('x', '2', '1', { stock_class_id: 'b', date: '2021-02-01' }),
+        raise('a', '300', '2021-02-01'),
+        tx('TX_STOCK_REISSUANCE', 'r', { security_id: 's', resulting_security_ids: ['t'], split_transaction_id: 'x' }),
+        lot('t', { date: D, quantity: '200' }),
+        lot('u', { date: '2021-01-20', quantity }),
+        tx('TX_STOCK_CANCELLATION', 'c', { security_id: 'u', date: '2021-01-25', quantity, reason_text: 'x' }),
+      ]);
+    expect(history('0.5')).toEqual(['reissuance_split_mismatch?']);
+    expect(history('10')).toEqual(['reissuance_split_mismatch?', 'class_over_authorized?']);
+  });
+
   it('have no limit when the class is unlimited, until an adjustment sets one', () => {
     const history = [small('UNLIMITED'), lot('s', { quantity: '99999999999' })];
     expect(findings(history)).toEqual([]);
