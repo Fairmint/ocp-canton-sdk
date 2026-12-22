@@ -19,6 +19,7 @@ describe('replication subpath exports', () => {
       'createOcfMismatchError',
       'diffOcfObjects',
       'extractCantonOcfManifest',
+      'extractCantonOcfManifestWithReport',
       'getCapTableState',
       'getEntityTypeLabel',
       'getOcfSchema',
