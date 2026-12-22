@@ -28,21 +28,119 @@ const ocp = new OcpClient({
 });
 ```
 
+## Replicate a book
+
+A load or an update of a cap table goes through these steps. `ocfObjects` is the company's OCF data
+and `issuerPartyId` its party on the ledger:
+
+```ts
+import {
+  mapOcfObjectTypeToEntityType,
+  type OcfCreateOperation,
+} from '@open-captable-protocol/canton';
+import {
+  assessCapTableCapacity,
+  buildCantonOcfDataMap,
+  computeReplicationDiff,
+  extractCantonOcfManifest,
+  normalizeObjectType,
+  planCapTableCreateBatches,
+} from '@open-captable-protocol/canton/replication';
+
+// 1. Load the source, and extract what the ledger holds.
+const capTable = ocp.OpenCapTable.capTable;
+const state = await capTable.getState(issuerPartyId);
+if (!state) throw new Error('Create the issuer first');
+const manifest = await extractCantonOcfManifest(canton.ledger, state);
+
+// 2. See how much room the cap table has.
+console.log(assessCapTableCapacity(state));
+
+// 3. Compare the source with the ledger.
+const source = ocfObjects.map((data) => {
+  const entityType = mapOcfObjectTypeToEntityType(normalizeObjectType(data.object_type));
+  if (!entityType) throw new Error(`Unknown object_type ${data.object_type}`);
+  return { entityType, data };
+});
+const diff = computeReplicationDiff(source, state, {
+  cantonOcfData: buildCantonOcfDataMap(manifest),
+  securityIds: state.securityIds,
+});
+
+// 4. Plan the batches of a first load.
+const creates = diff.creates.map(
+  ({ entityType, data }) => ({ type: entityType, data }) as OcfCreateOperation
+);
+const batches = planCapTableCreateBatches(creates);
+
+// 5. Write them, each on the cap table that the one before it left.
+let { capTableContractId } = state;
+for (const { operations } of batches) {
+  const commandId = `load-${capTableContractId}`;
+  const batch = capTable.update({ capTableContractId, actAs: [issuerPartyId], commandId });
+  for (const operation of operations) batch.createOperation(operation);
+  capTableContractId = (await batch.execute()).updatedCapTableCid;
+}
+```
+
+1. **Extract or load.** `extractCantonOcfManifest` reads several contracts at a time and throws when
+   an object that the cap table lists is missing or unreadable. With `failOnReadErrors: false`,
+   `extractCantonOcfManifestWithReport` lists what it skipped, and throws only when reads keep
+   failing for a network reason. Do not compute a diff from a manifest that lacks objects.
+2. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
+   one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
+   given the numbers of creates, edits and deletes, how close a write comes. `CapTableBatch` logs a
+   warning when it is given `capacity`.
+3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
+   Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
+   before you go on.
+4. **Plan batches.** `planCapTableCreateBatches` splits creates into batches that can be submitted
+   one after the other. The load is then not atomic, and the limit on the size of the book stays.
+   Submit deletes before the creates and edits after them; a small update fits in one batch.
+5. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
+   store. `planCapTableCreateBatches` converts every create, so it throws this error before any of
+   them is written.
+
 ## Upgrading
 
 ### From 0.8.30 or earlier
 
 **Look at the first diff before you submit it.** `computeReplicationDiff` can return edits for data
-that has not changed, because some values that were changed or lost are now written as given: the
-all-zero UUID in a text, the exit multiple of a convertible note, and a `current_relationship` that
-`current_relationships` lacks, an empty list included. A record stored without them gets one edit.
+that has not changed, because it now sees differences that it used to miss:
 
-Text that looks like a decimal (`1.10` became `1.1`) and comments of spaces are now written as given
-too, but the comparison still takes both forms for equal. A record that already holds the changed
-text keeps it until something else on the record is edited.
+- **`vestings` are compared.** If your source computes them instead of recording them, pass
+  `ignoredFields: ['vestings']`. `DEFAULT_INTERNAL_FIELDS` no longer has the field, so
+  `stripInternalFields` keeps it.
+- **`stock_class_id` is compared** on every type but a stock plan. The way back is
+  `ignoredFields: ['stock_class_id']`.
+- **Text and decimals are compared exactly**, in `ocfCompare`, `ocfDeepEqual` and `diffOcfObjects`
+  too. A trailing space, or `007` against `7`, is a difference. There is no switch: correct the
+  source, or clean it before the diff.
+- **Some values that were changed or lost are now written as given:** text that looks like a decimal
+  (`1.10` became `1.1`), comments of spaces, the all-zero UUID in a text, the exit multiple of a
+  convertible note, and a `current_relationship` that `current_relationships` lacks, an empty list
+  included. A record stored without them gets one edit.
 
 An omitted `type` or `discount` of a conversion right now equals the stored default and is no longer
 an edit.
+
+**`conflicts` lists more.** It now has security ids that two source items share, with or without the
+`securityIds` option, and ids that issuances of different types share. The contract refuses a clash
+within one type, where `heldBy.entityType` equals `entityType`, and accepts most others, so a job
+that stops on any conflict should filter them. A create that replaces an issuance deleted in the
+same diff is no longer a conflict. `duplicates` lists repeated source items, which were dropped
+without a word.
+
+**Extraction is stricter and parallel.**
+
+- A listed object that the ledger does not return makes `extractCantonOcfManifest` throw
+  `CONTRACT_NOT_FOUND`. It used to be left out. `failOnReadErrors: false` leaves it out again, but
+  also every object that cannot be read for another reason.
+- With `failOnReadErrors: false` it now also throws when reads keep failing for a network reason, by
+  default after three times `concurrency` failures in a row. Raise `maxConsecutiveNetworkFailures`
+  to go on for longer. It always throws when every listed object fails that way.
+- It reads 10 contracts at a time. `concurrency: 1` reads one after the other, as before.
+- An error thrown by `logger` is ignored.
 
 **Some errors come earlier, or look different.**
 
@@ -54,6 +152,9 @@ an edit.
   operation. There is no way back, as the ledger does not store the value.
 - A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
   a required reference is reported as a placeholder, no longer as a missing or mistyped value.
+- An object too large to check has the code `OUT_OF_RANGE` and the classification
+  `json_budget_exceeded`, not `invalid_ocf_json`. A write that the ledger refuses for its size has
+  the classification `cap_table_capacity_exceeded`, not `contract_error`.
 
 **More OCF is accepted.** If you relied on the SDK to refuse one of these, check for it yourself:
 numbers such as `+100` and percentages such as `.2`, properties set to `undefined`, the
@@ -62,9 +163,12 @@ rights without a `type`, convertible rights on a warrant, and vesting triggers r
 condition on another branch. `parseOcfObject` and `normalizeOcfData` return decimals as given, so
 `1.00` stays `1.00`.
 
-**A type that changed.** `WarrantTriggerConversionRight` includes `ConvertibleConversionRight`. Code
-that takes every right but a warrant right for a stock class right has to check `type`, in plain
-JavaScript too.
+**Types that changed.**
+
+- `ReplicationDiff.duplicates` and `SecurityIdConflict.origin` are required. Code that builds these
+  objects, such as a test, adds `duplicates: []` and `origin: 'canton'`.
+- `WarrantTriggerConversionRight` includes `ConvertibleConversionRight`. Code that takes every right
+  but a warrant right for a stock class right has to check `type`, in plain JavaScript too.
 
 ## Repository setup and checks
 
