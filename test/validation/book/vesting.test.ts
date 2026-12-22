@@ -256,6 +256,32 @@ describe('vesting records', () => {
       expect(continued('own')).toEqual(['vesting_off_path?']);
     });
 
+    it('may go on along either path when only one of its sources had other terms', () => {
+      const branches = vestingTerms('own', [
+        condition('start', ON_START, ['left', 'right'], part('0', '1')),
+        condition('left', ON_EVENT, ['left-2'], part('1', '2')),
+        condition('left-2', ON_EVENT, [], part('1', '2')),
+        condition('right', ON_EVENT, ['right-2'], part('1', '2')),
+        condition('right-2', ON_EVENT, [], part('1', '2')),
+      ]);
+      const merged = (otherTerms: string, ...conditionIds: string[]) =>
+        findings([
+          branches,
+          terms,
+          stock('s', { vesting_terms_id: 'own' }),
+          vestingStart('v', 's'),
+          vestingEvent('e', 's', 'left', { date: '2020-06-01' }),
+          stock('t', { vesting_terms_id: otherTerms }),
+          vestingStart('w', 't'),
+          tx('TX_STOCK_CONSOLIDATION', 'x', { security_ids: ['s', 't'], resulting_security_id: 'm' }),
+          stock('m', { date: D, quantity: '200', vesting_terms_id: 'own' }),
+          ...conditionIds.map((id, index) => vestingEvent(`g${index}`, 'm', id, { date: `2022-0${index + 1}-01` })),
+        ]);
+      expect(merged('two', 'left-2', 'right-2')).toEqual([]);
+      expect(merged('two', 'right-2', 'left-2')).toEqual([]);
+      expect(merged('own', 'left-2', 'right', 'left')).toEqual(['vesting_off_path?', 'vesting_off_path?']);
+    });
+
     it('go on from any of several sources', () => {
       const lot = (id: string) => stock(id, { vesting_terms_id: 'two' });
       const merged = (...met: OcfJson[]) =>

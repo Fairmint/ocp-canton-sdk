@@ -228,7 +228,7 @@ function checkOrder(
     }
     const isFollowed = (id: LastMet): boolean => id !== undefined && comesTo(id, conditionId, graph);
     // Shares that came from another path are still where they were.
-    const elsewhere = latest.some(isFollowed) ? latest.filter((id) => id !== undefined && !isFollowed(id)) : [];
+    const elsewhere = latest.length > 1 ? latest.filter((id) => !isFollowed(id)) : [];
     latest = action === 'vesting_start' ? [conditionId] : [...elsewhere, conditionId];
     path.push({ condition, latest });
   }
