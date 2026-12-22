@@ -51,6 +51,8 @@ export interface Book {
   /** Per security, the events that name it as their balance or result. An event never claims its own source. */
   readonly claims: ReadonlyMap<string, readonly SuccessorClaim[]>;
   readonly splitsOf: (classId: string | undefined) => ClassSplits;
+  /** The days of the splits of all classes. */
+  readonly splitDays: ReadonlySet<string | undefined>;
   /**
    * The security that stands for all those made of the same shares: by transfers, balances, reissuances,
    * consolidations, exercises and releases. A conversion makes other shares, so it starts a new lineage.
@@ -117,7 +119,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
   /** A certificate made for a split is in its units already, even when it is dated before that split. */
   const splitsOn = (securityId: string, classId: string | undefined): ClassSplits => {
     const all = splitsOf(classId);
-    const split = splitsAhead.get(securityId);
+    const split = splitsAhead.splitOf.get(securityId);
     if (split === undefined || textOf(split.data, 'stock_class_id') !== classId) return all;
     const others = reissuedFor.get(split) ?? all.without(split);
     reissuedFor.set(split, others);
@@ -139,7 +141,12 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
         issuance,
         classId: units.classId,
         splits: splitsOn(securityId, units.classId),
-        uncertainty: issuancesOfId.length > 1 ? 'several issuances share the security_id' : units.uncertainty,
+        uncertainty:
+          issuancesOfId.length > 1
+            ? 'several issuances share the security_id'
+            : splitsAhead.ofSeveral.has(securityId)
+              ? 'the certificate was made ahead of several splits'
+              : units.uncertainty,
         events: eventsOn.get(securityId) ?? [],
         issuedBy: (id) => {
           const issued = issuances.get(id)?.[0];
@@ -200,6 +207,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     effectsOf: (event) => effects.get(event) ?? [],
     claims,
     splitsOf,
+    splitDays: new Set(ofType('TX_STOCK_CLASS_SPLIT').map(({ date }) => date)),
     lineageOf: (securityId) => lineages.find(securityId),
     triggersOf,
     vestingGraphOf,

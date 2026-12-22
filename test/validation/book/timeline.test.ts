@@ -191,6 +191,45 @@ describe('splits', () => {
     ).toEqual([]);
   });
 
+  it('may share a day in no known order, which leaves the quantities of that day open', () => {
+    const splits = [...forward('x'), stockSplit('y', '3', '1'), authorize('z', '60000000')];
+    const quiet = (history: OcfJson[]) => findings(history).filter((rule) => rule !== 'output_after_event?');
+    for (const between of ['200', '300']) {
+      const cancelled = [stock('s'), ...splits, stockCancellation('c', 's', between)];
+      expect(quiet(cancelled)).toEqual(['quantity_mismatch_uncertain?']);
+      const issued = [stock('s', { date: D }), ...splits, stockCancellation('c', 's', between, { date: LATER })];
+      expect(quiet(issued)).toEqual(['split_units_ambiguous?', 'quantity_mismatch_uncertain?']);
+      const balance = [
+        stock('s', { quantity: '110' }),
+        stockCancellation('c', 's', '10', { date: '2020-06-01', balance_security_id: 'b' }),
+        stock('b', { date: D, quantity: between }),
+      ];
+      expect(quiet([...balance, ...splits])).toEqual(['quantity_mismatch_uncertain?']);
+      const sold = [
+        stock('s'),
+        ...splits,
+        stockTransfer('t', 's', '100', ['b'], { date: '2020-06-01' }),
+        stock('b', { date: D, quantity: between, stakeholder_id: 'bob' }),
+      ];
+      expect(quiet(sold)).toEqual(['quantity_mismatch_uncertain?']);
+    }
+    const later = [stock('s'), ...splits, stockCancellation('c', 's', '200', { date: LATER })];
+    expect(findings(later)).toEqual(['partial_without_balance']);
+  });
+
+  it('may leave a grant from the day of an earlier split unadjusted', () => {
+    const history = (quantity: string) =>
+      findings([
+        option('o'),
+        ...forward('x', { date: '2020-01-01' }),
+        stockSplit('y', '1', '10'),
+        optionCancellation('c', 'o', quantity, { date: LATER }),
+      ]);
+    expect(history('10')).toEqual([]);
+    for (const other of ['20', '100', '200']) expect(history(other)).toEqual(['split_units_ambiguous?']);
+    expect(history('201')).toEqual(['overdraw']);
+  });
+
   it('may be recorded as a reissuance of every certificate', () => {
     const reissued = (date: string, quantity: string, fields: OcfJson = {}) => [
       stock('s'),

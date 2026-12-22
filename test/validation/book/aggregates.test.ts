@@ -418,6 +418,48 @@ describe('stock plan pools', () => {
     expect(history('205')).toEqual(['return_exceeds_released', 'split_units_ambiguous?']);
   });
 
+  it('may get back the shares after a split of a grant that kept its terms', () => {
+    const history = (parts: Array<[cancelled: string, returned: string]>) =>
+      findings([
+        option('o'),
+        stockSplit('split', '2', '1'),
+        authorize('a', '20000000'),
+        ...parts.flatMap(([cancelled, returned], index) => {
+          const [id, date] = [index === 0 ? 'o' : 'b', `2021-0${index + 2}-01`];
+          const isLast = index === parts.length - 1;
+          return [
+            optionCancellation(`x${index}`, id, cancelled, { date, balance_security_id: isLast ? undefined : 'b' }),
+            ...(isLast ? [] : [option('b', { date, quantity: '60' })]),
+            poolReturn(`r${index}`, id, returned, { date }),
+          ];
+        }),
+      ]);
+    expect(history([['100', '100']])).toEqual(['split_units_ambiguous?']);
+    const known = ['split_units_ambiguous?', 'return_quantity_uncertain?'];
+    expect(history([['100', '200']])).toEqual(known);
+    expect(
+      history([
+        ['40', '80'],
+        ['60', '120'],
+      ])
+    ).toEqual(known);
+    expect(history([['100', '205']])).toEqual(['return_exceeds_released', 'split_units_ambiguous?']);
+  });
+
+  it('miss the return of a single share, also in a class that splits', () => {
+    const history = (date: string) =>
+      findings([
+        plan('1'),
+        grant('o', { quantity: '1' }),
+        optionCancellation('x', 'o', '1'),
+        stockSplit('split', '2', '1', { date: LATER }),
+        authorize('a', '20000000', { date: LATER }),
+        grant('p', { quantity: '1', date }),
+      ]);
+    expect(history('2021-02-01')).toEqual(['cancelled_without_return?']);
+    expect(history('2020-12-31')).toEqual(['cancelled_without_return?', 'plan_over_reserved?']);
+  });
+
   it('count plan stock, and its repurchase as a return', () => {
     const repurchased = [
       plan('100'),

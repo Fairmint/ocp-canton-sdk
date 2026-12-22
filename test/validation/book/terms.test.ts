@@ -325,6 +325,24 @@ describe('several sellers', () => {
     expect(crossed(['250', '50'])).toEqual(['successor_claimed_twice', 'successor_shared?']);
   });
 
+  it('may share only some of the certificates they deliver', () => {
+    const chained = (quantities: string[], more: OcfJson[] = []) =>
+      findings([
+        stock('s'),
+        stock('t'),
+        stockTransfer('x', 's', '100', ['u0', 'u1']),
+        stockTransfer('y', 't', '100', ['u1', 'u2']),
+        ...more,
+        ...quantities.map((quantity, index) => stock(`u${index}`, { stakeholder_id: 'bob', date: D, quantity })),
+      ]);
+    expect(chained(['60', '80', '60'])).toEqual(['successor_shared?']);
+    expect(chained(['100', '100', '100'])).toEqual(['transfer_results', 'successor_shared?']);
+    expect(chained(['60', '79', '60'])).toEqual(['transfer_results', 'successor_shared?']);
+    // An exercise that delivers one of them too may explain the rest.
+    const exercise = [option('o', { stakeholder_id: 'bob' }), optionExercise('z', 'o', '100', ['u2'])];
+    expect(chained(['100', '100', '100'], exercise)).toEqual(['successor_shared?', 'successor_shared?']);
+  });
+
   it('may deliver those in the units after a split', () => {
     const late = { between: forward, date: LATER };
     const errors = (quantities: string[], options: Crossed) =>

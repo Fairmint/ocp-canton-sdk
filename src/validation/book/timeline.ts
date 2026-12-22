@@ -82,6 +82,8 @@ export interface SecurityTimeline {
   readonly splits: ClassSplits;
   /** Whether what it is worth can change with no event: a convertible with interest, or a warrant of no fixed quantity. */
   readonly mayVary: boolean;
+  /** Why what it holds on another day than that of its issuance is not certain, whatever events do to it. */
+  readonly uncertainty: string | undefined;
   readonly steps: readonly SecurityStep[];
   readonly intervals: readonly QuantityInterval[];
   /** The step that ended the security. An option exercised in full has no such step, but holds zero. */
@@ -128,7 +130,8 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
    * quantity that OCF does not record, explains any number that is left, up to these.
    */
   let target: Holding | undefined;
-  let { uncertainty } = input;
+  const initialUncertainty = input.uncertainty ?? splits.doubtOn(issuedOn);
+  let uncertainty = initialUncertainty;
   let end: SecurityStep | undefined;
   const steps: SecurityStep[] = [];
   const intervals = new IntervalList(issuedOn, holding?.readings[0]?.units);
@@ -141,6 +144,7 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
       continue;
     }
 
+    uncertainty ??= splits.doubtOn(date);
     const before = holding === undefined ? undefined : advance(holding, input, date);
     target = target === undefined ? undefined : advance(target, input, date);
     const quantity = usableQuantity(event, issued);
@@ -196,6 +200,7 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
       family === 'convertible'
         ? mayAccrueInterest(issuance)
         : family === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED',
+    uncertainty: initialUncertainty,
     steps,
     intervals: intervals.list,
     end,
@@ -344,7 +349,7 @@ function advance(
       const kind = 'other_side_of_split';
       earlier.push({ ...splits.carry(reading, own, before), nextSplit: before, kind });
     }
-    if (adjustable && reading.kind === 'default') unadjusted.push({ ...reading, kind: 'unadjusted' });
+    if (adjustable) unadjusted.push({ ...reading, kind: 'unadjusted' });
   }
   return limited({ ...holding, date, readings: distinct([...after, ...earlier, ...unadjusted]) });
 }

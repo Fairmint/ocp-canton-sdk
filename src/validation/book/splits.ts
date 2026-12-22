@@ -54,6 +54,13 @@ export class ClassSplits {
     return countPrefix(this.splits, (split) => split.date <= date);
   }
 
+  /** Why the units of a day cannot be told: several splits share it, and OCF does not say in what order. */
+  doubtOn(date: string): string | undefined {
+    return this.countThrough(date) - this.countBefore(date) > 1
+      ? 'several splits of the class share a day, in no known order'
+      : undefined;
+  }
+
   without(record: BookRecord): ClassSplits {
     return new ClassSplits(
       this.splits.filter((split) => split.record !== record),

@@ -11,6 +11,7 @@ import {
   stock,
   stockCancellation,
   stockClass,
+  stockPlan,
   stockSplit,
   stockTransfer,
   tx,
@@ -867,6 +868,46 @@ describe('exercises on the day of a split', () => {
   });
 });
 
+describe('transfers in units that are not known', () => {
+  const wide = [stockClass('b'), stockPlan('wide', { stock_class_ids: ['common', 'b'] })];
+  const grant = (id: string, fields: OcfJson = {}) =>
+    option(id, { stock_plan_id: 'wide', stock_class_id: undefined, ...fields });
+  const sale = (id: string, from: string) =>
+    tx('TX_EQUITY_COMPENSATION_TRANSFER', id, { security_id: from, quantity: '100', resulting_security_ids: ['t'] });
+  const sold = (sources: string[], quantity: string, date: string, more: OcfJson[]) =>
+    findings([
+      ...wide,
+      ...sources.flatMap((id) => [grant(id), sale(`sale-${id}`, id)]),
+      grant('t', { quantity, date, stakeholder_id: 'bob' }),
+      ...more,
+    ]).filter((rule) => !['output_after_event?', 'plan_split_ambiguous?'].includes(rule));
+
+  it('may be scaled by a split of any class of the plan', () => {
+    const between = split(2, '2021-01-05');
+    expect(sold(['o'], '200', '2021-01-10', between)).toEqual(['quantity_mismatch_uncertain?']);
+    expect(sold(['o', 'p'], '400', '2021-01-10', between)).toEqual(['successor_shared?']);
+    expect(sold(['o'], '200', '2021-01-05', between)).toEqual(['quantity_mismatch_uncertain?']);
+    expect(sold(['o'], '200', D, split(2))).toEqual(['quantity_mismatch_uncertain?']);
+  });
+
+  it('are certain within one day without a split', () => {
+    const later = split(2, '2021-01-05');
+    expect(sold(['o'], '200', D, later)).toEqual(['transfer_results']);
+    expect(sold(['o', 'p'], '400', D, later)).toEqual(['successor_claimed_twice']);
+    expect(sold(['o'], '200', '2021-01-10', [])).toEqual(['transfer_results']);
+  });
+
+  it('may be into one certificate of another class', () => {
+    expect(
+      findings([
+        stockClass('b'),
+        ...['s', 't'].flatMap((id) => [stock(id), stockTransfer(`x-${id}`, id, '100', ['u'])]),
+        stock('u', { stock_class_id: 'b', date: D, quantity: '300', stakeholder_id: 'bob' }),
+      ])
+    ).toEqual(['successor_shared?', 'transfer_other_class?', 'transfer_other_class?']);
+  });
+});
+
 describe('a certificate that was reissued ahead of its split', () => {
   const EARLY = '2021-01-05';
   const reissuance = (id: string, from: string, to: string, fields: OcfJson = {}) =>
@@ -911,6 +952,27 @@ describe('a certificate that was reissued ahead of its split', () => {
     expect(sold(NEXT, '200')).toEqual([]);
     expect(sold('2021-01-20', '200')).toEqual(['output_after_event?']);
     expect(sold('2021-01-20', '400')).toEqual(['transfer_results', 'output_after_event?']);
+  });
+
+  it('may be reissued again ahead of another split, after which its quantity is not certain', () => {
+    const again = (more: OcfJson[]) =>
+      history([
+        reissuance('y', 'm', 'n', { date: NEXT, split_transaction_id: 'split-2021-02-01' }),
+        stock('n', { date: NEXT, quantity: '600' }),
+        ...split(3, '2021-02-01'),
+        ...more,
+      ]);
+    expect(again([cancelled('n', '600')])).toEqual(['quantity_mismatch_uncertain?']);
+    const sold = (date: string, quantity: string) =>
+      again([
+        stockTransfer('t', 'n', '600', ['o'], { date }),
+        stock('o', { date, quantity: '600', stakeholder_id: 'bob' }),
+        cancelled('o', quantity),
+      ]);
+    expect(sold('2021-01-08', '600')).toEqual(['quantity_mismatch_uncertain?']);
+    // After the first split only the second is still to come.
+    expect(sold('2021-01-20', '600')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(sold('2021-02-02', '500')).toEqual(['partial_without_balance', 'quantity_mismatch_uncertain?']);
   });
 
   it('is scaled by the split when it states the shares from before it', () => {

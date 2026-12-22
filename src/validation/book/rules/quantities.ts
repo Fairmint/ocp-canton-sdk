@@ -161,12 +161,15 @@ function checkDraw(
   const { securityId, family } = security;
   const { reading, quantity, remainder } = draw;
   const available = reading.units;
-  const balanceOn = balanceId === undefined ? undefined : book.securities.get(balanceId)?.issuedOn;
+  const balance = balanceId === undefined ? undefined : book.securities.get(balanceId);
+  const balanceOn = balance?.issuedOn;
   // A converted quantity of a convertible counts security units, while the convertible holds money.
   const uncertainty =
     family === 'convertible' && action === 'conversion'
       ? 'the converted quantity may count something other than the principal'
-      : (step.uncertainty ?? book.unitsDoubt(family, security.issuedOn, step.date, balanceOn ?? step.date));
+      : (step.uncertainty ??
+        balance?.uncertainty ??
+        book.unitsDoubt(family, security.issuedOn, step.date, balanceOn ?? step.date));
 
   if (remainder < 0n && !takesEverything(draw)) {
     const cause = reportMismatch(
@@ -394,6 +397,30 @@ function reportFit(
   return fit !== 'none';
 }
 
+/** Why what was transferred on a day may truthfully differ from what the results state. */
+export function transferDoubt(
+  source: SecurityTimeline,
+  results: readonly SecurityTimeline[],
+  date: string,
+  book: Book
+): string | undefined {
+  const { splits, classId, family } = source;
+  const all = [source, ...results];
+  if (all.some(({ mayVary }) => mayVary)) {
+    return family === 'convertible'
+      ? 'the amount may include interest that the new convertibles do not'
+      : 'the instrument does not fix the warrant quantity';
+  }
+  if (results.some((result) => result.classId !== classId)) return 'the results are in the units of another class';
+  // Without a split in between, the units do not matter.
+  if (!book.splitDays.has(date) && results.every(({ issuedOn }) => issuedOn === date)) return undefined;
+  return (
+    all.find(({ uncertainty }) => uncertainty !== undefined)?.uncertainty ??
+    splits.doubtOn(date) ??
+    book.unitsDoubt(family, date, ...results.map(({ issuedOn }) => issuedOn))
+  );
+}
+
 function checkTransferResults(event: BookEvent, book: Book, report: Reporter): void {
   const { record, quantity, families, resultIds } = event;
   const results = resultsOf(event, book);
@@ -403,7 +430,7 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
     return;
 
   const source = book.effectsOf(event)[0]?.security ?? first;
-  const { splits, classId, family } = source;
+  const { splits } = source;
   const date = record.date ?? first.issuedOn;
   const stated = { ...exactly(quantity.units), splits };
   const comparison = compareResults(
@@ -417,17 +444,6 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
   if (reportFit(event, comparison, ids, report)) return;
   const { expected, actual } = comparison;
 
-  let uncertainty: string | undefined;
-  if (source.mayVary || results.some(({ mayVary }) => mayVary)) {
-    uncertainty =
-      family === 'convertible'
-        ? 'the amount may include interest that the new convertibles do not'
-        : 'the instrument does not fix the warrant quantity';
-  }
-  if (results.some((result) => result.classId !== classId)) {
-    uncertainty ??= 'the results are in the units of another class';
-  }
-  uncertainty ??= book.unitsDoubt(family, date, ...results.map(({ issuedOn }) => issuedOn));
   reportMismatch(
     'transfer_results',
     {
@@ -436,7 +452,7 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
       expected,
       actual,
       message: `${record.subject} transfers ${formatUnits(quantity.units)}, but its results hold ${formatUnits(actual)}`,
-      uncertainty,
+      uncertainty: transferDoubt(source, results, date, book),
     },
     report
   );
@@ -454,7 +470,7 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
 
   const lots: Units[][] = [];
   let tolerance = 0n;
-  let uncertainty: string | undefined;
+  let { uncertainty } = result;
   for (const { step } of effects) {
     if (step.before === undefined || step.before.length === 0) return;
     lots.push(step.before.map(({ units }) => units));
@@ -595,6 +611,7 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
       message: `${record.subject} reissues ${formatUnits(expected)} of ${security.securityId} as ${formatUnits(actual)}`,
       uncertainty:
         step.uncertainty ??
+        results.find((result) => result.uncertainty !== undefined)?.uncertainty ??
         (splitId !== undefined && named < 0 && !book.full
           ? 'the split it names is not in the input'
           : book.unitsDoubt('stock', security.issuedOn, step.date, ...results.map(({ issuedOn }) => issuedOn))),

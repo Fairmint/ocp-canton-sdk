@@ -1,10 +1,11 @@
 import type { Book, SuccessorClaim } from '../book';
-import { findCycles, groupBy, pushTo } from '../collections';
+import { DisjointSets, findCycles, groupBy, pushTo } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type EventAction } from '../events';
 import { nameSome, type Reporter } from '../report';
 import { asStated, exactly } from '../splits';
 import type { SecurityTimeline } from '../timeline';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
+import { transferDoubt } from './quantities';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
@@ -71,32 +72,34 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
 }
 
 /**
- * Transfers that have the same several results, and nothing else in them, deliver together what they take. Each of the
- * results may be within bounds although all of them hold too much or too little.
+ * Transfers that share results, and nothing else in them, deliver together what they take. Each of the results may be
+ * within bounds although all of them hold too much or too little.
  */
 function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, report: Reporter): void {
-  const transfers = book.events.filter(({ action, resultIds }) => action === 'transfer' && resultIds.length > 1);
-  for (const group of groupBy(transfers, ({ resultIds }) => JSON.stringify([...resultIds].sort())).values()) {
+  const transfers = book.events.filter(({ action }) => action === 'transfer');
+  const connected = new DisjointSets<string>();
+  for (const { resultIds } of transfers) for (const id of resultIds) connected.merge(resultIds[0] ?? id, id);
+  const groups = groupBy(transfers, ({ resultIds: [id] }) => (id === undefined ? undefined : connected.find(id)));
+  for (const group of groups.values()) {
     const [first] = group;
     if (first === undefined || group.length < 2) continue;
-    const { record, resultIds, families } = first;
-    if (resultIds.some((id) => book.claims.get(id)?.length !== group.length)) continue;
+    const { record, families } = first;
+    const resultIds = [...new Set(group.flatMap((event) => event.resultIds))];
+    // One result alone is compared with what it is claimed by.
+    if (resultIds.length < 2) continue;
     const results = resultIds.flatMap((id) => book.securities.get(id) ?? []);
-    const classIds = new Set(
-      [...results, ...group.flatMap((event) => book.effectsOf(event).map(({ security }) => security))].map(
-        ({ classId }) => classId
-      )
-    );
-    // A result with a finding of its own has no quantity to trust, and another class has other units.
+    // A result with a finding of its own, or with something else in it, has no quantity to trust.
     const isComparable =
       results.length === resultIds.length &&
-      classIds.size === 1 &&
       results.every(
         ({ securityId, family, issued }) =>
           issued !== undefined &&
           families.includes(family) &&
           !claimedTwice.has(securityId) &&
-          book.issuances.get(securityId)?.length === 1
+          book.issuances.get(securityId)?.length === 1 &&
+          book.claims
+            .get(securityId)
+            ?.every(({ event, role }) => role === 'result' && event.record.type === record.type)
       );
     if (!isComparable) continue;
     const [firstResult] = results;
@@ -139,20 +142,22 @@ function rangeTransferred(
 ): { least: Units; most: Units } | undefined {
   let [least, most] = [0n, 0n];
   const [first] = results;
-  if (first === undefined || results.some(({ mayVary }) => mayVary)) return undefined;
-  const days = [...new Set(results.map(({ issuedOn }) => issuedOn))];
+  if (first === undefined) return undefined;
+  const resultOf = new Map(results.map((result) => [result.securityId, result]));
   const sources = transfers.map((event) => book.effectsOf(event)[0]?.security ?? first);
   // Lots that were reissued ahead of a split and lots that were not are in different units on one day.
   if (new Set(sources.map(({ splits }) => splits.leftOut)).size > 1) return undefined;
   for (const event of transfers) {
     const { record, quantity, resultIds } = event;
     const source = book.effectsOf(event)[0]?.security ?? first;
-    // What was transferred in another currency cannot be told, and neither can interest or an estimate.
-    if (quantity === undefined || quantity.currency !== first.issued?.currency || source.mayVary) return undefined;
+    const own = resultIds.flatMap((id) => resultOf.get(id) ?? []);
     const date = record.date ?? first.issuedOn;
-    if (book.unitsDoubt(first.family, date, ...days) !== undefined) return undefined;
+    // What was transferred in another currency cannot be told, and neither can interest, an estimate or unknown units.
+    if (quantity === undefined || quantity.currency !== first.issued?.currency) return undefined;
+    if (transferDoubt(source, own, date, book) !== undefined) return undefined;
+    const days = [...new Set(own.map(({ issuedOn }) => issuedOn))];
     // Every certificate may be rounded to whole shares, also when a split leaves none of them all a fraction.
-    const certificates = BigInt(results.length);
+    const certificates = BigInt(own.length);
     const ranges = days.map((day) => {
       const readings = source.splits.readingsBetween(exactly(quantity.units), date, day);
       const shares = certificates > 1n ? source.splits.readingsBetween(exactly(ONE), date, day) : [];
@@ -165,7 +170,7 @@ function rangeTransferred(
     });
     const rounding = largest(ranges.map((range) => range.rounding));
     // Another result of the transfer may have got any part of it.
-    if (resultIds.length === results.length) least += smallest(ranges.map((range) => range.least)) - rounding;
+    if (resultIds.length === own.length) least += smallest(ranges.map((range) => range.least)) - rounding;
     most += largest(ranges.map((range) => range.most)) + rounding;
   }
   return { least, most };

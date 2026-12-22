@@ -13,11 +13,17 @@ interface Certificates {
   readonly splitsOf: (classId: string | undefined) => ClassSplits;
 }
 
-/**
- * The certificates that are in the units after a split before its day, each with that split: those reissued for it,
- * and what is made of them until then. One that is stated in the units before the split all the same is left out.
- */
-export function findSplitsAhead(book: Certificates): Map<string, BookRecord> {
+export interface SplitsAhead {
+  /**
+   * The certificates that are in the units after a split before its day, each with that split: those reissued for it,
+   * and what is made of them until then. One that is stated in the units before the split all the same is left out.
+   */
+  readonly splitOf: ReadonlyMap<string, BookRecord>;
+  /** Those that may be in the units after another split to come as well, which is not followed. */
+  readonly ofSeveral: ReadonlySet<string>;
+}
+
+export function findSplitsAhead(book: Certificates): SplitsAhead {
   const candidates = new Map<string, BookRecord>();
   for (const [securityId, claimed] of book.claims) {
     const split = splitBehind(claimed, book.find);
@@ -44,15 +50,19 @@ export function findSplitsAhead(book: Certificates): Map<string, BookRecord> {
 
   // Sources come before what is made of them. Certificates in a circle never get their turn and stay candidates.
   const ready = [...candidates.keys()].filter((id) => !waiting.has(id));
+  const ofSeveral = new Set<string>();
   for (const id of ready) {
     if (!isAhead(id, candidates, book)) candidates.delete(id);
+    const split = candidates.get(id);
     for (const successor of successors.get(id) ?? []) {
+      const isBefore = (book.issuances.get(successor)?.[0]?.date ?? '') < (split?.date ?? '');
+      if (isBefore && (ofSeveral.has(id) || candidates.get(successor) !== split)) ofSeveral.add(successor);
       const left = (waiting.get(successor) ?? 0) - 1;
       waiting.set(successor, left);
       if (left === 0) ready.push(successor);
     }
   }
-  return candidates;
+  return { splitOf: candidates, ofSeveral };
 }
 
 function splitBehind(claims: readonly SuccessorClaim[], find: Certificates['find']): BookRecord | undefined {

@@ -90,6 +90,8 @@ interface Lineage {
   readonly delivers: boolean;
   /** Whether shares were converted into another class. What became of them then is not followed. */
   readonly converts: boolean;
+  /** Whether a split left the terms of a grant as they were, so that its shares are not those of the pool. */
+  readonly keepsTerms: boolean;
   /**
    * What the shares were granted as, in the units of each date. Performance units may pay out any number, and leave the
    * rest of their target to be cancelled, so what they paid out counts on top.
@@ -174,17 +176,19 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
     const returns: PoolReturn[] = [];
     const paidOut: Dated[] = [];
     const splitsOfAny = [...new Set(securities.map(({ splits }) => splits))];
-    let [delivers, converts, isUncertain] = [mixture !== undefined, false, false];
+    let [delivers, converts, keepsTerms, isUncertain] = [mixture !== undefined, false, false, false];
     for (const security of securities) {
       const { splits } = security;
-      isUncertain ||= security.issued === undefined || splits.hasUnreadable;
+      isUncertain ||= security.issued === undefined || security.uncertainty !== undefined;
       for (const step of security.steps) {
         const { action, record, quantity } = step.event;
         if (action === 'exercise' || action === 'release') delivers = true;
         if (action === 'conversion') converts = true;
+        if (step.draw?.reading.kind === 'unadjusted') keepsTerms = true;
         if (action === 'release' && quantity !== undefined && quantity.units > 0n)
           paidOut.push({ date: step.date, units: quantity.units });
         if (action === 'return_to_pool') {
+          isUncertain ||= splits.doubtOn(step.date) !== undefined;
           const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
           if (units === undefined) isUncertain = true;
           else if (units > 0n) {
@@ -200,6 +204,7 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
           continue;
         }
         if (action !== 'cancellation' && action !== 'repurchase' && action !== 'retraction') continue;
+        isUncertain ||= splits.doubtOn(step.date) !== undefined;
         const units = action === 'retraction' ? (step.before?.[0]?.units ?? undefined) : quantity?.units;
         if (units === undefined) isUncertain = true;
         else if (units > 0n)
@@ -219,6 +224,7 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
       mix: mixedRoots.has(mix) ? mix : undefined,
       delivers,
       converts,
+      keepsTerms,
       granted: securities
         .flatMap(({ securityId, issued, issuedOn, splits }): Dated[] =>
           issued === undefined || issued.units < 0n || derived.has(securityId)
@@ -311,7 +317,7 @@ function totalOn(end: string, entries: readonly Dated[], splits: ClassSplits): U
 
 /** What returned to pools, against what the same shares' cancellations and repurchases set free. */
 function checkReturns(lineage: Lineage, mix: Mix | undefined, report: Reporter): void {
-  const { returns, released, delivers, converts, isUncertain, planId } = lineage;
+  const { returns, released, delivers, converts, keepsTerms, isUncertain, planId } = lineage;
   const [first] = returns;
   const last = returns[returns.length - 1];
   if (first === undefined || last === undefined) return;
@@ -326,7 +332,7 @@ function checkReturns(lineage: Lineage, mix: Mix | undefined, report: Reporter):
   }
 
   // Shares may have been withheld from an exercise, or cancelled in a certificate of another class or with others.
-  const mayBeUnseen = delivers || converts || lineage.mix !== undefined;
+  const mayBeUnseen = delivers || converts || keepsTerms || lineage.mix !== undefined;
   const end = lastDate([...released, last]);
   const addFinding = (rule: OcfBookRuleId, tally: Tally, message: string): void => {
     const { returned, freed, outstanding } = tally;
@@ -546,7 +552,8 @@ function unreturnedOf({ released, returns, splits, delivers }: Lineage): Release
     const isGrant = security.family === 'equity_compensation' || !delivers;
     if (!isGrant || step.event.action === 'retraction' || scaled === 0n) continue;
     const open = covered === 0n ? units : (units * (scaled - covered)) / scaled;
-    if (open > (splits.splits.length > 0 ? ONE : 0n)) unreturned.push({ ...release, units: open });
+    // A split may leave a fraction of a share that no return mentions, but never a whole one.
+    if (open >= (splits.splits.length > 0 ? ONE : 1n)) unreturned.push({ ...release, units: open });
   }
   return unreturned;
 }

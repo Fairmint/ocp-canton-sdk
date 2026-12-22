@@ -230,6 +230,28 @@ describe('one list for thousands of events', () => {
   );
 
   it(
+    'follows transfers that each share a certificate with the next',
+    () => {
+      expectLinearGrowth(COUNT, (count) => {
+        const history = [
+          stockClass('b', authorized),
+          ...each(count, (index) => [
+            stock(`s${index}`, { stock_class_id: 'b' }),
+            stockTransfer(`x${index}`, `s${index}`, '100', [`t${index}`, `t${index + 1}`], { date: day(index) }),
+            stock(`t${index}`, { stock_class_id: 'b', stakeholder_id: 'bob', date: day(index) }),
+          ]),
+          stock(`t${count}`, { stock_class_id: 'b', stakeholder_id: 'bob', date: day(count) }),
+        ];
+        return () =>
+          expect(new Set(findings(history))).toEqual(
+            new Set(['transfer_results', 'output_after_event?', 'successor_shared?'])
+          );
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it(
     'takes more changes of one authorization than a function takes arguments',
     () => {
       const changes = Array.from({ length: 150_000 }, (_, index) =>
