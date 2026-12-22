@@ -217,7 +217,7 @@ without a word.
   also every object that cannot be read for another reason.
 - With `failOnReadErrors: false` it now also throws when reads keep failing for a network reason, by
   default after three times `concurrency` failures in a row. Raise `maxConsecutiveNetworkFailures`
-  to go on for longer.
+  to go on for longer. It always throws when every listed object fails that way.
 - It reads 10 contracts at a time. `concurrency: 1` reads one after the other, as before.
 - An error thrown by `logger` is ignored.
 

@@ -690,6 +690,25 @@ describe('extractCantonOcfManifest', () => {
       ).rejects.toMatchObject({ message: expect.stringMatching(/^Stopped after 6 reads in a row failed\./) });
     }, 15_000);
 
+    it('stops a partial extraction when every object of a small book fails for a network reason', async () => {
+      let lastFailure = 'HTTP 503: upstream unavailable';
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        throw new Error(contractId === 'cid-03' ? lastFailure : 'HTTP 503: upstream unavailable');
+      });
+      const extraction = async () =>
+        extractCantonOcfManifestWithReport(mockClient, stateWithStakeholders(4), { failOnReadErrors: false });
+
+      await expect(extraction()).rejects.toMatchObject({
+        code: OcpErrorCodes.CONNECTION_FAILED,
+        classification: 'network',
+        message: expect.stringMatching(/^Stopped after 4 reads in a row failed\./),
+      });
+
+      // Any other answer shows that the ledger is there.
+      lastFailure = 'HTTP 404: CONTRACT_EVENTS_NOT_FOUND';
+      expect((await extraction()).skipped).toHaveLength(4);
+    }, 15_000);
+
     it.each<[string, () => unknown]>([
       [
         'throw',

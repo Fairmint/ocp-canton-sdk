@@ -492,7 +492,8 @@ export interface ExtractCantonOcfOptions {
   /**
    * How many reads in a row may fail for a network reason, each after its retry, before a partial extraction throws
    * too. Default: three times `concurrency`. During an outage a "partial" manifest would hold almost nothing, but a blip
-   * fails all the reads under way together. With `failOnReadErrors` the first such failure throws anyway.
+   * fails all the reads under way together. Whatever the limit, it also throws when every listed object fails so. With
+   * `failOnReadErrors` the first such failure throws anyway.
    */
   maxConsecutiveNetworkFailures?: number;
 }
@@ -790,7 +791,8 @@ export async function extractCantonOcfManifestWithReport(
 
         log(`  ⚠️ Failed to fetch ${name} [${classification}]: ${cause.message}`);
         consecutiveNetworkFailures = classification === 'network' ? consecutiveNetworkFailures + 1 : 0;
-        const isOutage = consecutiveNetworkFailures >= maxConsecutiveNetworkFailures;
+        // A small book has too few objects to reach the limit, so all of them failing is an outage as well.
+        const isOutage = consecutiveNetworkFailures >= Math.min(maxConsecutiveNetworkFailures, total);
         if (isOutage || (failOnReadErrors && !benignMissing)) {
           const failure = `Failed to fetch ${name} (${classification})`;
           throw createDiagnosedContractReadError({
