@@ -729,8 +729,8 @@ export function computeReplicationDiff(
   // Track seen items to prevent duplicate create/edit operations
   const seenItems = new Map<string, Record<string, unknown>>();
 
-  // The first source item of each issuance type to claim each security_id, and the clashes already reported, by the
-  // holder's type and the claiming item
+  // For each security_id and issuance type, the source item that holds it: the first one on Canton, or else the first
+  // one. And the clashes already reported, by the holder's type and the claiming item
   const securityIdClaims = new Map<string, Array<{ entityType: OcfEntityType; id: string; existsInCanton: boolean }>>();
   const reportedClashes = new Set<string>();
 
@@ -772,7 +772,9 @@ export function computeReplicationDiff(
       // Prefer the claim that the contract refuses, one of the same type, over one it accepts.
       const sameTypeClaim = claims.find((other) => other.entityType === entityType);
       const earlierClaim = sameTypeClaim ?? claims[0];
-      if (!sameTypeClaim) securityIdClaims.set(securityId, [...claims, claim]);
+      if (!sameTypeClaim || (existsInCanton && !sameTypeClaim.existsInCanton)) {
+        securityIdClaims.set(securityId, [...claims.filter((other) => other !== sameTypeClaim), claim]);
+      }
       if (earlierClaim) {
         // Report the item that is still to be created, whichever order the source lists them in.
         const [holder, claimant] =

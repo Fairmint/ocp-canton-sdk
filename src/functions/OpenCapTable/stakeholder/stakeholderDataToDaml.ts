@@ -33,7 +33,14 @@ function phoneToDaml(phone: {
   };
 }
 
-function nameToDaml(n: Name): Fairmint.OpenCapTable.OCF.Stakeholder.OcfName {
+function nameToDaml(n: Name | undefined, fieldPath: string): Fairmint.OpenCapTable.OCF.Stakeholder.OcfName {
+  if (!n) {
+    throw new OcpValidationError(fieldPath, 'Required field is missing', {
+      code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+      expectedType: 'Name',
+      receivedValue: n,
+    });
+  }
   return {
     legal_name: n.legal_name,
     first_name: optionalString(n.first_name),
@@ -43,7 +50,7 @@ function nameToDaml(n: Name): Fairmint.OpenCapTable.OCF.Stakeholder.OcfName {
 
 function contactInfoToDaml(info: ContactInfo): Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfo {
   return {
-    name: nameToDaml(info.name),
+    name: nameToDaml(info.name, 'stakeholder.primary_contact.name'),
     phone_numbers: (info.phone_numbers ?? []).map(phoneToDaml),
     emails: (info.emails ?? []).map(emailToDaml),
   };
@@ -72,7 +79,7 @@ export function stakeholderDataToDaml(data: OcfStakeholder): Fairmint.OpenCapTab
 
   const payload: Fairmint.OpenCapTable.OCF.Stakeholder.StakeholderOcfData = {
     id: data.id,
-    name: nameToDaml(data.name),
+    name: nameToDaml(data.name, 'stakeholder.name'),
     stakeholder_type: stakeholderTypeToDaml(data.stakeholder_type),
     issuer_assigned_id: optionalString(data.issuer_assigned_id),
     primary_contact: data.primary_contact ? contactInfoToDaml(data.primary_contact) : null,

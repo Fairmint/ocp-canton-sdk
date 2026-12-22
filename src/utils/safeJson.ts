@@ -114,6 +114,8 @@ function tooManyValues(path: string, receivedValue: unknown): UnsafeJsonIssue {
 
 const BUDGET_ISSUE_KINDS: ReadonlySet<UnsafeJsonKind> = new Set([
   'array_too_large',
+  'depth',
+  'oversized_property_name',
   'too_many_properties',
   'too_many_values',
 ]);

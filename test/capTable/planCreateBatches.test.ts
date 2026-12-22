@@ -169,4 +169,15 @@ describe('planCapTableCreateBatches', () => {
       );
     }
   });
+
+  it('refuses a list with an accessor without reading it', () => {
+    const getter = jest.fn(() => stakeholder('a'));
+    const creates: OcfCreateOperation[] = [];
+    Object.defineProperty(creates, '0', { enumerable: true, configurable: true, get: getter });
+
+    expect(() => planCapTableCreateBatches(creates)).toThrow(
+      expect.objectContaining({ name: 'OcpValidationError', classification: 'invalid_ocf_json' })
+    );
+    expect(getter).not.toHaveBeenCalled();
+  });
 });

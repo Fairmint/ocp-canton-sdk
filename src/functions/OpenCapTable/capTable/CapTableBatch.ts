@@ -76,7 +76,8 @@ export interface CapTableBatchParams extends CommandObservabilityOptions {
   readAs?: string[];
   /**
    * Check the size of the write when the batch is built. A batch close to or over the limit is reported to
-   * `logger.warn`. Without this the batch does not know how large the cap table is, and nothing is checked.
+   * `logger.warn`, so this needs a `logger`, or `enforce`. Without this the batch does not know how large the cap
+   * table is, and nothing is checked.
    */
   capacity?: CapTableBatchCapacityCheck;
 }
@@ -124,7 +125,14 @@ export class CapTableBatch {
   private editMetas: BatchItemMeta[] = [];
   private deleteMetas: BatchItemMeta[] = [];
 
+  /** @throws OcpValidationError for a `capacity` check that could report to nobody: no `logger` and no `enforce` */
   constructor(params: CapTableBatchParams, client: LedgerJsonApiClient | null = null) {
+    if (params.capacity && !params.capacity.enforce && !params.logger) {
+      throw new OcpValidationError('batch.logger', 'A capacity check needs a logger to warn, or enforce: true', {
+        code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+        expectedType: 'SdkLogger',
+      });
+    }
     this.params = params;
     this.client = client;
   }

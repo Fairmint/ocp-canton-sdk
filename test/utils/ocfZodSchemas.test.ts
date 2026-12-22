@@ -216,6 +216,47 @@ describe('ocfZodSchemas', () => {
     });
   });
 
+  describe('values that conversion rights leave out', () => {
+    const issuance = {
+      object_type: 'TX_WARRANT_ISSUANCE',
+      id: 'issuance-1',
+      date: '2024-01-01',
+      security_id: 'security-1',
+      custom_id: 'W-1',
+      stakeholder_id: 'stakeholder-1',
+      security_law_exemptions: [],
+      purchase_price: { amount: '1', currency: 'USD' },
+      exercise_triggers: [
+        { conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' } },
+        { conversion_mechanism: { type: 'SAFE_CONVERSION', conversion_mfn: false } },
+        { conversion_mechanism: { type: 'VALUATION_BASED_CONVERSION', valuation_type: 'ACTUAL' } },
+      ].map((conversion_right, index) => ({
+        type: 'ELECTIVE_AT_WILL',
+        trigger_id: `trigger-${index}`,
+        conversion_right,
+      })),
+    };
+    const rights = (parsed: { exercise_triggers?: unknown }) =>
+      (parsed.exercise_triggers as Array<{ conversion_right: Record<string, unknown> }>).map(
+        ({ conversion_right }) => conversion_right
+      );
+
+    it('are stated in the typed result', () => {
+      expect(rights(parseOcfEntityInput('warrantIssuance', issuance))).toMatchObject([
+        { type: 'WARRANT_CONVERSION_RIGHT', conversion_mechanism: { discount: false } },
+        { type: 'CONVERTIBLE_CONVERSION_RIGHT' },
+        { type: 'WARRANT_CONVERSION_RIGHT' },
+      ]);
+    });
+
+    it('stay out of the input and of the untyped result', () => {
+      const before = structuredClone(issuance);
+      parseOcfEntityInput('warrantIssuance', issuance);
+      expect(issuance).toEqual(before);
+      expect(rights(parseOcfObject(issuance))).toEqual(rights(issuance));
+    });
+  });
+
   describe('canonical typed document locations', () => {
     const documentBase = {
       object_type: 'DOCUMENT',

@@ -167,8 +167,7 @@ export async function archiveFullCapTable(
         capTableContractId: currentCapTableCid,
         capTableContractDetails: { templateId: archiveContext.templateId },
         actAs: [issuerPartyId],
-        ...(options.logger ? { logger: options.logger } : {}),
-        capacity: { currentState: cantonState },
+        ...(options.logger ? { logger: options.logger, capacity: { currentState: cantonState } } : {}),
       },
       deleteClient
     );

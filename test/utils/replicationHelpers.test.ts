@@ -1243,6 +1243,22 @@ describe('computeReplicationDiff', () => {
       }
     });
 
+    it('reports each source item that claims the security_id of a kept issuance, whichever order they come in', () => {
+      const cantonState: CapTableState = {
+        ...createEmptyCantonState(),
+        entities: new Map([['stockIssuance', new Set(['tx-old-1', 'tx-old-2'])]]),
+      };
+      const diff = computeReplicationDiff(
+        [issuance('tx-new', 'sec-1'), issuance('tx-old-1', 'sec-1'), issuance('tx-old-2', 'sec-1')],
+        cantonState
+      );
+
+      expect(diff.conflicts).toMatchObject([
+        { id: 'tx-new', heldBy: { id: 'tx-old-1' } },
+        { id: 'tx-old-2', heldBy: { id: 'tx-old-1' } },
+      ]);
+    });
+
     // v34 refuses a clash within a type and accepts one between types, so the first must not hide behind the second.
     it('names the holder of the same type when a security_id is claimed in several types', () => {
       const diff = computeReplicationDiff(

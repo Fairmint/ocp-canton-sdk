@@ -369,7 +369,8 @@ function vestingKeys(value: unknown): string[] | undefined {
     const day = tryIsoDateToDateString(date);
     const decimal =
       typeof amount === 'number' ? canonicalNumber(amount) : typeof amount === 'string' && canonicalDecimal(amount);
-    if (day === null || typeof decimal !== 'string' || Object.keys(rest).length > 0) return undefined;
+    if (day === null || typeof decimal !== 'string' || !Object.values(rest).every((item) => item === undefined))
+      return undefined;
     if (decimal !== '0') keys.push(`${day} ${decimal}`);
   }
   return keys.sort();

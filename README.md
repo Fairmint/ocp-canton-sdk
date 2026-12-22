@@ -35,8 +35,10 @@ the company's OCF data and `issuerPartyId` its party on the ledger:
 
 ```ts
 import {
+  type CapTableBatch,
   mapOcfObjectTypeToEntityType,
   type OcfCreateOperation,
+  type OcfIssuer,
 } from '@open-captable-protocol/canton';
 import {
   assessCapTableCapacity,
@@ -67,8 +69,17 @@ const diff = computeReplicationDiff(source, state, {
   securityIds: state.securityIds,
 });
 if (diff.issuerMismatch) throw new Error(diff.issuerMismatch.message);
+const duplicate = diff.duplicates.find(({ identical }) => !identical);
+if (duplicate) throw new Error(`The source has two versions of ${duplicate.id}`);
+const conflict = diff.conflicts.find(
+  ({ entityType, heldBy }) => !heldBy || heldBy.entityType === entityType
+);
+if (conflict) throw new Error(conflict.message);
 
-// 4. Plan the batches of a first load.
+// 4. Plan the batches of a first load: only the issuer is there already.
+if (diff.deletes.length > 0 || diff.edits.some(({ entityType }) => entityType !== 'issuer')) {
+  throw new Error('This is an update: submit it as one batch');
+}
 const creates = diff.creates.map(
   ({ entityType, data }) => ({ type: entityType, data }) as OcfCreateOperation
 );
@@ -76,11 +87,15 @@ const batches = planCapTableCreateBatches(creates);
 
 // 5. Write them, each on the cap table that the one before it left.
 let { capTableContractId } = state;
-for (const { operations } of batches) {
+const write = async (fill: (batch: CapTableBatch) => void) => {
   const commandId = `load-${capTableContractId}`;
   const batch = capTable.update({ capTableContractId, actAs: [issuerPartyId], commandId });
-  for (const operation of operations) batch.createOperation(operation);
+  fill(batch);
   capTableContractId = (await batch.execute()).updatedCapTableCid;
+};
+for (const { data } of diff.edits) await write((batch) => batch.edit('issuer', data as OcfIssuer));
+for (const { operations } of batches) {
+  await write((batch) => operations.forEach((operation) => batch.createOperation(operation)));
 }
 ```
 
@@ -91,7 +106,7 @@ for (const { operations } of batches) {
 2. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
    one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
    given the numbers of creates, edits and deletes, how close a write comes. `CapTableBatch` logs a
-   warning when it is given `capacity`.
+   warning when it is given `capacity` and a `logger`, or refuses the write with `enforce: true`.
 3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
    Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
    before you go on. The diff never creates or deletes the issuer, because the contract cannot.

@@ -10,6 +10,7 @@ import {
   type OcfDataTypeFor,
   type OcfEntityType,
 } from '../functions/OpenCapTable/capTable/entityTypes';
+import { withStatedConversionDefaults } from './conversionRightType';
 import { assertSafeOcfJson } from './ocfJsonValidation';
 import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
 import { omitUndefinedProperties } from './safeJson';
@@ -497,11 +498,19 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
   return parseWithOcfSchema(normalized, objectType);
 }
 
+/** The types that hold conversion rights. */
+const CONVERSION_RIGHT_HOLDERS: ReadonlySet<OcfEntityType> = new Set([
+  'convertibleIssuance',
+  'stockClass',
+  'warrantIssuance',
+]);
+
 /**
  * Parse and validate OCF input for a specific SDK entity type.
  *
  * The input may use the spellings the OCF schema keeps for older data: a `TX_PLAN_SECURITY_*` object_type for an
- * equity compensation transaction, or a stock plan's `stock_class_id`. The result always has the canonical form.
+ * equity compensation transaction, or a stock plan's `stock_class_id`. It may also leave out the `type` of a conversion
+ * right, and `discount` where there is none. The result always has the canonical form.
  */
 export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, input: unknown): OcfDataTypeFor<T> {
   assertSafeOcfJson(input, entityType);
@@ -551,7 +560,7 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
     );
   }
 
-  return parsed;
+  return CONVERSION_RIGHT_HOLDERS.has(entityType) ? withStatedConversionDefaults(parsed) : parsed;
 }
 
 /**

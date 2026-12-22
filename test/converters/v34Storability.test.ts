@@ -293,7 +293,21 @@ const warrantMechanism = (refused: OcfRecord, accepted: OcfRecord, field: string
   { exercise_triggers: [atWill(warrantRight(accepted))] },
 ];
 
+const exerciseWindow = (period: number) => ({
+  termination_exercise_windows: [{ reason: 'VOLUNTARY_OTHER', period, period_type: 'DAYS' }],
+});
+
 const ROWS: readonly Row[] = [
+  // Whole numbers: a Daml Int has 64 bits, and the largest JavaScript number that fits is 2^63 - 1024.
+  ['convertibleIssuance', 'seniority', { seniority: 2 ** 63 }, { seniority: 2 ** 63 - 1024 }],
+  ['convertibleIssuance', 'seniority', { seniority: 1e21 }, { seniority: 1 }],
+  ['convertibleIssuance', 'seniority', { seniority: -1e19 }, { seniority: 1024 - 2 ** 63 }],
+  [
+    'equityCompensationIssuance',
+    'termination_exercise_windows[0].period',
+    exerciseWindow(2 ** 63),
+    exerciseWindow(2 ** 63 - 1024),
+  ],
   // Quantities
   ['convertibleCancellation', 'amount.amount', { amount: usd('0') }, { amount: usd('0.01') }],
   ['convertibleConversion', 'quantity_converted', { quantity_converted: '0' }, { quantity_converted: '0.0000000001' }],
@@ -702,7 +716,8 @@ describe('numbers above what a DAML Numeric(10) holds', () => {
 
   it.each([...fields.values()])('are refused in %s.%s', (entityType, path, tooLarge) => {
     const error = refusal(() => writeToLedgerData(entityType, tooLarge));
-    expect(`${entityType}.${path}`).toMatch(new RegExp(`(^|\\.)${error.fieldPath.replace(/[.[\]]/g, '\\$&')}$`));
+    // The error may name the path without the entity type.
+    expect(`.${entityType}.${path}`.slice(-error.fieldPath.length - 1)).toBe(`.${error.fieldPath}`);
     expect(error.message).toMatch(/28[- ]digit|28 digits/);
   });
 

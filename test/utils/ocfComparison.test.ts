@@ -133,6 +133,12 @@ describe('ocfDeepEqual', () => {
     }
   });
 
+  test('takes a property set to undefined in a vestings row as absent, as the writer does', () => {
+    const none = { date: '2024-02-01', amount: '0', note: undefined };
+    expect(ocfDeepEqual({ vestings: [none] }, {})).toBe(true);
+    expect(ocfDeepEqual({ vestings: [{ ...none, amount: '5' }] }, {})).toBe(false);
+  });
+
   test('does not let an ignored field of a row hide that two vestings arrays are the same', () => {
     const stored = [
       { date: '2024-02-01', amount: '5' },
