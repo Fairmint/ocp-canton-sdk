@@ -11,7 +11,7 @@ export function equityCompensationExerciseDataToDaml(d: OcfEquityCompensationExe
     id: d.id,
     security_id: d.security_id,
     date: dateStringToDAMLTime(d.date, 'equityCompensationExercise.date'),
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'equityCompensationExercise.quantity'),
     consideration_text: optionalString(d.consideration_text),
     resulting_security_ids: d.resulting_security_ids,
     comments: cleanComments(d.comments),

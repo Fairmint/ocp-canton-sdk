@@ -599,6 +599,7 @@ describe('VestingTerms Converters', () => {
     test.each([
       ['explicit plus, leading zeros, and trailing fractional zeros', '+000250.5000000000', '250.5'],
       ['leading zeros on an integer', '00000042', '42'],
+      ['hundreds of leading zeros', `${'0'.repeat(300)}42`, '42'],
       ['negative integer zero', '-0', '0'],
       ['negative decimal zero', '-0.0000000000', '0'],
       ['the full DAML Numeric 10 boundary', maximumDamlNumeric10, maximumDamlNumeric10],

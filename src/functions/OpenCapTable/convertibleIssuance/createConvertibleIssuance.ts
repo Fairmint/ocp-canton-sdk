@@ -7,6 +7,7 @@ import {
   isRecord,
   monetaryToDaml,
   normalizeNumericString,
+  normalizePercentageString,
   optionalDateStringToDAMLTime,
   optionalString,
   safeString,
@@ -163,7 +164,7 @@ function mechanismInputToDamlEnum(
           value: {
             conversion_discount:
               anyM.conversion_discount != null
-                ? normalizeNumericString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
+                ? normalizePercentageString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
                 : null,
             conversion_valuation_cap: anyM.conversion_valuation_cap
               ? monetaryToDaml(anyM.conversion_valuation_cap as Monetary, mechanismField('conversion_valuation_cap'))
@@ -218,7 +219,7 @@ function mechanismInputToDamlEnum(
                 }
 
                 return {
-                  rate: rate != null ? normalizeNumericString(rate, `${interestRatePath}.rate`) : null,
+                  rate: rate != null ? normalizePercentageString(rate, `${interestRatePath}.rate`) : null,
                   accrual_start_date: dateStringToDAMLTime(accrualStartDate, `${interestRatePath}.accrual_start_date`),
                   accrual_end_date: optionalDateStringToDAMLTime(
                     ir.accrual_end_date,
@@ -302,7 +303,7 @@ function mechanismInputToDamlEnum(
             compounding_type: compoundingToDaml(anyM.compounding_type),
             conversion_discount:
               anyM.conversion_discount != null
-                ? normalizeNumericString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
+                ? normalizePercentageString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
                 : null,
             conversion_valuation_cap: anyM.conversion_valuation_cap
               ? monetaryToDaml(anyM.conversion_valuation_cap as Monetary, mechanismField('conversion_valuation_cap'))
@@ -326,7 +327,7 @@ function mechanismInputToDamlEnum(
         return {
           tag: 'OcfConvMechPercentCapitalization',
           value: {
-            converts_to_percent: normalizeNumericString(
+            converts_to_percent: normalizePercentageString(
               anyM.converts_to_percent,
               mechanismField('converts_to_percent')
             ),
@@ -389,7 +390,7 @@ function mechanismInputToDamlEnum(
             discount_percentage:
               anyM.discount_percentage === '' || anyM.discount_percentage == null
                 ? null
-                : normalizeNumericString(anyM.discount_percentage as string, mechanismField('discount_percentage')),
+                : normalizePercentageString(anyM.discount_percentage as string, mechanismField('discount_percentage')),
             discount_amount: anyM.discount_amount
               ? monetaryToDaml(anyM.discount_amount as Monetary, mechanismField('discount_amount'))
               : null,
@@ -526,10 +527,10 @@ export function convertibleIssuanceDataToDaml(d: {
     ),
     consideration_text: optionalString(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions,
-    investment_amount: monetaryToDaml(d.investment_amount),
+    investment_amount: monetaryToDaml(d.investment_amount, 'convertibleIssuance.investment_amount'),
     convertible_type: convertibleTypeToDaml(d.convertible_type),
     conversion_triggers: d.conversion_triggers.map((t, idx) => buildTriggerToDaml(t, idx)),
-    pro_rata: d.pro_rata != null ? normalizeNumericString(d.pro_rata) : null,
+    pro_rata: d.pro_rata != null ? normalizeNumericString(d.pro_rata, 'convertibleIssuance.pro_rata') : null,
     seniority: d.seniority.toString(),
     comments: cleanComments(d.comments),
   };

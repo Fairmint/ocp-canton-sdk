@@ -12,7 +12,7 @@ export function warrantCancellationDataToDaml(d: OcfWarrantCancellation): Record
     security_id: d.security_id,
     reason_text: d.reason_text,
     date: dateStringToDAMLTime(d.date, 'warrantCancellation.date'),
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'warrantCancellation.quantity'),
     balance_security_id: optionalString(d.balance_security_id),
     comments: cleanComments(d.comments),
   };

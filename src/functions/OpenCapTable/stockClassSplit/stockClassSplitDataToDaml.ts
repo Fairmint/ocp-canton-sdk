@@ -25,8 +25,8 @@ export function stockClassSplitDataToDaml(d: OcfStockClassSplit): Record<string,
   }
   const splitRatio = d.split_ratio;
   const normalizedSplitRatio = {
-    numerator: normalizeNumericString(splitRatio.numerator),
-    denominator: normalizeNumericString(splitRatio.denominator),
+    numerator: normalizeNumericString(splitRatio.numerator, 'stockClassSplit.split_ratio.numerator'),
+    denominator: normalizeNumericString(splitRatio.denominator, 'stockClassSplit.split_ratio.denominator'),
   };
 
   return {
