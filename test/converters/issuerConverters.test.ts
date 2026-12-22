@@ -305,10 +305,19 @@ describe('Issuer Converters', () => {
       expect(damlIssuerDataToNative(damlIssuer).country_subdivision_of_formation).toBe(code);
     });
 
-    test.each([' ', '\t', '\n'])('rejects blank ledger subdivision name %p', (name) => {
+    test.each([' ', '\t', '\n'])('reads the blank ledger subdivision name %p, which the contract stores', (name) => {
       const damlIssuer = {
         ...baseDamlIssuer,
         country_subdivision_name_of_formation: name,
+      } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
+
+      expect(damlIssuerDataToNative(damlIssuer).country_subdivision_name_of_formation).toBe(name);
+    });
+
+    test('rejects an empty ledger subdivision name, which the contract cannot hold', () => {
+      const damlIssuer = {
+        ...baseDamlIssuer,
+        country_subdivision_name_of_formation: '',
       } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
 
       expect(() => damlIssuerDataToNative(damlIssuer)).toThrow(

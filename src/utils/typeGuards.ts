@@ -161,12 +161,13 @@ export function isOcfStockLegendTemplate(value: unknown): value is OcfStockLegen
 
 /**
  * Type guard for OcfStockPlan objects.
- * Typed SDK data uses only the canonical non-empty `stock_class_ids` field.
+ * Typed SDK data uses only the canonical non-empty `stock_class_ids` field, so a plan that still has the deprecated
+ * `stock_class_id` is valid OCF but does not match; `parseOcfEntityInput` converts it.
  */
 export function isOcfStockPlan(value: unknown): value is OcfStockPlan {
   try {
     parseOcfEntityInput('stockPlan', value);
-    return true;
+    return isObject(value) && Array.isArray(value.stock_class_ids);
   } catch {
     return false;
   }

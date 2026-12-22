@@ -503,9 +503,9 @@ describe('trap-free direct OCF writers', () => {
         id: 'non-json-document',
         md5: 'd41d8cd98f00b204e9800998ecf8427e',
         path: './agreement.pdf',
-        adversarial,
+        adversarial: [adversarial],
       } as never)
-    ).toThrow(expect.objectContaining({ fieldPath: 'document.adversarial' }));
+    ).toThrow(expect.objectContaining({ fieldPath: 'document.adversarial[0]' }));
   });
 
   test('reports structured errors for JSON objects in scalar and nested-object slots', () => {

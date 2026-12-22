@@ -257,6 +257,14 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
       (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
   },
   {
+    id: 'stakeholder-relationships-unordered',
+    description:
+      'OCF gives the order and the repeats of a stakeholder current_relationships array no meaning, so two arrays ' +
+      'with the same members are equivalent.',
+    match: { kind: 'suffix', path: 'current_relationships' },
+    isEquivalent: (valA, valB) => haveSameMembers(valA, valB),
+  },
+  {
     id: 'conversion-rights-single-1to1-ratio',
     description:
       'A stock class (or warrant) conversion_rights array holding exactly one complete 1:1 RATIO_CONVERSION right ' +
@@ -277,6 +285,14 @@ for (const rule of SCHEMA_DEFAULT_EQUIVALENCE_RULES) {
   Object.freeze(rule.match);
 }
 Object.freeze(SCHEMA_DEFAULT_EQUIVALENCE_RULES);
+
+/** Whether both values are arrays with the same members, whatever their order and repeats. */
+function haveSameMembers(valA: unknown, valB: unknown): boolean {
+  if (!Array.isArray(valA) || !Array.isArray(valB)) return false;
+  const membersA = new Set<unknown>(valA);
+  const membersB = new Set<unknown>(valB);
+  return membersA.size === membersB.size && [...membersA].every((member) => membersB.has(member));
+}
 
 /**
  * Match a dotted comparison path against a rule's matcher.

@@ -1,6 +1,7 @@
 import type { CompensationType } from '../types/native';
+import { mergeStakeholderRelationships } from './stakeholderRelationships';
 import { normalizeNumericString } from './typeConversions';
-import { normalizeZeroUuidSentinels } from './zeroUuidNormalization';
+import { normalizeZeroUuidReferences } from './zeroUuidNormalization';
 
 /**
  * Plan Security to Equity Compensation alias mappings.
@@ -176,6 +177,10 @@ function isObjectTypeEquityCompensationIssuance(objectType: unknown): boolean {
 
 /**
  * Canonicalize deprecated `option_grant_type` to `compensation_type`.
+ *
+ * `INTL` loses its meaning here: OCF has no international compensation type, so the grant is stored as a plain
+ * `OPTION`, and the v34 issuance has no `option_grant_type` field to keep the original in. Reading the contract back
+ * cannot recover it. The grant is still accepted, because refusing it would lose more than the label.
  *
  * Behavior:
  * - If only `option_grant_type` exists, derive `compensation_type`.
@@ -364,10 +369,9 @@ function stripDocumentNonDamlFields(data: Record<string, unknown>): Record<strin
  *
  * Rules:
  * - Apply only to Stakeholder objects.
- * - If `current_relationships` is an array, keep it authoritative and normalize
- *   ordering/duplicates for deterministic comparison.
- * - If `current_relationships` is missing and legacy `current_relationship` is
- *   a non-empty string, map it to `current_relationships: [value]`.
+ * - Merge the legacy value into the array exactly as the writer does
+ *   ({@link mergeStakeholderRelationships}). The array's order and repeats are
+ *   left as given: `ocfCompare` compares it as a set.
  */
 function normalizeStakeholderRelationships(data: Record<string, unknown>): Record<string, unknown> {
   const isStakeholderObject = data.object_type === 'STAKEHOLDER' || hasStakeholderPayloadShape(data);
@@ -378,29 +382,13 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
     throw new Error(`Invalid stakeholder current_relationships: expected array, got ${typeof relationshipsValue}`);
   }
 
-  if (Array.isArray(relationshipsValue)) {
-    const normalizedRelationships: string[] = [];
-    for (const value of relationshipsValue) {
-      if (typeof value !== 'string') {
-        throw new Error(`Invalid stakeholder current_relationships entry: expected string, got ${typeof value}`);
-      }
-      const trimmed = value.trim();
-      if (trimmed.length === 0) {
-        throw new Error('Invalid stakeholder current_relationships entry: empty string');
-      }
-      normalizedRelationships.push(trimmed);
+  for (const value of relationshipsValue ?? []) {
+    if (typeof value !== 'string') {
+      throw new Error(`Invalid stakeholder current_relationships entry: expected string, got ${typeof value}`);
     }
-
-    const uniqueSortedRelationships = Array.from(new Set(normalizedRelationships)).sort();
-    const alreadyNormalized =
-      uniqueSortedRelationships.length === relationshipsValue.length &&
-      uniqueSortedRelationships.every((value, index) => value === relationshipsValue[index]);
-    if (alreadyNormalized) return data;
-
-    return {
-      ...data,
-      current_relationships: uniqueSortedRelationships,
-    };
+    if (value.trim().length === 0) {
+      throw new Error('Invalid stakeholder current_relationships entry: empty string');
+    }
   }
 
   if (data.current_relationship !== undefined && typeof data.current_relationship !== 'string') {
@@ -417,7 +405,10 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
   const { current_relationship: _, ...rest } = data;
   return {
     ...rest,
-    current_relationships: [legacyRelationship],
+    current_relationships: mergeStakeholderRelationships(
+      relationshipsValue as string[] | undefined,
+      legacyRelationship
+    ),
   };
 }
 
@@ -454,12 +445,10 @@ function normalizeStockPlanClassIds(data: Record<string, unknown>): Record<strin
     throw new Error(`Invalid stock plan stock_class_id: expected string, got ${typeof data.stock_class_id}`);
   }
   if (typeof data.stock_class_id !== 'string') return data;
-  const legacyClassId = data.stock_class_id.trim();
-  if (legacyClassId.length === 0) {
-    throw new Error('Invalid stock plan stock_class_id: empty string');
-  }
+  if (data.stock_class_id === '') throw new Error('Invalid stock plan stock_class_id: empty string');
 
-  const { stock_class_id: _, ...rest } = data;
+  // An id is written as it is given, spaces included: a trimmed one would name another class.
+  const { stock_class_id: legacyClassId, ...rest } = data;
   return {
     ...rest,
     stock_class_ids: [legacyClassId],
@@ -647,53 +636,12 @@ function normalizeStockReissuanceSplitTransactionId(data: Record<string, unknown
   return rest;
 }
 
-/** Matches a well-formed decimal number (no backtracking risk). */
-const DECIMAL_NUMBER_PATTERN = /^-?\d+\.\d+$/;
-
-function hasTrailingDecimalZeros(value: string): boolean {
-  return value.endsWith('0') && DECIMAL_NUMBER_PATTERN.test(value);
-}
-
-/**
- * Recursively normalize numeric strings with trailing zeros in an OCF data object.
- *
- * Strips trailing zeros from decimal strings (e.g., "100000.00" -> "100000",
- * "0.10" -> "0.1") so semantically equivalent values compare as equal regardless
- * of source formatting.
- *
- * Only modifies string values that are decimal numbers ending in '0'.
- * Non-numeric strings (IDs, dates, enums, names) are never touched.
- */
-export function deepNormalizeNumericStrings(value: string): string;
-export function deepNormalizeNumericStrings(value: readonly unknown[]): readonly unknown[];
-export function deepNormalizeNumericStrings(value: Record<string, unknown>): Record<string, unknown>;
-export function deepNormalizeNumericStrings(value: unknown): unknown;
-export function deepNormalizeNumericStrings(value: unknown): unknown {
-  if (typeof value === 'string' && hasTrailingDecimalZeros(value)) {
-    return normalizeNumericString(value);
-  }
-  if (Array.isArray(value)) {
-    const mapped = value.map((item) => deepNormalizeNumericStrings(item));
-    return mapped.some((item, i) => item !== value[i]) ? mapped : value;
-  }
-  if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value);
-    const normalized = entries.map(([k, v]) => {
-      const normalizedValue = deepNormalizeNumericStrings(v);
-      return { entry: [k, normalizedValue] as const, changed: normalizedValue !== v };
-    });
-    if (normalized.every(({ changed }) => !changed)) return value;
-    return Object.fromEntries(normalized.map(({ entry }) => entry));
-  }
-  return value;
-}
-
 /**
  * Normalize OCF data for consistent comparison.
  *
  * This function applies normalizations to ensure semantically equivalent data compares as equal,
  * including:
- * - Treating exact all-zero UUID sentinel properties as absent
+ * - Treating the all-zero UUID in known optional references as absent (see normalizeZeroUuidReferences)
  * - Converting PlanSecurity object_type to the EquityCompensation equivalent
  * - Normalizing quantity_source based on quantity presence (see normalizeQuantitySource)
  * - Stripping Document fields that the DAML contract does not model (e.g. `date`)
@@ -704,7 +652,9 @@ export function deepNormalizeNumericStrings(value: unknown): unknown {
  * - Canonicalizing StockClassSplit legacy ratio fields
  * - Canonicalizing StockClassConversionRatioAdjustment legacy ratio fields
  * - Normalizing capitalization_definition_rules booleans for convertible issuances
- * - Normalizing numeric string formatting (strips trailing zeros from decimals)
+ *
+ * Numeric strings are left as given: the converters canonicalize each Numeric field, and `ocfCompare` compares
+ * those fields by value. A rewrite here could not tell a Numeric from an id or a comment that looks like one (`"1.10"`).
  *
  * @param data - The OCF data object that may contain an object_type field
  * @returns The normalized data, preserving unchanged references where possible
@@ -732,7 +682,7 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   if (prototype !== Object.prototype && prototype !== null) {
     throw new Error('Invalid OCF data: expected a plain object');
   }
-  const input = normalizeZeroUuidSentinels(data as Record<string, unknown>);
+  const input = normalizeZeroUuidReferences(data as Record<string, unknown>);
   // First normalize quantity_source for consistent comparison
   let result: Record<string, unknown> = normalizeQuantitySource(input);
 
@@ -778,8 +728,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   result = normalizeVestingTermsDefaults(result);
 
   result = normalizeCapitalizationDefinitionRules(result);
-
-  result = deepNormalizeNumericStrings(result);
 
   return result;
 }

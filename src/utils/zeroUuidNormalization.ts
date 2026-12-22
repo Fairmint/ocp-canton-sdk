@@ -1,54 +1,62 @@
+import { isRecord } from './typeConversions';
+
 /** Database sentinel used to represent an absent UUID reference. */
 export const ZERO_UUID = '00000000-0000-0000-0000-000000000000' as const;
 
+/** The optional references of a type, besides `balance_security_id`, that a source database may fill with the sentinel. */
+const OPTIONAL_REFERENCES: ReadonlyMap<string, readonly string[]> = new Map([
+  ['TX_STOCK_ISSUANCE', ['stock_plan_id', 'vesting_terms_id']],
+  ['TX_EQUITY_COMPENSATION_ISSUANCE', ['stock_class_id', 'stock_plan_id', 'vesting_terms_id']],
+  ['TX_PLAN_SECURITY_ISSUANCE', ['stock_class_id', 'stock_plan_id', 'vesting_terms_id']],
+  ['TX_WARRANT_ISSUANCE', ['vesting_terms_id']],
+  ['TX_STOCK_REISSUANCE', ['split_transaction_id']],
+]);
+
 /**
- * Recursively normalize the exact all-zero UUID sentinel to absence.
- *
- * Object properties containing the sentinel are omitted. Array positions are
- * retained as `undefined` so required array members still fail OCF schema
- * validation instead of being silently removed.
+ * The top-level fields of a type in which the all-zero UUID stands for no reference. The target classes of conversion
+ * rights are optional too, but nested: {@link normalizeZeroUuidReferences} clears them as well.
  */
-export function normalizeZeroUuidSentinels(value: string): string | undefined;
-export function normalizeZeroUuidSentinels(value: readonly unknown[]): readonly unknown[];
-export function normalizeZeroUuidSentinels(value: Record<string, unknown>): Record<string, unknown>;
-export function normalizeZeroUuidSentinels(value: unknown): unknown;
-export function normalizeZeroUuidSentinels(value: unknown): unknown {
-  if (value === ZERO_UUID) return undefined;
+function optionalReferenceFields(objectType: string): readonly string[] {
+  return ['balance_security_id', ...(OPTIONAL_REFERENCES.get(objectType) ?? [])];
+}
 
-  if (Array.isArray(value)) {
-    let result: unknown[] | undefined;
-
-    for (const [index, item] of value.entries()) {
-      const normalizedItem = normalizeZeroUuidSentinels(item);
-      if (normalizedItem !== item) {
-        result ??= value.slice();
-        result[index] = normalizedItem;
-      }
-    }
-
-    return result ?? value;
+function clearPlaceholders(data: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  if (!fields.some((field) => data[field] === ZERO_UUID)) return data;
+  const result = { ...data };
+  for (const field of fields) {
+    if (result[field] === ZERO_UUID) delete result[field];
   }
+  return result;
+}
 
-  if (value !== null && typeof value === 'object') {
-    const source = value as Record<string, unknown>;
-    let result: Record<string, unknown> | undefined;
+const clearRightTarget = (right: unknown): unknown =>
+  isRecord(right) ? clearPlaceholders(right, ['converts_to_stock_class_id']) : right;
 
-    for (const [key, item] of Object.entries(source)) {
-      if (item === ZERO_UUID) {
-        result ??= { ...source };
-        delete result[key];
-        continue;
-      }
+const clearTriggerTarget = (trigger: unknown): unknown =>
+  isRecord(trigger) && isRecord(trigger.conversion_right)
+    ? { ...trigger, conversion_right: clearRightTarget(trigger.conversion_right) }
+    : trigger;
 
-      const normalizedItem = normalizeZeroUuidSentinels(item);
-      if (normalizedItem !== item) {
-        result ??= { ...source };
-        result[key] = normalizedItem;
-      }
-    }
+/** The lists that hold conversion rights, each with how to clear the target class in one of its items. */
+const CONVERSION_RIGHT_LISTS: ReadonlyArray<[field: string, clearTarget: (item: unknown) => unknown]> = [
+  ['conversion_rights', clearRightTarget],
+  ['conversion_triggers', clearTriggerTarget],
+  ['exercise_triggers', clearTriggerTarget],
+];
 
-    return result ?? value;
+/**
+ * Treat the all-zero UUID a source database writes for an absent optional reference as absence.
+ *
+ * It is cleared from every optional reference of OCF: the top-level `optionalReferenceFields` of the type, and the
+ * `converts_to_stock_class_id` of the conversion rights of stock classes, convertibles and warrants. Every other string
+ * keeps the value, because the all-zero UUID is a valid OCF string.
+ */
+export function normalizeZeroUuidReferences(data: Record<string, unknown>): Record<string, unknown> {
+  const objectType = typeof data.object_type === 'string' ? data.object_type : '';
+  let result = clearPlaceholders(data, optionalReferenceFields(objectType));
+  for (const [field, clearTarget] of CONVERSION_RIGHT_LISTS) {
+    const items = result[field];
+    if (Array.isArray(items)) result = { ...result, [field]: items.map(clearTarget) };
   }
-
-  return value;
+  return result;
 }
