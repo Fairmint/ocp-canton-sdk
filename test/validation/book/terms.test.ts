@@ -430,6 +430,14 @@ describe('what the ledger does not keep', () => {
     ]);
   });
 
+  it('is reported with the refusal of the writers: an international option of another type', () => {
+    const subject = 'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o';
+    expect(validateOcfBook([...definitions(), option('o', { option_grant_type: 'INTL' })]).violations).toMatchObject([
+      { rule: 'option_grant_type_conflict', subject, message: expect.stringMatching(/takes INTL only with OPTION/) },
+      { rule: 'not_writable', subject, message: expect.stringMatching(/"INTL" conflicts with .* "OPTION_NSO"/) },
+    ]);
+  });
+
   it('is not the empty name of a financing', () => {
     const nameless = { object_type: 'FINANCING', id: 'f', name: '', date: D, issuance_ids: ['iss-s'] };
     expect(findings([stock('s'), nameless])).toEqual([]);
