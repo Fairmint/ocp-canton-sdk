@@ -1,17 +1,22 @@
 import type { Book } from '../book';
-import { countPrefix } from '../collections';
-import type { BookEvent } from '../events';
+import { countPrefix, DisjointSets, pushTo } from '../collections';
+import type { BookEvent, EventAction } from '../events';
 import { objectOf, textOf, unitsOf } from '../records';
-import type { Reporter } from '../report';
+import { nameSome, type Reporter } from '../report';
 import { exactly } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { formatUnits, largest, ONE, scaleUnits, sum, type Units } from '../units';
+import { formatUnits, largest, ONE, scaleUnits, smallest, sum, type Units } from '../units';
 import { hasVesting, roundingTolerance, statedVestings, VestedShares } from '../vesting';
 
 /** What a balance or result takes over from its source: the holder, the class, the terms and the vesting. */
 export function checkSuccessorTerms(book: Book, report: Reporter): void {
   // Thousands of events can have one source, so what they all need of it is worked out once.
-  const terms = new Map<SecurityTimeline, SourceTerms>();
+  const known = new Map<SecurityTimeline, SourceTerms>();
+  const termsOf = (security: SecurityTimeline): SourceTerms => {
+    const terms = known.get(security) ?? sourceTerms(security);
+    known.set(security, terms);
+    return terms;
+  };
   for (const event of book.events) {
     if (event.action === 'consolidation') {
       checkConsolidation(event, book, report);
@@ -20,16 +25,14 @@ export function checkSuccessorTerms(book: Book, report: Reporter): void {
     const [effect] = book.effectsOf(event);
     if (effect === undefined) continue;
     const { security, step } = effect;
-    const source = terms.get(security) ?? sourceTerms(security);
-    terms.set(security, source);
     const balance = successorOf(event.balanceId, security, book);
     if (balance !== undefined) {
       checkBalance(event, security, balance, report);
-      checkBalanceTerms(event, security, balance, source, step.date, report);
+      checkBalanceTerms(event, security, balance, termsOf(security), step.date, report);
     }
     if (event.action === 'transfer') checkTransfer(event, security, book, report);
-    checkVestingLost(event, security, source, step, book, report);
   }
+  for (const handovers of handedOverTogether(book)) checkVestingLost(handovers, termsOf, report);
 }
 
 interface SourceTerms {
@@ -207,44 +210,110 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
   }
 }
 
+const HANDS_OVER: ReadonlySet<EventAction> = new Set(['transfer', 'cancellation', 'repurchase', 'reissuance']);
+
+/** An event that leaves successors without vesting. */
+interface Handover {
+  readonly event: BookEvent;
+  readonly source: SecurityTimeline;
+  readonly date: string;
+  readonly unvesting: readonly SecurityTimeline[];
+}
+
+/** The events that leave successors without vesting, those together that share one of them. */
+function handedOverTogether(book: Book): Handover[][] {
+  const handovers = new Map<BookEvent, Handover>();
+  const sets = new DisjointSets<BookEvent>();
+  const claimants = new Set<BookEvent>();
+  const seen = new Set<SecurityTimeline>();
+  for (const event of book.events) {
+    const [effect] = book.effectsOf(event);
+    if (effect === undefined || !HANDS_OVER.has(event.action)) continue;
+    const { security: source, step } = effect;
+    const { balanceId, resultIds, record } = event;
+    const unvesting = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds]
+      .flatMap((id) => successorOf(id, source, book) ?? [])
+      .filter(({ issuance, issued }) => !hasVesting(issuance) && issued !== undefined);
+    if (unvesting.length === 0) continue;
+    // The certificates that carry out a split are in other units than their source.
+    const isComparable = step.endedBy === undefined && textOf(record.data, 'split_transaction_id') === undefined;
+    if (isComparable) handovers.set(event, { event, source, date: step.date, unvesting });
+    for (const successor of unvesting) {
+      // Thousands of events can share one certificate, so its claims are read once.
+      if (seen.has(successor)) continue;
+      seen.add(successor);
+      for (const claim of book.claims.get(successor.securityId) ?? []) {
+        claimants.add(claim.event);
+        sets.merge(event, claim.event);
+      }
+    }
+  }
+  const groups = new Map<BookEvent, BookEvent[]>();
+  for (const event of book.events) if (claimants.has(event)) pushTo(groups, sets.find(event), event);
+  // What another kind of event brought to a shared certificate is not known.
+  return [...groups.values()].flatMap((group) => {
+    const all = group.flatMap((event) => handovers.get(event) ?? []);
+    return all.length === group.length ? [all] : [];
+  });
+}
+
 /**
  * Compares what the successors hold as fully vested with what had vested. Only explicit vestings tell how much that is:
  * the schedule of vesting terms is not evaluated.
  */
 function checkVestingLost(
-  event: BookEvent,
-  source: SecurityTimeline,
-  { vested: vestedShares }: SourceTerms,
-  step: SecurityStep,
-  book: Book,
+  handovers: readonly Handover[],
+  termsOf: (security: SecurityTimeline) => SourceTerms,
   report: Reporter
 ): void {
-  const { record, action, balanceId, resultIds } = event;
-  if (action !== 'transfer' && action !== 'cancellation' && action !== 'repurchase' && action !== 'reissuance') return;
-  // The certificates that carry out a split are in other units than their source.
-  if (step.endedBy !== undefined || textOf(record.data, 'split_transaction_id') !== undefined) return;
-  if (vestedShares === undefined) return;
-
-  const unvesting = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds]
-    .flatMap((id) => successorOf(id, source, book) ?? [])
-    .filter(({ issuance, issued }) => !hasVesting(issuance) && issued !== undefined);
-  if (unvesting.length === 0) return;
-  const held = sum(unvesting.map(({ issued }) => issued?.units ?? 0n));
-  // A successor that is dated later may be in the units after a split.
-  const { splits } = source;
-  const vestedThen = exactly(vestedShares.atMost(step.date));
-  const vested = largest(
-    unvesting.flatMap(({ issuedOn }) =>
-      splits.readingsOn(issuedOn, vestedThen, splits.countThrough(step.date)).map(({ units }) => units)
-    )
-  );
-  if (held <= vested + roundingTolerance(source, held, vested)) return;
+  const [first] = handovers;
+  if (first === undefined || handovers.every(({ source }) => termsOf(source).vested === undefined)) return;
+  let vested = 0n;
+  for (const handover of handovers) {
+    const most = mostVested(handover, termsOf(handover.source), handovers.length > 1);
+    if (most === undefined) return;
+    vested += most;
+  }
+  const successors = [...new Set(handovers.flatMap(({ unvesting }) => unvesting))];
+  const held = sum(successors.map(({ issued }) => issued?.units ?? 0n));
+  if (held <= vested + sum(handovers.map(({ source }) => roundingTolerance(source, held, vested)))) return;
+  const sourceIds = handovers.map(({ source }) => source.securityId);
+  const leave = handovers.length > 1 ? 'together leave' : 'leaves';
   report.add('successor_vesting_lost', {
-    record,
+    record: first.event.record,
     message:
-      `${record.subject} leaves ${formatUnits(held)} shares fully vested, ` +
-      `but at most ${formatUnits(vested)} had vested in ${source.securityId}`,
-    securityIds: [source.securityId, ...unvesting.map(({ securityId }) => securityId)],
+      `${nameSome(handovers.map(({ event }) => event.record.subject))} ${leave} ${formatUnits(held)} shares fully vested, ` +
+      `but at most ${formatUnits(vested)} had vested in ${nameSome(sourceIds)}`,
+    recordIds: handovers.map(({ event }) => event.record.id).filter((id) => id !== ''),
+    securityIds: [...sourceIds, ...successors.map(({ securityId }) => securityId)],
     details: { held: formatUnits(held), vested: formatUnits(vested) },
   });
+}
+
+/** The most fully vested shares that an event can bring to its successors, or `undefined` when nothing tells. */
+function mostVested(
+  { event, source, date, unvesting }: Handover,
+  { vested }: SourceTerms,
+  isShared: boolean
+): Units | undefined {
+  const { splits } = source;
+  const vestedThen = vested === undefined ? undefined : exactly(vested.atMost(date));
+  // A successor that is dated later may be in the units after a split.
+  const byVestings =
+    vestedThen === undefined
+      ? undefined
+      : largest(
+          unvesting.flatMap(({ issuedOn }) =>
+            splits.readingsOn(issuedOn, vestedThen, splits.countThrough(date)).map(({ units }) => units)
+          )
+        );
+  const { quantity, balanceId } = event;
+  if (!isShared || quantity === undefined || quantity.units < 0n) return byVestings;
+  // Of a shared certificate, an event brings no more than it takes, whether or not all of that had vested.
+  const balance = unvesting.find(({ securityId }) => securityId === balanceId);
+  const taken = unvesting
+    .filter((successor) => successor !== balance)
+    .flatMap(({ issuedOn }) => splits.readingsBetween(exactly(quantity.units), date, issuedOn));
+  const brought = largest(taken.map(({ units }) => units)) + (balance?.issued?.units ?? 0n);
+  return byVestings === undefined ? brought : smallest([byVestings, brought]);
 }

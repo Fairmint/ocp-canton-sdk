@@ -148,6 +148,18 @@ describe('one list for thousands of events', () => {
           }),
         ];
       },
+        ['successor_shared?'],
+      ],
+      [
+      'the claims on a certificate for vested shares',
+      (count) => [
+        stockClass('b', authorized),
+        ...each(count, (index) => [
+          stock(`l${index}`, { stock_class_id: 'b', vestings: [{ date: '2020-06-01', amount: '100' }] }),
+          stockTransfer(`x${index}`, `l${index}`, '100', ['s']),
+        ]),
+        stock('s', { stock_class_id: 'b', stakeholder_id: 'bob', date: '2021-01-01', quantity: `${count * 100}` }),
+      ],
       ['successor_shared?'],
     ],
     [

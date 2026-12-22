@@ -4,6 +4,7 @@ import {
   acceleration,
   authorize,
   condition,
+  definitions,
   exerciseTrigger,
   monthsAfter,
   ON_EVENT,
@@ -417,6 +418,86 @@ describe('explicit vestings', () => {
         stock('b', { date: D, quantity: '50' }),
       ])
     ).toEqual([]);
+  });
+
+  describe('of several lots sold into one certificate', () => {
+    const bob = { stakeholder_id: 'bob', date: D };
+    const vestedLot = (id: string, vested: string, unvested: string) =>
+      stock(id, tranches(['2020-06-01', vested], ['2025-01-01', unvested]));
+    const sold = (lots: OcfJson[], quantity: string, more: OcfJson[] = []) =>
+      findings([
+        ...lots,
+        ...lots.map(({ security_id: id }) => stockTransfer(`x-${String(id)}`, String(id), '100', ['t'])),
+        ...more,
+        stock('t', { ...bob, quantity }),
+      ]);
+
+    it('count together', () => {
+      expect(sold([stock('a', tranches([D, '100'])), stock('b', tranches([D, '100']))], '200')).toEqual([
+        'successor_shared?',
+      ]);
+      expect(sold([vestedLot('a', '99', '1'), stock('b', tranches([D, '100']))], '200')).toEqual([
+        'successor_shared?',
+        'successor_vesting_lost?',
+      ]);
+    });
+
+    it('count in full when they had no vesting, and as unknown when only their terms tell', () => {
+      const lot = stock('a', tranches([D, '100']));
+      expect(sold([lot, stock('b')], '200')).toEqual(['successor_shared?']);
+      expect(sold([vestedLot('a', '50', '50'), stock('b')], '200')).toEqual([
+        'successor_shared?',
+        'successor_vesting_lost?',
+      ]);
+      const byTerms = stock('b', { vesting_terms_id: 'terms' });
+      expect(sold([lot, byTerms], '200', [vestingStart('v', 'b')])).toEqual(['successor_shared?']);
+    });
+
+    it('bring no more than was sold of each', () => {
+      const partly = (id: string, unvested: OcfJson) => [
+        stock('a', tranches(['2025-01-01', '100'])),
+        stock('b', tranches(['2020-06-01', '100'])),
+        stockTransfer('x', 'a', '50', ['t'], { balance_security_id: 'c' }),
+        stock('c', { date: D, quantity: '50', ...tranches(['2025-01-01', '50']) }),
+        stockTransfer('y', 'b', '50', ['t'], { balance_security_id: 'd' }),
+        stock('d', { date: D, quantity: '50' }),
+        stock(id, { ...bob, ...unvested }),
+      ];
+      expect(findings(partly('t', { quantity: '100' }))).toEqual(['successor_shared?', 'successor_vesting_lost?']);
+      expect(findings(partly('t', { quantity: '100', ...tranches(['2025-01-01', '50'], [D, '50']) }))).toEqual([
+        'successor_shared?',
+      ]);
+    });
+
+    it('count in the units of the certificate', () => {
+      const split = [stockSplit('sp', '10', '1'), authorize('au', '900000000')];
+      const lots = [stock('a', tranches(['2020-06-01', '100'])), stock('b', tranches(['2020-06-01', '100']))];
+      for (const quantity of ['2000', '200']) {
+        expect(sold(lots, quantity, split)).not.toContain('successor_vesting_lost?');
+      }
+      expect(sold(lots, '2010', split)).toContain('successor_vesting_lost?');
+    });
+
+    it('give one finding, which names them all', () => {
+      const history = [
+        vestedLot('a', '50', '50'),
+        vestedLot('b', '50', '50'),
+        stockTransfer('x', 'a', '100', ['t']),
+        stockTransfer('y', 'b', '100', ['t']),
+        stock('t', { ...bob, quantity: '200' }),
+      ];
+      const lost = validateOcfBook([...definitions(), ...history]).violations.filter(
+        ({ rule }) => rule === 'successor_vesting_lost'
+      );
+      expect(lost).toMatchObject([
+        {
+          subject: 'TX_STOCK_TRANSFER:x',
+          recordIds: ['x', 'y'],
+          securityIds: ['a', 'b', 't'],
+          details: { held: '200', vested: '100' },
+        },
+      ]);
+    });
   });
 
   it('counts accelerations in the units of each day', () => {
