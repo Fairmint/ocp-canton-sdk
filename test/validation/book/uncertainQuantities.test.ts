@@ -913,6 +913,49 @@ describe('a certificate that was reissued ahead of its split', () => {
     expect(sold('2021-01-20', '400')).toEqual(['transfer_results', 'output_after_event?']);
   });
 
+  it('is scaled by the split when it states the shares from before it', () => {
+    const naive = (more: OcfJson[]) =>
+      findings([
+        stock('a'),
+        reissuance('x', 'a', 'm', { date: EARLY, split_transaction_id: 'split-2021-01-10' }),
+        stock('m', { date: EARLY, quantity: '100' }),
+        ...split(2, '2021-01-10'),
+        ...more,
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+    expect(naive([cancelled('m', '200')])).toEqual(['split_units_ambiguous?']);
+    expect(naive([cancelled('m', '300')])).toEqual(['overdraw', 'split_units_ambiguous?']);
+  });
+
+  it('makes a certificate with other lots, whose number tells its units', () => {
+    const joined = (quantity: string, more: OcfJson[]) =>
+      history([stock('b'), consolidation(['m', 'b'], 'n', NEXT), stock('n', { date: NEXT, quantity }), ...more]);
+    const known = 'quantity_mismatch_uncertain?';
+    for (const quantity of ['200', '400']) {
+      expect(joined(quantity, [cancelled('n', '400')])).toEqual([known]);
+      expect(joined(quantity, [cancelled('n', '500')]).sort()).toEqual(['overdraw', known]);
+      const again = [
+        reissuance('y', 'n', 'o', { date: '2021-01-08' }),
+        stock('o', { date: '2021-01-08', quantity }),
+        cancelled('o', '400'),
+      ];
+      expect(joined(quantity, again)).toEqual([known]);
+    }
+  });
+
+  it('may be sold with others into one certificate of either units', () => {
+    const sold = (quantity: string, taken: string) =>
+      history([
+        stock('b'),
+        stockTransfer('y', 'm', '200', ['n'], { date: NEXT }),
+        stockTransfer('w', 'b', '100', ['n'], { date: NEXT }),
+        stock('n', { date: NEXT, quantity, stakeholder_id: 'bob' }),
+        cancelled('n', taken),
+      ]).filter((rule) => !rule.endsWith('?'));
+    expect(sold('200', '400')).toEqual([]);
+    expect(sold('400', '400')).toEqual([]);
+    expect(sold('400', '800')).toEqual(['overdraw']);
+  });
+
   it('cannot be compared with lots in the units before it', () => {
     const joined = (quantity: string) =>
       history([stock('b'), consolidation(['m', 'b'], 'n', NEXT), stock('n', { date: '2021-01-20', quantity })]);

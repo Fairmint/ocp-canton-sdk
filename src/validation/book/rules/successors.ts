@@ -141,6 +141,9 @@ function rangeTransferred(
   const [first] = results;
   if (first === undefined || results.some(({ mayVary }) => mayVary)) return undefined;
   const days = [...new Set(results.map(({ issuedOn }) => issuedOn))];
+  const sources = transfers.map((event) => book.effectsOf(event)[0]?.security ?? first);
+  // Lots that were reissued ahead of a split and lots that were not are in different units on one day.
+  if (new Set(sources.map(({ splits }) => splits.leftOut)).size > 1) return undefined;
   for (const event of transfers) {
     const { record, quantity, resultIds } = event;
     const source = book.effectsOf(event)[0]?.security ?? first;

@@ -375,6 +375,21 @@ describe('stock plan pools', () => {
       expect(returned('2500')).toEqual(['return_exceeds_released']);
     });
 
+    it('take back all of a certificate that also holds shares in the units before it', () => {
+      const returned = (held: string, quantity: string) =>
+        history(['2', '1'], '2000', [
+          stock('u', { quantity: '1000', stock_plan_id: 'small' }),
+          tx('TX_STOCK_CONSOLIDATION', 'k', { security_ids: ['t', 'u'], resulting_security_id: 'm' }),
+          stock('m', { date: D, quantity: held, stock_plan_id: 'small' }),
+          stockCancellation('x', 'm', held, { date: EARLY }),
+          back('r', 'm', quantity, { date: LATER }),
+        ]).filter((rule) => rule.startsWith('return'));
+      expect(returned('2000', '4000')).toEqual([]);
+      expect(returned('4000', '4000')).toEqual([]);
+      expect(returned('2000', '4500')).toEqual(['return_exceeds_released']);
+      expect(returned('4000', '4500')).toEqual(['return_exceeds_released']);
+    });
+
     it('may state a return before the split in the units of either certificate', () => {
       const returned = (from: string, quantity: string) =>
         history(['2', '1'], '2000', [all('2000'), back('r', from, quantity, { date: EARLY })]);

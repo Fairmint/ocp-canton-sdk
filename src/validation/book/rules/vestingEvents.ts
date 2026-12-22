@@ -34,12 +34,21 @@ interface MetCondition {
   readonly conditionId: string;
 }
 
-/** The conditions a security went through. */
+/** A condition met on the path, with the last ones of all paths after it. */
+interface PathStep {
+  readonly condition: MetCondition;
+  readonly latest: readonly string[];
+}
+
+/**
+ * The conditions a security went through. OCF takes one path only, but shares that came to different conditions before
+ * they were put in one certificate each go on from their own.
+ */
 interface VestingPath {
   /** The last ones met on the securities it was made of. */
   readonly inherited: readonly string[];
   /** Those recorded on itself, in date order. */
-  readonly own: readonly MetCondition[];
+  readonly own: readonly PathStep[];
 }
 
 /** Every security after those it was made of. In a circle, some have to come before. */
@@ -75,8 +84,8 @@ function conditionsBefore(
     const date = event.record.date ?? issuedOn;
     for (const sourceId of event.sourceIds) {
       const { own = [], inherited = [] } = paths.get(sourceId) ?? {};
-      const last = own[countPrefix(own, (condition) => dateOf(condition) <= date) - 1];
-      for (const id of last === undefined ? inherited : [last.conditionId]) conditions.add(id);
+      const last = own[countPrefix(own, ({ condition }) => dateOf(condition) <= date) - 1];
+      for (const id of last?.latest ?? inherited) conditions.add(id);
     }
   }
   return [...conditions];
@@ -89,7 +98,7 @@ function checkRecords(
   inherited: readonly string[],
   book: Book,
   report: Reporter
-): MetCondition[] {
+): PathStep[] {
   const { securityId, issuance } = security;
   const securityIds = [securityId];
   if (graph === undefined) {
@@ -147,9 +156,9 @@ function checkOrder(
   inherited: readonly string[],
   book: Book,
   report: Reporter
-): MetCondition[] {
+): PathStep[] {
   const securityIds = [securityId];
-  const path: MetCondition[] = [];
+  const path: PathStep[] = [];
   const first = new Map<string, MetCondition>();
   let latest = inherited;
   let earlierEvent: MetCondition | undefined;
@@ -204,8 +213,11 @@ function checkOrder(
         continue;
       }
     }
-    latest = [conditionId];
-    path.push(condition);
+    const isFollowed = (id: string): boolean => id === conditionId || graph.leadsTo(id, conditionId);
+    // Shares that came from another path are still where they were.
+    const elsewhere = latest.some(isFollowed) ? latest.filter((id) => graph.nodes.has(id) && !isFollowed(id)) : [];
+    latest = action === 'vesting_start' ? [conditionId] : [...elsewhere, conditionId];
+    path.push({ condition, latest });
   }
   return path;
 }

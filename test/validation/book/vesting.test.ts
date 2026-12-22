@@ -234,6 +234,40 @@ describe('vesting records', () => {
       expect(merged()).toEqual(['vesting_off_path?', 'vesting_not_started?']);
     });
 
+    it('go on along the path of each source, but take one path otherwise', () => {
+      const branches = vestingTerms('two', [
+        condition('start', ON_START, ['left', 'right'], part('0', '1')),
+        condition('left', ON_EVENT, ['left-2'], part('1', '2')),
+        condition('left-2', ON_EVENT, [], part('1', '2')),
+        condition('right', ON_EVENT, ['right-2'], part('1', '2')),
+        condition('right-2', ON_EVENT, [], part('1', '2')),
+      ]);
+      const lot = (id: string, conditionId: string) => [
+        stock(id, { vesting_terms_id: 'two' }),
+        vestingStart(`v-${id}`, id),
+        vestingEvent(`e-${id}`, id, conditionId, { date: '2020-06-01' }),
+      ];
+      const merged = (ofS: string, ofT: string, ...more: OcfJson[]) =>
+        findings([
+          branches,
+          ...lot('s', ofS),
+          ...lot('t', ofT),
+          tx('TX_STOCK_CONSOLIDATION', 'x', { security_ids: ['s', 't'], resulting_security_id: 'm' }),
+          stock('m', { date: D, quantity: '200', vesting_terms_id: 'two' }),
+          vestingEvent('g', 'm', 'left-2', { date: '2021-06-01' }),
+          ...more,
+        ]);
+      const later = (securityId: string) => vestingEvent('h', securityId, 'right-2', { date: '2023-01-01' });
+      expect(merged('left', 'right', later('m'))).toEqual([]);
+      const sold = [
+        stockTransfer('y', 'm', '200', ['n'], { date: LATER }),
+        stock('n', { date: LATER, quantity: '200', vesting_terms_id: 'two', stakeholder_id: 'bob' }),
+      ];
+      expect(merged('left', 'right', ...sold, later('n'))).toEqual([]);
+      expect(merged('left', 'left', later('m'))).toEqual(['vesting_off_path?']);
+      expect(merged('left', 'left', ...sold, later('n'))).toEqual(['vesting_off_path?']);
+    });
+
     it('may follow records that part of a book lacks', () => {
       const batch = [option('b', { vesting_terms_id: 'two' }), next('second')];
       expect(findings([terms, ...batch], { scope: 'partial' })).toEqual([]);
