@@ -42,10 +42,13 @@ export const OCF_BOOK_RULES = {
   missing_conversion_target: error('prose', 'A conversion right converts to a stock class that does not exist.'),
   issuer_mismatch: error('prose', "An issuer_id is not the book's issuer."),
   plan_excludes_class: warning('prose', 'Securities issued from a plan are of a class the plan does not list.'),
-  ratio_adjustment_without_right: error('prose', 'A conversion ratio adjustment on a class with no conversion right.'),
+  ratio_adjustment_without_right: error(
+    'prose',
+    'A conversion ratio adjustment on a class that states that it has no conversion rights.'
+  ),
   ratio_adjustment_without_ratio: warning(
     'prose',
-    'A conversion ratio adjustment on a class whose conversion rights use no ratio.'
+    'A conversion ratio adjustment on a class whose conversion rights use no ratio or are not given.'
   ),
 
   // References to securities
@@ -108,10 +111,13 @@ export const OCF_BOOK_RULES = {
   // Successors
   successor_is_source: error('prose', 'An event names its own source as its balance or result.'),
   balance_also_result: error('prose', 'One event names the same security as its balance and as a result.'),
-  successor_claimed_twice: error('prose', 'Two events claim to create the same security.'),
+  successor_claimed_twice: error(
+    'prose',
+    'Several events claim to create the same security, although it cannot be the result of all of them.'
+  ),
   successor_shared: warning(
     'prose',
-    'Conversions, exercises or releases of one holder on one day share a resulting security.'
+    'Several conversions, exercises, releases or transfers together result in one security.'
   ),
   successor_cycle: error('prose', 'Securities are each created from the other.'),
   unlinked_successor: warning('accounting', 'An issuance looks like the balance of a partial event that names none.'),

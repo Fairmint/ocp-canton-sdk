@@ -103,17 +103,14 @@ function checkRatioAdjustments(book: Book, report: Reporter): void {
     const rights = objectsOf(stockClass.data, 'conversion_rights');
     const mechanisms = rights.map((right) => textOf(objectOf(right, 'conversion_mechanism') ?? {}, 'type'));
     if (mechanisms.includes('RATIO_CONVERSION')) continue;
-    if (rights.length === 0) {
-      report.add('ratio_adjustment_without_right', {
-        record,
-        message: `${record.subject} adjusts the conversion ratio of ${stockClass.subject}, which has no conversion right`,
-      });
-    } else {
-      report.add('ratio_adjustment_without_ratio', {
-        record,
-        message: `${record.subject} adjusts the conversion ratio of ${stockClass.subject}, whose rights convert by no ratio`,
-        details: { mechanisms },
-      });
-    }
+    // The field is optional, so a class that leaves it out does not deny that it has the right.
+    const deniesRights = Array.isArray(stockClass.data.conversion_rights) && rights.length === 0;
+    report.add(deniesRights ? 'ratio_adjustment_without_right' : 'ratio_adjustment_without_ratio', {
+      record,
+      message: `${record.subject} adjusts the conversion ratio of ${stockClass.subject}, which ${
+        rights.length === 0 ? 'states no conversion right' : 'has no conversion right by ratio'
+      }`,
+      details: { mechanisms },
+    });
   }
 }

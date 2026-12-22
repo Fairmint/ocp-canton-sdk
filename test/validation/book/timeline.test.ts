@@ -315,7 +315,7 @@ describe('convertibles', () => {
     ).toEqual([]);
   });
 
-  it('may convert together into one certificate, for one holder on one day', () => {
+  it('may convert together into one certificate, whoever held them and whenever they convert', () => {
     const converted = (holder: string, date: string) =>
       findings([
         safe('c'),
@@ -325,8 +325,9 @@ describe('convertibles', () => {
         stock('s', { date: D }),
       ]);
     expect(converted('alice', D)).toEqual(['successor_shared?']);
-    expect(converted('bob', D)).toEqual(['successor_claimed_twice']);
-    expect(converted('alice', '2020-12-31')).toEqual(['successor_claimed_twice', 'output_after_event?']);
+    // Affiliates may hold through one of them.
+    expect(converted('bob', D)).toEqual(['successor_shared?']);
+    expect(converted('alice', '2020-12-31')).toEqual(['output_after_event?', 'successor_shared?']);
   });
 
   it('may state a converted quantity that is no amount of principal', () => {

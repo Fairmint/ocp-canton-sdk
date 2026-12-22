@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Book } from '../book';
+import { groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
 import { textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
@@ -12,18 +13,6 @@ export function checkIdentity(book: Book, report: Reporter): void {
   checkSecurityIds(book, report);
   checkProbableDuplicates(book, report);
   checkCustomIds(book, report);
-}
-
-function groupBy<T>(values: Iterable<T>, keyOf: (value: T) => string | undefined): Map<string, T[]> {
-  const groups = new Map<string, T[]>();
-  for (const value of values) {
-    const key = keyOf(value);
-    if (key === undefined) continue;
-    const group = groups.get(key);
-    if (group === undefined) groups.set(key, [value]);
-    else group.push(value);
-  }
-  return groups;
 }
 
 function checkIssuerCount(book: Book, report: Reporter): void {

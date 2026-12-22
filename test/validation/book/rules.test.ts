@@ -84,6 +84,7 @@ const capitalization = (fields: Record<string, unknown>) => ({
 });
 
 const on = (date: string) => ({ date });
+const bob = { stakeholder_id: 'bob' };
 const D = '2021-01-01';
 
 const CASES: Record<OcfBookRuleId, RuleCase> = {
@@ -147,30 +148,29 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
       }),
     ],
     [
+      stockClass('preferred', { conversion_rights: [] }),
       tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
-        stock_class_id: 'common',
+        stock_class_id: 'preferred',
         new_ratio_conversion_mechanism: ratioMechanism(),
       }),
     ]
   ),
   ratio_adjustment_without_ratio: book(
-    [stockClass('preferred', { conversion_rights: [ratioRight('common')] })],
     [
-      // The schema allows a class only ratio rights, so a book can break this rule only together with the schema.
-      stockClass('preferred', {
-        conversion_rights: [
-          {
-            type: 'STOCK_CLASS_CONVERSION_RIGHT',
-            conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'By formula' },
-          },
-        ],
-      }),
+      stockClass('preferred', { conversion_rights: [ratioRight('common')] }),
       tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
         stock_class_id: 'preferred',
         new_ratio_conversion_mechanism: ratioMechanism(),
       }),
     ],
-    ['schema_violation']
+    // The class leaves out the optional field, which does not deny the right.
+    [
+      stockClass('preferred'),
+      tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
+        stock_class_id: 'preferred',
+        new_ratio_conversion_mechanism: ratioMechanism(),
+      }),
+    ]
   ),
 
   missing_security: book([stock('s'), stockCancellation('x', 's', '100')], [stockCancellation('x', 'ghost', '100')]),
@@ -440,15 +440,15 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
       stock('t'),
       stockTransfer('x', 's', '100', ['u']),
       stockTransfer('y', 't', '100', ['v']),
-      stock('u', { ...on(D), stakeholder_id: 'bob' }),
-      stock('v', { ...on(D), stakeholder_id: 'bob' }),
+      stock('u', { ...bob, date: D }),
+      stock('v', { ...bob, date: D }),
     ],
     [
       stock('s'),
       stock('t'),
       stockTransfer('x', 's', '100', ['u']),
       stockTransfer('y', 't', '100', ['u']),
-      stock('u', { date: D, quantity: '200', stakeholder_id: 'bob' }),
+      stock('u', { ...bob, date: D, quantity: '100' }),
     ]
   ),
   successor_shared: book(
