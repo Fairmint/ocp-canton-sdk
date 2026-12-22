@@ -374,29 +374,45 @@ const REQUIRED_REFERENCE_FIELDS = [
   'resulting_security_ids',
   'security_ids',
   'stock_class_ids',
+  'stock_legend_ids',
 ] as const;
 
-/** The issuances on which `stock_class_id` is optional, so the all-zero UUID there is kept as an ordinary string. */
-const OPTIONAL_STOCK_CLASS_TYPES: ReadonlySet<unknown> = new Set([
-  'TX_EQUITY_COMPENSATION_ISSUANCE',
-  'TX_PLAN_SECURITY_ISSUANCE',
-]);
+const CAPITALIZATION_REFERENCE_FIELDS = [
+  'include_stock_class_ids',
+  'include_stock_plans_ids',
+  'include_security_ids',
+  'exclude_security_ids',
+] as const;
 
-/**
- * Path of the first required id or reference that holds the all-zero UUID, or `undefined`. Such a value is a
- * database placeholder for data the source never filled in. Call it after {@link normalizeZeroUuidReferences}.
- */
-function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefined {
-  for (const field of REQUIRED_REFERENCE_FIELDS) {
-    if (field === 'stock_class_id' && OPTIONAL_STOCK_CLASS_TYPES.has(data.object_type)) continue;
-    const value = data[field];
-    if (value === ZERO_UUID) return field;
-    if (Array.isArray(value)) {
-      const index = value.indexOf(ZERO_UUID);
+/** Path of the first of the given fields that holds the all-zero UUID, alone or in a list. */
+function findPlaceholderIn(value: unknown, fields: readonly string[]): string | undefined {
+  if (!isRecord(value)) return undefined;
+  for (const field of fields) {
+    const reference = value[field];
+    if (reference === ZERO_UUID) return field;
+    if (Array.isArray(reference)) {
+      const index = reference.indexOf(ZERO_UUID);
       if (index >= 0) return `${field}.${index}`;
     }
   }
   return undefined;
+}
+
+/**
+ * Path of the first required id or reference that holds the all-zero UUID, or `undefined`. Such a value is a
+ * database placeholder for data the source never filled in. Call it after {@link normalizeZeroUuidReferences}, which
+ * clears the optional references.
+ */
+function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefined {
+  const topLevelPath = findPlaceholderIn(data, REQUIRED_REFERENCE_FIELDS);
+  if (topLevelPath !== undefined) return topLevelPath;
+
+  const capitalizationPath = findPlaceholderIn(data.capitalization_definition, CAPITALIZATION_REFERENCE_FIELDS);
+  if (capitalizationPath !== undefined) return `capitalization_definition.${capitalizationPath}`;
+
+  const relatedObjects: unknown[] = Array.isArray(data.related_objects) ? data.related_objects : [];
+  const index = relatedObjects.findIndex((item) => findPlaceholderIn(item, ['object_id']) !== undefined);
+  return index >= 0 ? `related_objects.${index}.object_id` : undefined;
 }
 
 /**

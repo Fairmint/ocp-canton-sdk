@@ -135,6 +135,28 @@ describe('ocfZodSchemas', () => {
     expect(error.message).toContain('placeholder');
   });
 
+  it.each([
+    [{ object_type: 'TX_STOCK_ISSUANCE', stock_legend_ids: ['legend-1', ZERO_UUID] }, 'stock_legend_ids.1'],
+    [
+      { object_type: 'DOCUMENT', related_objects: [{ object_type: 'STOCK_CLASS', object_id: ZERO_UUID }] },
+      'related_objects.0.object_id',
+    ],
+    [
+      {
+        object_type: 'TX_CONVERTIBLE_CONVERSION',
+        capitalization_definition: { include_stock_class_ids: ['class-1'], include_stock_plans_ids: [ZERO_UUID] },
+      },
+      'capitalization_definition.include_stock_plans_ids.0',
+    ],
+    [{ object_type: 'STOCK_PLAN', stock_class_id: ZERO_UUID }, 'stock_class_id'],
+    [{ object_type: 'TX_STOCK_ISSUANCE', stock_class_id: ZERO_UUID }, 'stock_class_id'],
+  ])('rejects the all-zero UUID in the required reference of %j', (object, fieldPath) => {
+    const error = captureValidationError(() => parseOcfObject({ id: 'object-1', ...object }));
+
+    expect(error.fieldPath).toBe(fieldPath);
+    expect(error.message).toContain('placeholder');
+  });
+
   it('rejects unknown fields with strict validation', () => {
     const fixture = stripSourceMetadata(loadProductionFixture<Record<string, unknown>>('stakeholder', 'individual'));
     const invalidFixture = {

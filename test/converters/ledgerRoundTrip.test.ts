@@ -122,6 +122,38 @@ describe('ledger round trip', () => {
     expect(readBack).not.toHaveProperty('stock_plan_id');
   });
 
+  test('the all-zero UUID in the optional class of a grant or a conversion right is written as none', () => {
+    expect(
+      expectConvergentRoundTrip('equityCompensationIssuance', {
+        ...equityCompensationIssuance,
+        stock_class_id: ZERO_UUID,
+      })
+    ).not.toHaveProperty('stock_class_id');
+
+    const readRight = (entityType: OcfEntityType, source: Record<string, unknown>, field: string): unknown => {
+      const triggers = expectConvergentRoundTrip(entityType, source)[field] as Array<{ conversion_right: unknown }>;
+      return triggers[0]?.conversion_right;
+    };
+    expect(
+      readRight(
+        'warrantIssuance',
+        warrantWithRight({
+          type: 'WARRANT_CONVERSION_RIGHT',
+          conversion_mechanism: { type: 'FIXED_AMOUNT_CONVERSION', converts_to_quantity: '10' },
+          converts_to_stock_class_id: ZERO_UUID,
+        }),
+        'exercise_triggers'
+      )
+    ).not.toHaveProperty('converts_to_stock_class_id');
+    expect(
+      readRight(
+        'convertibleIssuance',
+        convertibleWithRight({ conversion_mechanism: noteMechanism, converts_to_stock_class_id: ZERO_UUID }),
+        'conversion_triggers'
+      )
+    ).not.toHaveProperty('converts_to_stock_class_id');
+  });
+
   test('a sign, redundant leading zeros and a percentage without its leading zero are spellings of one value', () => {
     expect(
       expectConvergentRoundTrip('stockIssuance', {
