@@ -30,21 +30,47 @@ const ocp = new OcpClient({
 
 ## Validate a whole book
 
-`validateOcfBook` checks a company's complete OCF data and reports everything that is wrong with it:
-schema violations, references to missing objects, events out of order, and quantities that do not
-add up. It needs no ledger and no clock, knows no limit of any contract version, and reports bad
-data instead of throwing. Its input is what `extractCantonOcfManifest` returns, or a list of OCF
-objects.
+`validateOcfBook` checks a company's complete OCF data and reports everything that is wrong with it.
+It needs no ledger and no clock, knows no limit of any contract version, and reports bad data
+instead of throwing. Its input is what `extractCantonOcfManifest` returns, or a list of OCF objects.
 
 ```ts
-import { assertValidOcfBook, validateOcfBook } from '@open-captable-protocol/canton';
+import { validateOcfBook } from '@open-captable-protocol/canton';
 
-const report = validateOcfBook(ocfObjects);
+const report = validateOcfBook(ocfObjects, { asOf: '2025-01-01' });
 for (const { severity, rule, subject, message, causedBy } of report.violations) {
   console.log(severity, rule, subject, message, causedBy);
 }
+```
 
-// Throws OcpBookValidationError, with the report, unless every finding is acknowledged.
+It checks:
+
+- **Objects and references:** the OCF schemas, unique ids, and that every id names an object of the
+  right kind.
+- **Order and quantities:** events before the issuance or after the end of a security, balances,
+  transfers, consolidations and reissuances that do not add up, and stock splits.
+- **Terms:** what balances, exercises and conversions take over from their source, conversion
+  triggers, expirations, currencies and approval dates.
+- **Vesting:** the graph of vesting conditions, vesting records against it, and explicit `vestings`
+  against quantities, accelerations and exercises. The schedule of vesting terms is not evaluated.
+- **Totals over the whole history:** authorized shares of each class and of the issuer, stock plan
+  pools with their returns, and share numbers.
+
+An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
+is legal OCF that a truthful history rarely contains, such as more shares outstanding than are
+authorized. `OCF_BOOK_RULES` lists every rule with its severity, its basis and a description.
+
+**In a report**, show every violation, and start with those that have no `causedBy`: the others
+follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
+find later transactions and expired securities that nothing ends.
+
+**Before replication**, stop on a book that is not sound. `assertValidOcfBook` takes the same
+options and throws `OcpBookValidationError`, with the report, when there is an error, and in
+`strict` mode also when there is a warning:
+
+```ts
+import { assertValidOcfBook } from '@open-captable-protocol/canton';
+
 assertValidOcfBook(ocfObjects, {
   strict: true,
   acknowledged: [
@@ -57,10 +83,14 @@ assertValidOcfBook(ocfObjects, {
 });
 ```
 
-An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
-is legal OCF that a truthful history rarely contains; it fails the book only in `strict` mode. Fix
-findings without a `causedBy` first. Use `scope: 'partial'` for data that is only part of a book.
-`OCF_BOOK_RULES` lists every rule with its severity, its basis and a description.
+**A known historical defect** that cannot be corrected is acknowledged by the `rule` and `subject`
+of its violation, with a reason. It stays in the report but no longer fails the book, and any other
+defect still does. `unusedAcknowledgements` lists entries that match nothing, so that they can be
+removed once the data is fixed.
+
+Use `scope: 'partial'` for data that is only part of a book. References to objects outside it are
+then not reported, and neither is anything that needs the whole history, such as authorized shares
+and pools.
 
 ## Repository setup and checks
 
