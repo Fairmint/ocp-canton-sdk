@@ -235,6 +235,44 @@ describe('stock plan pools', () => {
     ]);
   });
 
+  it('never get back what was granted only later', () => {
+    // The return of 150 takes back the 100 of `o`, and not 50 of `p`, whose shares end in the same certificate.
+    const history = (others: string) =>
+      findings([
+        plan('100'),
+        grant('o'),
+        back('r', 'o', '150', { date: '2020-02-01' }),
+        grant('q', { date: '2020-03-01', quantity: others }),
+        grant('p', { date: '2020-04-01' }),
+        optionCancellation('y', 'q', others, { date: '2020-04-01' }),
+        back('w', 'q', others, { date: '2020-04-01' }),
+        optionExercise('e', 'o', '10', ['m']),
+        optionExercise('f', 'p', '10', ['m']),
+        stock('m', { date: D, quantity: '20' }),
+      ]);
+    const known = ['return_quantity_uncertain?', 'successor_shared?'];
+    expect(history('100').sort()).toEqual(known);
+    expect(history('101').sort()).toEqual(['plan_over_reserved?', ...known]);
+  });
+
+  it('get back a return in full that comes before a split and a later grant', () => {
+    const history = (last: string) =>
+      findings([
+        plan('1000'),
+        stock('r', { quantity: '1000', stock_plan_id: 'small' }),
+        stockCancellation('x', 'r', '900', { date: '2020-02-01', balance_security_id: 'b' }),
+        stock('b', { date: '2020-02-01', quantity: '100', stock_plan_id: 'small' }),
+        back('w', 'r', '900', { date: '2020-02-01' }),
+        stockSplit('split', '1', '10', { date: '2020-03-01' }),
+        stock('p', { date: '2020-04-01', quantity: '5', stock_plan_id: 'small' }),
+        tx('TX_STOCK_CONSOLIDATION', 'c', { security_ids: ['b', 'p'], resulting_security_id: 'm' }),
+        stock('m', { date: D, quantity: '15' }),
+        grant('q', { date: LATER, quantity: last }),
+      ]);
+    expect(history('85')).toEqual([]);
+    expect(history('87')).toEqual(['plan_over_reserved?']);
+  });
+
   it('get cancelled shares back only when the plan does not retire them', () => {
     const history = (behavior: string | undefined) =>
       findings([

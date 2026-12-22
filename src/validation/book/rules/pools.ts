@@ -385,22 +385,23 @@ function checkReturnDates(
 }
 
 /**
- * Adds a lineage to the pools: its grants, and what gives shares back. Shares never come back more than once, so a
- * return of too many cannot hide an over-allocation. Returns the cancellations that no return answers.
+ * Adds a lineage to the pools: its grants, and what gives shares back. Shares never come back more than once or before
+ * they are granted, so a return of too many cannot hide an over-allocation. Returns the cancellations that no return
+ * answers.
  */
 function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book): Released[] {
   const { planId, securities, splits, returns, mixture } = lineage;
-  let granted = mixture?.issued?.units ?? 0n;
-  let grantedOn = mixture?.issuedOn ?? '';
+  const granted: Dated[] =
+    mixture?.issued === undefined ? [] : [{ date: mixture.issuedOn, units: mixture.issued.units }];
   for (const { securityId, issuance, issued, issuedOn, end } of securities) {
     const ownPlan = textOf(issuance.data, 'stock_plan_id');
     // Successors hold shares that were counted when they were granted, and a retracted grant never took effect.
     if (book.claims.has(securityId) || ownPlan === undefined || end?.event.action === 'retraction') continue;
     if (issued === undefined || issued.units < 0n) continue;
     poolOf(ownPlan).granted.push({ date: issuedOn, units: issued.units, record: issuance });
-    granted = splits.scaleBetween(granted, grantedOn, issuedOn) + issued.units;
-    if (issuedOn > grantedOn) grantedOn = issuedOn;
+    granted.push({ date: issuedOn, units: issued.units });
   }
+  granted.sort((a, b) => compareText(a.date, b.date));
 
   const unreturned = unreturnedOf(lineage);
   const back = [
@@ -409,9 +410,14 @@ function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: 
       ? []
       : [...unreturned, ...expired(lineage)].map(({ date, units }) => ({ date, units, to: planId }))),
   ].sort((a, b) => compareText(a.date, b.date));
-  let [left, day] = [granted, grantedOn];
+  let [left, day, next] = [0n, EVER, 0];
   for (const { date, units, to } of back) {
-    if (date > day) [left, day] = [splits.scaleBetween(left, day, date), date];
+    left = splits.scaleBetween(left, day, date);
+    day = date;
+    for (let entry = granted[next]; entry !== undefined && entry.date <= date; entry = granted[next]) {
+      left += splits.scaleBetween(entry.units, entry.date, date);
+      next += 1;
+    }
     const taken = units < left ? units : left;
     left -= taken;
     if (to === undefined || taken === 0n) continue;
