@@ -84,6 +84,57 @@ describe('what exercises deliver', () => {
     expect(together('201')).toEqual(['exercise_output_exceeds', 'output_after_event?', 'successor_shared?']);
   });
 
+  describe('with fractions', () => {
+    const delivered = (taken: string, certificates: string[], ratio?: [string, string]) =>
+      findings([
+        option('o', { quantity: '1000' }),
+        optionExercise(
+          'x',
+          'o',
+          taken,
+          certificates.map((_, index) => `s${index}`)
+        ),
+        ...(ratio === undefined ? [] : [stockSplit('split', ...ratio, { date: LATER })]),
+        authorize('auth', '20000000', { date: LATER }),
+        ...certificates.map((quantity, index) =>
+          stock(`s${index}`, { date: ratio === undefined ? D : LATER, quantity })
+        ),
+      ]).filter((rule) => rule !== 'output_after_event?');
+
+    it('is no more than whole shares that were taken', () => {
+      expect(delivered('100', ['100.5'])).toEqual(['exercise_output_exceeds']);
+      expect(delivered('100', ['99.5', '1'])).toEqual(['exercise_output_exceeds']);
+      expect(delivered('100', ['99.5'])).toEqual(['exercise_output_less?']);
+    });
+
+    it('may be rounded to whole shares for every certificate', () => {
+      for (const quantity of ['100', '101']) expect(delivered('100.5', [quantity])).toEqual([]);
+      expect(delivered('100.5', ['51', '51'])).toEqual([]);
+      for (const wrong of ['101.4', '101.5', '102']) {
+        expect(delivered('100.5', [wrong])).toEqual(['exercise_output_exceeds']);
+      }
+      expect(delivered('100.5', ['99'])).toEqual(['exercise_output_less?']);
+    });
+
+    it('may be rounded before or after a split', () => {
+      expect(delivered('100.5', ['202'], ['2', '1'])).toEqual([]);
+      expect(delivered('100.5', ['203'], ['2', '1'])).toEqual(['exercise_output_exceeds']);
+      expect(delivered('100.1', ['252.5'], ['5', '2'])).toEqual([]);
+      // Of 100 shares, 33 and 67 become 49.5 and 100.5.
+      expect(delivered('100', ['50', '101'], ['3', '2'])).toEqual([]);
+      expect(delivered('100', ['50', '102'], ['3', '2'])).toEqual(['exercise_output_exceeds']);
+      expect(delivered('100', ['151'], ['3', '2'])).toEqual(['exercise_output_exceeds']);
+    });
+
+    it('may be cut to ten decimals', () => {
+      const each = (count: number, quantity: string) => Array.from({ length: count }, () => quantity);
+      expect(delivered('100', each(6, '16.6666666667'))).toEqual([]);
+      expect(delivered('100', each(3, '33.3333333333'))).toEqual([]);
+      expect(delivered('66.6666666666', ['66.6666666667'])).toEqual([]);
+      expect(delivered('100', each(6, '16.6666666668'))).toEqual(['exercise_output_exceeds']);
+    });
+  });
+
   it('may be in the units of either side of a split of that day', () => {
     expect(exercise('200', {}, {}, forward)).not.toContain('exercise_output_exceeds');
     expect(exercise('201', {}, {}, forward)).toContain('exercise_output_exceeds');

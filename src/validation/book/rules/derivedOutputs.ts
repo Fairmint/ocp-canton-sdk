@@ -180,13 +180,25 @@ class GrantOrigins {
   }
 }
 
+/** Whether a quantity is above a limit by more than rounding, which is always less than the tolerance. */
+const exceeds = (units: Units, limit: Units, tolerance: Units): boolean => units > limit && units - limit >= tolerance;
+
+/** How far a certificate may be from the readings of what an event brings to it. */
+function roundingOf(taken: RoundedUnits, readings: readonly RoundedUnits[], held: Units): Units {
+  const isScaled = readings.some(({ units, tolerance }) => units !== taken.units || tolerance !== taken.tolerance);
+  // Without a split, a certificate that has a fraction itself was not rounded to whole shares.
+  if (!isScaled && hasFraction(held)) return hasFraction(taken.units) ? 1n : 0n;
+  return largest(readings.map(({ tolerance }) => tolerance));
+}
+
 /** Exercised and released quantities against the stock they result in. */
 function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book: Book, report: Reporter): void {
   const settlement = settlementOf(group, book);
   if (settlement === undefined) return;
   const { events, results, delivered, securityIds } = settlement;
   const quantities: Array<{ stated: Range; unadjusted: Range }> = [];
-  let tolerance = 0n;
+  // Every fraction is cut to ten decimals.
+  let tolerance = BigInt(results.filter(({ issued }) => hasFraction(issued?.units ?? 0n)).length);
   let doubt: string | undefined;
   for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
@@ -196,20 +208,26 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
       if (result === undefined) continue;
-      const { splits, issuedOn } = result;
+      const { splits, issuedOn, issued } = result;
       // Shares of another class, or in units that no known split explains, cannot be compared.
       if (splits.hasUnreadable || isOtherClass(source, result)) return;
-      stated.push(...splits.readingsBetween(exactly(quantity), date, issuedOn));
-      unadjusted.push(...splits.readingsBetween(exactly(quantity), grantedOn, issuedOn));
+      const taken = { units: quantity, tolerance: hasFraction(quantity) ? ONE : 0n };
+      const byDate = splits.readingsBetween(taken, date, issuedOn);
+      const byGrant = splits.readingsBetween(taken, grantedOn, issuedOn);
+      stated.push(...byDate);
+      unadjusted.push(...byGrant);
+      // A split may leave each of several certificates a fraction, even when it leaves none of them all.
+      const shares = event.resultIds.length > 1 ? [date, grantedOn] : [];
+      tolerance += largest([
+        roundingOf(taken, [...byDate, ...byGrant], issued?.units ?? 0n),
+        ...shares
+          .flatMap((from) => splits.readingsBetween(exactly(ONE), from, issuedOn))
+          .map((share) => share.tolerance),
+      ]);
       doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
     }
-    tolerance += largest([
-      hasFraction(quantity) ? ONE : 0n,
-      ...[...stated, ...unadjusted].map((reading) => reading.tolerance),
-    ]);
     quantities.push({ stated: rangeOf(stated), unadjusted: rangeOf([...stated, ...unadjusted]) });
   }
-  if (tolerance === 0n && results.some(({ issued }) => hasFraction(issued?.units ?? 0n))) tolerance = ONE;
   const [least, most] = addRanges(quantities.map(({ stated }) => stated));
   const [leastUnadjusted, mostUnadjusted] = addRanges(quantities.map(({ unadjusted }) => unadjusted));
 
@@ -222,9 +240,9 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     securityIds,
     details: { taken: formatUnits(most), delivered: formatUnits(delivered) },
   };
-  if (delivered > most + tolerance) {
+  if (exceeds(delivered, most, tolerance)) {
     const message = `${names} take ${formatUnits(most)} shares, but result in ${formatUnits(delivered)}`;
-    if (delivered <= mostUnadjusted + tolerance) {
+    if (!exceeds(delivered, mostUnadjusted, tolerance)) {
       report.add('split_units_ambiguous', {
         ...finding,
         path: 'resulting_security_ids',
@@ -243,7 +261,7 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     }
     return;
   }
-  if (delivered >= least - tolerance) return;
+  if (!exceeds(least, delivered, tolerance)) return;
   // Shares are withheld for tax on a release, and an appreciation right delivers only the gain.
   const isPlainExercise = events.every(
     ({ event, source }) =>
@@ -254,7 +272,7 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
   if (!isPlainExercise) return;
   const message = `${names} take ${formatUnits(least)} shares, but result in only ${formatUnits(delivered)}`;
   // After a reverse split, a grant that it did not adjust delivers fewer shares.
-  if (leastUnadjusted < least && delivered >= leastUnadjusted - tolerance) {
+  if (leastUnadjusted < least && !exceeds(leastUnadjusted, delivered, tolerance)) {
     report.add('split_units_ambiguous', {
       ...finding,
       path: 'resulting_security_ids',
