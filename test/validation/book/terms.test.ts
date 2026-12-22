@@ -532,12 +532,6 @@ describe('what the ledger does not keep', () => {
       'TX_STOCK_ISSUANCE:iss-s/share_numbers_issued[0]',
       /ledger does not keep/,
     ],
-    [
-      'a relationship beside an empty list',
-      stakeholder('carol', { current_relationship: 'ADVISOR', current_relationships: [] }),
-      'STAKEHOLDER:carol',
-      /ledger keeps the empty list/,
-    ],
   ])('is reported: %s', (_name, record, subject, message) => {
     expect(validateOcfBook([...definitions(), record]).violations).toMatchObject([
       { severity: 'warning', subject, message: expect.stringMatching(message) },
@@ -549,6 +543,20 @@ describe('what the ledger does not keep', () => {
     expect(validateOcfBook([...definitions(), option('o', { option_grant_type: 'INTL' })]).violations).toMatchObject([
       { rule: 'option_grant_type_conflict', subject, message: expect.stringMatching(/takes INTL only with OPTION/) },
       { rule: 'not_writable', subject, message: expect.stringMatching(/"INTL" conflicts with .* "OPTION_NSO"/) },
+    ]);
+  });
+
+  it('is not a relationship that its list lacks, which contradicts the list', () => {
+    const beside = (current_relationships: string[]) =>
+      validateOcfBook([
+        ...definitions(),
+        stakeholder('carol', { current_relationship: 'ADVISOR', current_relationships }),
+      ]).violations;
+    expect(beside([])).toMatchObject([
+      { rule: 'relationship_conflict', severity: 'warning', message: expect.stringMatching(/ledger keeps ADVISOR$/) },
+    ]);
+    expect(beside(['FOUNDER'])).toMatchObject([
+      { rule: 'relationship_conflict', severity: 'warning', message: expect.stringMatching(/ledger keeps both$/) },
     ]);
   });
 

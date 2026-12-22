@@ -332,7 +332,7 @@ export const OCF_BOOK_RULES = {
   ),
   relationship_conflict: warning(
     'prose',
-    'A current_relationship is not among the current_relationships. The ledger does not keep it beside an empty list.'
+    'A current_relationship is not among the current_relationships. The ledger keeps them all.'
   ),
 
   // What the writers of this SDK do with valid OCF

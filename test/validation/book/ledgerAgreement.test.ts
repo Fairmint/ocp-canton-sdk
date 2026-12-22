@@ -35,7 +35,6 @@ const LOSSES: ReadonlySet<string> = new Set([
   'empty_text',
   'option_grant_type_conflict',
   'placeholder_share_range',
-  'relationship_conflict',
   'zero_vesting_amount',
 ]);
 
@@ -72,7 +71,9 @@ function inCurrentSpelling(object: OcfRecord): OcfRecord {
     delete result.stock_class_id;
   }
   if ('current_relationship' in result) {
-    result.current_relationships ??= [result.current_relationship];
+    const listed = (result.current_relationships ?? []) as unknown[];
+    const isListed = listed.includes(result.current_relationship);
+    result.current_relationships = isListed ? listed : [...listed, result.current_relationship];
     delete result.current_relationship;
   }
   delete result.option_grant_type;

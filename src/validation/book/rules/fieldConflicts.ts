@@ -31,11 +31,10 @@ export function checkFieldConflicts(book: Book, report: Reporter): void {
     if (current === undefined || !Array.isArray(record.data.current_relationships)) continue;
     const relationships = textsOf(record.data, 'current_relationships');
     if (relationships.includes(current)) continue;
+    const kept = relationships.length === 0 ? current : 'both';
     report.add('relationship_conflict', {
       record,
-      message: `${record.subject} has the current_relationship ${current}, which its current_relationships do not list; ${
-        relationships.length === 0 ? 'the ledger keeps the empty list, so it is lost' : 'the ledger keeps both'
-      }`,
+      message: `${record.subject} has the current_relationship ${current}, which its current_relationships do not list; the ledger keeps ${kept}`,
       details: { currentRelationship: current, currentRelationships: relationships },
     });
   }
