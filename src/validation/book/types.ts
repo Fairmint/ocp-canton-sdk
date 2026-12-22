@@ -1,0 +1,106 @@
+import type { OcfBookRuleId } from './catalogue';
+
+/**
+ * How bad a finding is under OCF, whatever a contract version would do with the record.
+ *
+ * - `error`: the book contradicts a schema keyword, a schema description or an OCF explainer, or its arithmetic makes the
+ *   holdings impossible.
+ * - `warning`: the book is legal OCF, but a truthful history rarely looks like this.
+ */
+export type OcfBookSeverity = 'error' | 'warning';
+
+/** What a rule rests on: a JSON Schema keyword, OCF's descriptions and explainers, or arithmetic over the book. */
+export type OcfBookRuleBasis = 'keyword' | 'prose' | 'accounting';
+
+/** One rule of the book validator, as listed in `OCF_BOOK_RULES`. */
+export interface OcfBookRule {
+  readonly severity: OcfBookSeverity;
+  readonly basis: OcfBookRuleBasis;
+  readonly description: string;
+}
+
+/** Names one finding: `rule` and `subject` stay the same between runs over the same data. */
+export interface OcfBookViolationRef {
+  readonly rule: OcfBookRuleId;
+  readonly subject: string;
+}
+
+/** One finding about the book. */
+export interface OcfBookViolation extends OcfBookViolationRef {
+  readonly severity: OcfBookSeverity;
+  readonly basis: OcfBookRuleBasis;
+  readonly message: string;
+  /** The object `id`s of the records involved. */
+  readonly recordIds: readonly string[];
+  readonly securityIds: readonly string[];
+  /** The source's own date for the record at fault, never a corrected one. */
+  readonly date?: string;
+  /** The finding this one most likely follows from. Fix that one first. */
+  readonly causedBy?: OcfBookViolationRef;
+  /** JSON-safe facts behind the finding: the numbers compared, the fields involved, hints. */
+  readonly details: Readonly<Record<string, unknown>>;
+  /** The reviewer's reason, when the caller acknowledged this finding. */
+  readonly acknowledged?: string;
+}
+
+/** A finding a person has reviewed and accepts, for example a true defect in old records. It is still reported. */
+export interface OcfBookAcknowledgement extends OcfBookViolationRef {
+  readonly reason: string;
+}
+
+/**
+ * A book grouped as `extractCantonOcfManifest` returns it. Every member is optional and unchecked, because the validator
+ * reports bad data instead of refusing it.
+ */
+export interface OcfBookManifest {
+  readonly issuer?: unknown;
+  readonly stockClasses?: Iterable<unknown>;
+  readonly stockPlans?: Iterable<unknown>;
+  readonly stakeholders?: Iterable<unknown>;
+  readonly transactions?: Iterable<unknown>;
+  readonly vestingTerms?: Iterable<unknown>;
+  readonly valuations?: Iterable<unknown>;
+  readonly documents?: Iterable<unknown>;
+  readonly financings?: Iterable<unknown>;
+  readonly stockLegendTemplates?: Iterable<unknown>;
+}
+
+/** A manifest, or the book's OCF objects in any order. */
+export type OcfBookInput = OcfBookManifest | Iterable<unknown>;
+
+export interface ValidateOcfBookOptions {
+  /**
+   * `partial` says that the input is only part of a book (one batch, for example): a missing issuer and references to
+   * objects outside the input are then not reported. Defaults to `full`.
+   */
+  readonly scope?: 'full' | 'partial';
+  /** Warnings fail the book too. Defaults to `false`. */
+  readonly strict?: boolean;
+  /** Findings that no longer fail the book. */
+  readonly acknowledged?: readonly OcfBookAcknowledgement[];
+  /**
+   * How many days may lie between a forward split and an authorized-shares adjustment of the same class before
+   * `split_without_authorized_adjustment` is reported. Defaults to 90.
+   */
+  readonly splitAuthorizationWindowDays?: number;
+}
+
+export interface OcfBookCounts {
+  /** Input entries looked at, unreadable ones included. */
+  readonly objects: number;
+  readonly errors: number;
+  readonly warnings: number;
+  /** How many of the errors and warnings are acknowledged. */
+  readonly acknowledged: number;
+  readonly byRule: Readonly<Partial<Record<OcfBookRuleId, number>>>;
+}
+
+export interface OcfBookReport {
+  /** No unacknowledged error, and in strict mode no unacknowledged warning either. */
+  readonly ok: boolean;
+  /** Every finding, errors first, otherwise in rule group and input order. */
+  readonly violations: readonly OcfBookViolation[];
+  readonly counts: OcfBookCounts;
+  /** Acknowledgements that matched nothing: the defect is fixed, or the entry has a typing error. */
+  readonly unusedAcknowledgements: readonly OcfBookAcknowledgement[];
+}

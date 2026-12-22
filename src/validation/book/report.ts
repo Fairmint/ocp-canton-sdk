@@ -1,0 +1,110 @@
+import { OCF_BOOK_RULES, type OcfBookRuleId } from './catalogue';
+import type { BookRecord } from './records';
+import type {
+  OcfBookAcknowledgement,
+  OcfBookReport,
+  OcfBookViolation,
+  OcfBookViolationRef,
+  ValidateOcfBookOptions,
+} from './types';
+
+/** What a rule says about one finding. Severity and basis come from the catalogue. */
+export interface Finding {
+  readonly message: string;
+  /** The record at fault. It gives the subject, date and record id unless they are set. */
+  readonly record?: BookRecord;
+  readonly subject?: string;
+  readonly recordIds?: readonly string[];
+  readonly securityIds?: readonly string[];
+  readonly date?: string;
+  readonly causedBy?: OcfBookViolationRef;
+  readonly details?: Readonly<Record<string, unknown>>;
+}
+
+const MAX_NAMES_IN_MESSAGE = 5;
+
+/** Names a list in a message without letting a long one flood it. The finding's ids are always complete. */
+export function nameSome(names: readonly string[]): string {
+  const hidden = names.length - MAX_NAMES_IN_MESSAGE;
+  return hidden > 0 ? `${names.slice(0, MAX_NAMES_IN_MESSAGE).join(', ')} and ${hidden} more` : names.join(', ');
+}
+
+const refKey = ({ rule, subject }: OcfBookViolationRef): string => `${rule}\n${subject}`;
+
+/** Collects the findings of all rule groups. */
+export class Reporter {
+  private readonly violations: OcfBookViolation[] = [];
+  private readonly causes = new Map<string, OcfBookViolationRef>();
+
+  add(rule: OcfBookRuleId, finding: Finding): OcfBookViolationRef {
+    const { severity, basis } = OCF_BOOK_RULES[rule];
+    const { record, securityIds = [] } = finding;
+    const subject = finding.subject ?? record?.subject ?? 'input';
+    const date = finding.date ?? record?.date;
+    const causedBy = finding.causedBy ?? this.causeOf(rule, subject, securityIds);
+    this.violations.push({
+      rule,
+      subject,
+      severity,
+      basis,
+      message: finding.message,
+      recordIds: finding.recordIds ?? (record === undefined || record.id === '' ? [] : [record.id]),
+      securityIds,
+      ...(date === undefined ? {} : { date }),
+      ...(causedBy === undefined ? {} : { causedBy }),
+      details: finding.details ?? {},
+    });
+    return { rule, subject };
+  }
+
+  /**
+   * Marks a finding as the likely root of whatever else is found on a security: later findings that name the security
+   * get it as their `causedBy`. The first mark stays.
+   */
+  blame(securityId: string, cause: OcfBookViolationRef): void {
+    if (!this.causes.has(securityId)) this.causes.set(securityId, cause);
+  }
+
+  private causeOf(
+    rule: OcfBookRuleId,
+    subject: string,
+    securityIds: readonly string[]
+  ): OcfBookViolationRef | undefined {
+    if (this.causes.size === 0) return undefined;
+    for (const securityId of securityIds) {
+      const cause = this.causes.get(securityId);
+      if (cause !== undefined && !(cause.rule === rule && cause.subject === subject)) return cause;
+    }
+    return undefined;
+  }
+
+  finish(objects: number, options: ValidateOcfBookOptions): OcfBookReport {
+    const acknowledged = new Map<string, OcfBookAcknowledgement>();
+    for (const entry of options.acknowledged ?? []) acknowledged.set(refKey(entry), entry);
+
+    const used = new Set<string>();
+    const byRule: Partial<Record<OcfBookRuleId, number>> = {};
+    const counts = { objects, errors: 0, warnings: 0, acknowledged: 0, byRule };
+    let ok = true;
+    const all = this.violations.map((violation): OcfBookViolation => {
+      counts[violation.severity === 'error' ? 'errors' : 'warnings'] += 1;
+      byRule[violation.rule] = (byRule[violation.rule] ?? 0) + 1;
+      const key = refKey(violation);
+      const entry = acknowledged.get(key);
+      if (entry === undefined) {
+        if (violation.severity === 'error' || options.strict === true) ok = false;
+        return violation;
+      }
+      used.add(key);
+      counts.acknowledged += 1;
+      return { ...violation, acknowledged: entry.reason };
+    });
+
+    return {
+      ok,
+      violations: [...all.filter(({ severity }) => severity === 'error'), ...all.filter((v) => v.severity !== 'error')],
+      counts,
+      unusedAcknowledgements: [...acknowledged].filter(([key]) => !used.has(key)).map(([, entry]) => entry),
+    };
+  }
+}

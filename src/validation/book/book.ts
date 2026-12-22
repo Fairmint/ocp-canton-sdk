@@ -1,0 +1,217 @@
+import { ISSUANCE_FAMILIES, issuedQuantity, readEvent, type BookEvent, type SecurityFamily } from './events';
+import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from './records';
+import { indexSplits, NO_SPLITS, type ClassSplits } from './splits';
+import { buildTimeline, mayAccrueInterest, type SecurityStep, type SecurityTimeline } from './timeline';
+import { parseUnits, type Units } from './units';
+
+/** An event that says it creates a security. */
+export interface SuccessorClaim {
+  readonly event: BookEvent;
+  readonly role: 'balance' | 'result';
+}
+
+/** An event seen from one of its sources. */
+export interface EventEffect {
+  readonly security: SecurityTimeline;
+  readonly step: SecurityStep;
+}
+
+/**
+ * The book as every rule group sees it: indexes over the records and one computed timeline per security. It is built
+ * once, reports nothing, and holds the book's faults as they are.
+ *
+ * Indexes and timelines use the first of several objects that share a type and id (`records`); `allRecords` has them all.
+ */
+export interface Book {
+  readonly allRecords: readonly BookRecord[];
+  readonly records: readonly BookRecord[];
+  /** Whether the input claims to be the whole book. */
+  readonly full: boolean;
+  /** The records of one `object_type`, in input order. */
+  readonly ofType: (type: string) => readonly BookRecord[];
+  readonly find: (type: string, id: string) => BookRecord | undefined;
+  /** Some object with this id, whatever its type, to explain a reference that names the wrong kind of thing. */
+  readonly findAnyType: (id: string) => BookRecord | undefined;
+  /** Every issuance per `security_id`. More than one is a fault, and the timeline follows the first. */
+  readonly issuances: ReadonlyMap<string, readonly BookRecord[]>;
+  readonly securities: ReadonlyMap<string, SecurityTimeline>;
+  /** Every event on securities, those on unknown or wrong securities included. */
+  readonly events: readonly BookEvent[];
+  /** What an event did to each security it could be applied to. */
+  readonly effectsOf: (event: BookEvent) => readonly EventEffect[];
+  /** Per security, the events that name it as their balance or result. An event never claims its own source. */
+  readonly claims: ReadonlyMap<string, readonly SuccessorClaim[]>;
+  readonly splitsOf: (classId: string | undefined) => ClassSplits;
+}
+
+/** The number of shares an authorization allows, or `undefined` for `UNLIMITED`, `NOT APPLICABLE` and bad values. */
+export function finiteAuthorization(value: unknown): Units | undefined {
+  return parseUnits(value);
+}
+
+function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
+  const values = map.get(key);
+  if (values === undefined) map.set(key, [value]);
+  else values.push(value);
+}
+
+function firstOfEach(allRecords: readonly BookRecord[]): BookRecord[] {
+  const seen = new Set<string>();
+  return allRecords.filter(({ id, subject }) => {
+    if (id === '') return true;
+    if (seen.has(subject)) return false;
+    seen.add(subject);
+    return true;
+  });
+}
+
+export function buildBook(allRecords: readonly BookRecord[], full: boolean): Book {
+  const records = firstOfEach(allRecords);
+  const byType = new Map<string, BookRecord[]>();
+  const bySubject = new Map<string, BookRecord>();
+  const byId = new Map<string, BookRecord>();
+  const issuances = new Map<string, BookRecord[]>();
+  const events: BookEvent[] = [];
+  for (const record of records) {
+    push(byType, record.type, record);
+    if (record.id !== '') {
+      bySubject.set(record.subject, record);
+      if (!byId.has(record.id)) byId.set(record.id, record);
+    }
+    const securityId = textOf(record.data, 'security_id');
+    if (ISSUANCE_FAMILIES.has(record.type) && securityId !== undefined) push(issuances, securityId, record);
+    const event = readEvent(record);
+    if (event !== undefined) events.push(event);
+  }
+
+  const ofType = (type: string): readonly BookRecord[] => byType.get(type) ?? [];
+  const find = (type: string, id: string): BookRecord | undefined => bySubject.get(`${type}:${id}`);
+  const splits = indexSplits(ofType('TX_STOCK_CLASS_SPLIT'));
+  const splitsOf = (classId: string | undefined): ClassSplits =>
+    (classId === undefined ? undefined : splits.get(classId)) ?? NO_SPLITS;
+  const claims = indexClaims(events);
+
+  const eventsOn = new Map<string, BookEvent[]>();
+  for (const event of events) {
+    for (const sourceId of event.sourceIds) {
+      const issuance = issuances.get(sourceId)?.[0];
+      const family = issuance === undefined ? undefined : ISSUANCE_FAMILIES.get(issuance.type);
+      if (family !== undefined && event.families.includes(family)) push(eventsOn, sourceId, event);
+    }
+  }
+
+  const securities = new Map<string, SecurityTimeline>();
+  for (const [securityId, issuancesOfId] of issuances) {
+    const [issuance] = issuancesOfId;
+    const family = issuance === undefined ? undefined : ISSUANCE_FAMILIES.get(issuance.type);
+    if (issuance === undefined || family === undefined) continue;
+    const units = unitsClass(issuance, family, { find, splitsOf, anySplits: splits.size > 0 });
+    securities.set(
+      securityId,
+      buildTimeline({
+        securityId,
+        family,
+        issuance,
+        classId: units.classId,
+        splits: splitsOf(units.classId),
+        uncertainty: issuancesOfId.length > 1 ? 'several issuances share the security_id' : units.uncertainty,
+        reissuedForSplit: splitBehind(claims.get(securityId), find),
+        events: eventsOn.get(securityId) ?? [],
+        issuedBy: (id) => {
+          const issued = issuances.get(id)?.[0];
+          return issued === undefined ? undefined : { date: issued.date, quantity: issuedQuantity(issued)?.units };
+        },
+      })
+    );
+  }
+
+  const effects = new Map<BookEvent, EventEffect[]>();
+  for (const security of securities.values()) {
+    for (const step of security.steps) push(effects, step.event, { security, step });
+  }
+
+  return {
+    allRecords,
+    records,
+    full,
+    ofType,
+    find,
+    findAnyType: (id) => byId.get(id),
+    issuances,
+    securities,
+    events,
+    effectsOf: (event) => effects.get(event) ?? [],
+    claims,
+    splitsOf,
+  };
+}
+
+function indexClaims(events: readonly BookEvent[]): Map<string, SuccessorClaim[]> {
+  const claims = new Map<string, SuccessorClaim[]>();
+  for (const event of events) {
+    const { balanceId, resultIds, sourceIds } = event;
+    if (balanceId !== undefined && !sourceIds.includes(balanceId)) push(claims, balanceId, { event, role: 'balance' });
+    for (const resultId of resultIds) {
+      if (resultId !== balanceId && !sourceIds.includes(resultId)) push(claims, resultId, { event, role: 'result' });
+    }
+  }
+  return claims;
+}
+
+function splitBehind(claims: readonly SuccessorClaim[] | undefined, find: Book['find']): BookRecord | undefined {
+  for (const { event } of claims ?? []) {
+    const splitId = event.action === 'reissuance' ? textOf(event.record.data, 'split_transaction_id') : undefined;
+    if (splitId !== undefined) return find('TX_STOCK_CLASS_SPLIT', splitId);
+  }
+  return undefined;
+}
+
+interface UnitsClass {
+  readonly classId: string | undefined;
+  readonly uncertainty: string | undefined;
+}
+
+/** The stock class whose splits scale a security, and why its quantity may not be certain. */
+function unitsClass(
+  issuance: BookRecord,
+  family: SecurityFamily,
+  context: Pick<Book, 'find' | 'splitsOf'> & { anySplits: boolean }
+): UnitsClass {
+  const { data } = issuance;
+  if (family === 'convertible') {
+    return {
+      classId: undefined,
+      uncertainty: mayAccrueInterest(issuance) ? 'the convertible may have accrued interest' : undefined,
+    };
+  }
+
+  let candidates: readonly string[];
+  if (family === 'warrant') {
+    candidates = objectsOf(data, 'exercise_triggers').flatMap(
+      (trigger) => textOf(objectOf(trigger, 'conversion_right') ?? {}, 'converts_to_stock_class_id') ?? []
+    );
+  } else {
+    const classId = textOf(data, 'stock_class_id');
+    const plan = context.find('STOCK_PLAN', textOf(data, 'stock_plan_id') ?? '');
+    candidates = classId !== undefined ? [classId] : plan === undefined ? [] : textsOf(plan.data, 'stock_class_ids');
+  }
+
+  const distinct = new Set(candidates);
+  const [first] = distinct;
+  const classId = distinct.size === 1 ? first : undefined;
+  const mayHaveSplit =
+    distinct.size === 0
+      ? context.anySplits
+      : [...distinct].some((id) => context.splitsOf(id).splits.length > 0 || context.splitsOf(id).hasUnreadable);
+
+  if (family === 'warrant' && textOf(data, 'quantity_source') !== 'INSTRUMENT_FIXED') {
+    return { classId, uncertainty: 'the instrument does not fix the warrant quantity' };
+  }
+  if (classId === undefined && mayHaveSplit) {
+    return { classId, uncertainty: 'the stock class is not known, so neither are its splits' };
+  }
+  return {
+    classId,
+    uncertainty: context.splitsOf(classId).hasUnreadable ? 'a split of the class cannot be read' : undefined,
+  };
+}
