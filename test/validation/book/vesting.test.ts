@@ -198,6 +198,25 @@ describe('vesting records', () => {
       ]);
     });
 
+    it('may go on from conditions that other terms of its source name', () => {
+      const other = vestingTerms('own', [
+        condition('b-start', ON_START, ['b-first'], part('0', '1')),
+        condition('b-first', ON_EVENT, ['b-second'], part('1', '2')),
+        condition('b-second', ON_EVENT, [], part('1', '2')),
+      ]);
+      const [cancelled] = balance;
+      const rewritten = [
+        other,
+        cancelled ?? {},
+        option('b', { date: D, quantity: '60', vesting_terms_id: 'own' }),
+        next('b-second'),
+      ];
+      expect(findings([...started, first, ...rewritten])).toEqual([]);
+      expect(
+        findings([...started, first, ...rewritten, vestingEvent('h', 'b', 'b-first', { date: '2023-01-01' })])
+      ).toEqual(['vesting_off_path?']);
+    });
+
     it('go on from any of several sources', () => {
       const lot = (id: string) => stock(id, { vesting_terms_id: 'two' });
       const merged = (...met: OcfJson[]) =>
@@ -301,6 +320,27 @@ describe('explicit vestings', () => {
       expect(vested('100', rest({ numerator: huge, denominator: huge }))).toEqual(['not_writable?']);
     });
 
+    it('may miss the whole of a large grant by the rounding of a decimal portion', () => {
+      const monthly = [
+        condition('start', ON_START, ['monthly'], NOTHING),
+        condition('monthly', monthsAfter('start', 1, 48), [], part('0.02083333', '1')),
+      ];
+      const plan = stockPlan('large', { initial_shares_reserved: '10000000' });
+      const large = (amount: string) =>
+        findings([
+          plan,
+          vestingTerms('v', monthly),
+          option('o', {
+            ...tranches([D, amount]),
+            quantity: '10000000',
+            vesting_terms_id: 'v',
+            stock_plan_id: 'large',
+          }),
+        ]);
+      expect(large('10000000')).toEqual([]);
+      expect(large('9999900')).toEqual(['vestings_below_quantity?', 'vestings_and_terms_differ?']);
+    });
+
     it('are not compared with more paths than can be followed', () => {
       const FORKS = 40;
       const forks = Array.from({ length: FORKS }, (_, index) => {
@@ -353,6 +393,28 @@ describe('explicit vestings', () => {
     const open = warrant('o', { ...unvested, exercise_triggers: triggers });
     expect(accelerated(open, split)).toEqual(['acceleration_exceeds_unvested?']);
     expect(accelerated(open, [])).toEqual(['acceleration_exceeds_quantity']);
+  });
+
+  it('are only suspicious when several issuances share the security', () => {
+    for (const make of [stock, option, warrant]) {
+      const issued = make('s', tranches(['2025-01-01', '100']));
+      const again = { ...issued, id: 'iss-s-again', custom_id: 'again', quantity: '200' };
+      expect(findings([issued, again, acceleration('a', 's', '150')])).toEqual([
+        'duplicate_security_id',
+        'acceleration_exceeds_unvested?',
+      ]);
+    }
+  });
+
+  it('are only suspicious when a split may lie between an acceleration and the paper', () => {
+    const paper = stock('s', { date: '2020-06-01', quantity: '10', ...tranches(['2025-01-01', '10']) });
+    const accelerated = acceleration('a', 's', '50', { date: '2020-02-01' });
+    const split = stockSplit('sp', '1', '10', { date: '2020-03-01' });
+    expect(findings([paper, split, accelerated])).toEqual([
+      'vesting_event_before_issuance?',
+      'acceleration_exceeds_unvested?',
+    ]);
+    expect(findings([paper, accelerated])).toEqual(['acceleration_exceeds_quantity', 'vesting_event_before_issuance?']);
   });
 
   it('of an estimated warrant say little', () => {
@@ -418,6 +480,65 @@ describe('explicit vestings', () => {
         stock('b', { date: D, quantity: '50' }),
       ])
     ).toEqual([]);
+  });
+
+  describe('may be left out where a split explains the number', () => {
+    const moved = (make: typeof stock, date: string, quantity: string, more: OcfJson[], fields: OcfJson = {}) =>
+      findings([
+        make('s', { ...tranches(['2020-01-01', '50'], ['2025-01-01', '50']), ...fields }),
+        ...more,
+        tx(make === stock ? 'TX_STOCK_TRANSFER' : 'TX_EQUITY_COMPENSATION_TRANSFER', 'x', {
+          date,
+          security_id: 's',
+          quantity,
+          resulting_security_ids: ['t'],
+          balance_security_id: 'b',
+        }),
+        make('t', { date, quantity, stakeholder_id: 'bob' }),
+      ]);
+    const lost = 'successor_vesting_lost?';
+
+    it('that did not change the terms of a grant', () => {
+      const reverse = stockSplit('sp', '1', '10', { date: '2020-06-01' });
+      expect(moved(option, D, '50', [reverse])).not.toContain(lost);
+      expect(moved(option, D, '80', [reverse])).toContain(lost);
+      expect(moved(option, D, '80', [reverse, acceleration('a', 's', '30', { date: '2020-05-01' })])).not.toContain(
+        lost
+      );
+      expect(moved(stock, D, '50', [reverse])).toContain(lost);
+    });
+
+    it('of the same day', () => {
+      const reverse = stockSplit('sp', '1', '10');
+      expect(moved(stock, D, '50', [reverse])).not.toContain(lost);
+      expect(moved(stock, D, '80', [reverse])).toContain(lost);
+      expect(moved(stock, D, '80', [reverse, acceleration('a', 's', '30')])).not.toContain(lost);
+      expect(moved(stock, D, '80', [reverse, acceleration('a', 's', '30', { date: '2020-05-01' })])).not.toContain(
+        lost
+      );
+    });
+
+    it('of the day of the issuance or of an acceleration', () => {
+      const split = (date: string) => [stockSplit('sp', '10', '1', { date }), authorize('au', '900000000', { date })];
+      expect(moved(stock, D, '500', split('2020-01-01'))).not.toContain(lost);
+      expect(moved(stock, D, '510', split('2020-01-01'))).toContain(lost);
+      const accelerated = [...split('2020-06-01'), acceleration('a', 's', '30', { date: '2020-06-01' })];
+      expect(moved(stock, D, '800', accelerated)).not.toContain(lost);
+      expect(moved(stock, D, '810', accelerated)).toContain(lost);
+    });
+  });
+
+  it('allow an exercise of what was accelerated before a split that did not change the grant', () => {
+    const exercised = (quantity: string) =>
+      findings([
+        option('o', tranches(['2025-01-01', '100'])),
+        acceleration('a', 'o', '50', { date: '2020-05-01' }),
+        stockSplit('sp', '1', '10', { date: '2020-06-01' }),
+        optionExercise('x', 'o', quantity, ['s']),
+        stock('s', { date: D, quantity }),
+      ]);
+    expect(exercised('50')).not.toContain('exercise_unvested?');
+    expect(exercised('60')).toContain('exercise_unvested?');
   });
 
   describe('of several lots sold into one certificate', () => {
@@ -572,6 +693,35 @@ describe('explicit vestings', () => {
         ])
       ).toEqual(['acceleration_exceeds_quantity']);
       expect(reversed(stock, D, [['100', LAST]], { date: D })).toEqual([]);
+    });
+
+    it('may be a grant that two splits left as it was', () => {
+      const kept = (make: typeof stock, second: string) =>
+        findings([
+          make('o', tranches(['2025-01-01', '100'])),
+          stockSplit('sp', '1', '10', { date: '2020-06-01' }),
+          acceleration('a', 'o', '40', { date: '2020-07-01' }),
+          stockSplit('sq', '10', '1', { date: '2020-08-01' }),
+          authorize('au', '900000000', { date: '2020-08-01' }),
+          acceleration('b', 'o', second),
+        ]);
+      for (const make of [option, warrant]) {
+        expect(kept(make, '60')).toEqual([]);
+        expect(kept(make, '62')).toEqual(['acceleration_exceeds_quantity']);
+      }
+      expect(kept(stock, '40')).toContain('acceleration_exceeds_quantity');
+    });
+
+    it('are too many for a grant when neither the split nor the old terms explain them', () => {
+      for (const make of [option, warrant]) {
+        const accelerated = (first: string) =>
+          reversed(make, '2020-06-01', [
+            [first, '2020-05-01'],
+            ['50', D],
+          ]);
+        expect(accelerated('50')).toEqual([]);
+        expect(accelerated('100')).toEqual(['acceleration_exceeds_quantity']);
+      }
     });
 
     it('may be a grant that an earlier split had enlarged', () => {

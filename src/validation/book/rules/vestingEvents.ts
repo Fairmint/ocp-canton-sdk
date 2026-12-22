@@ -223,6 +223,8 @@ function isOffPath(
   if (!graph.hasPredecessor(conditionId)) return false;
   // Part of a book may lack the records before.
   if (latest.length === 0) return full;
+  // The sources had other terms, so how far they had come on these is not known.
+  if (latest.some((id) => !graph.nodes.has(id))) return false;
   return !latest.some((id) => id === conditionId || graph.leadsTo(id, conditionId));
 }
 

@@ -297,16 +297,20 @@ function mostVested(
   isShared: boolean
 ): Units | undefined {
   const { splits } = source;
-  const vestedThen = vested === undefined ? undefined : exactly(vested.atMost(date));
-  // A successor that is dated later may be in the units after a split.
+  // An event on the day of a split may be in the units from before it, and a later successor in those after another.
   const byVestings =
-    vestedThen === undefined
+    vested === undefined
       ? undefined
-      : largest(
-          unvesting.flatMap(({ issuedOn }) =>
-            splits.readingsOn(issuedOn, vestedThen, splits.countThrough(date)).map(({ units }) => units)
-          )
-        );
+      : largest([
+          // The terms of a grant or warrant may not have been adjusted for a split.
+          source.family === 'stock' ? 0n : vested.unadjusted(date),
+          ...unvesting.flatMap(({ issuedOn }) =>
+            [
+              ...splits.readingsOn(issuedOn, exactly(vested.atMost(date)), splits.countThrough(date)),
+              ...splits.readingsOn(issuedOn, exactly(vested.beforeSplit(date)), splits.countBefore(date)),
+            ].map(({ units }) => units)
+          ),
+        ]);
   const { quantity, balanceId } = event;
   if (!isShared || quantity === undefined || quantity.units < 0n) return byVestings;
   // Of a shared certificate, an event brings no more than it takes, whether or not all of that had vested.

@@ -12,6 +12,7 @@ import {
   VestedShares,
   type StatedVestings,
 } from '../vesting';
+import { PORTION_TOLERANCE } from '../vestingGraph';
 
 /**
  * How much vests: explicit vestings against the quantity, accelerations against what is unvested, and exercises against
@@ -81,7 +82,8 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
   const byTerms = totals
     .map(({ quantity }, index) => BigInt(Math.round(shares[index] ?? 0)) + quantity)
     .reduce((a, b) => (absolute(b - total) < absolute(a - total) ? b : a));
-  if (absolute(byTerms - total) < ONE) return;
+  // Rounded decimal portions miss the whole of a large security by several shares.
+  if (absolute(byTerms - total) < largest([ONE, BigInt(Math.round(Number(issued.units) * PORTION_TOLERANCE))])) return;
   const closest = totals.length > 1 ? ' on the path that comes closest' : '';
   report.add('vestings_and_terms_differ', {
     record,
@@ -105,11 +107,15 @@ function checkTermsQuantity(security: SecurityTimeline, book: Book, report: Repo
   });
 }
 
-/** Whether the issued quantity is in units that the book may not explain, or another issuance states it too. */
-function isIssuedInDoubt({ family, classId }: SecurityTimeline, { uncertainty }: SecurityStep, book: Book): boolean {
+/** Whether the issued quantity or the step's is in units that the book may not explain, or is stated more than once. */
+function isInDoubt(security: SecurityTimeline, { event, date, uncertainty }: SecurityStep, book: Book): boolean {
+  const { family, securityId, classId, splits } = security;
+  // The timeline moves a record of no known day, or from before the issuance, and a split may lie in between.
+  if (event.record.date !== date && splits.splits.length > 0) return true;
+  if (family !== 'warrant') return uncertainty !== undefined;
   // What a warrant has left can be uncertain although what it was issued for is not.
-  if (family === 'warrant') return classId === undefined && book.ofType('TX_STOCK_CLASS_SPLIT').length > 0;
-  return uncertainty !== undefined;
+  const isRepeated = (book.issuances.get(securityId)?.length ?? 0) > 1;
+  return isRepeated || (classId === undefined && book.ofType('TX_STOCK_CLASS_SPLIT').length > 0);
 }
 
 const movedUnits = ({ event }: SecurityStep): Units => event.quantity?.units ?? 0n;
@@ -138,9 +144,10 @@ function checkAccelerations(
 
   if (issued === undefined || issued.units < 0n || splits.hasUnreadable) return;
   const accelerate = partsOf(issued.units, splits, issuedOn);
-  // The terms of a grant or warrant may not have been adjusted for a split. Stock is always split.
+  // The terms of a grant or warrant may not have been adjusted for any split. Stock is always split.
   const unadjusted = security.family === 'stock' ? 0n : issued.units;
-  let [accelerated, least, day] = [0n, 0n, first.date];
+  // What was accelerated before, as stated and in the units of the day.
+  let [stated, least, day] = [0n, 0n, first.date];
   let sameDay = { date: '', units: 0n };
   for (const step of accelerations) {
     const { date, event } = step;
@@ -151,24 +158,27 @@ function checkAccelerations(
       // What was accelerated on the day of a split may be in the units from before it.
       const readings = [splits.countBefore(day), splits.countThrough(day)];
       least = smallest(readings.map((from) => splits.scale(least, from, splits.countThrough(date))));
-      [accelerated, day] = [splits.scaleBetween(accelerated, day, date), date];
+      day = date;
     }
     const tolerance = roundingTolerance(security, quantity, units, vestings?.total ?? 0n);
     if (sameDay.date !== date) sameDay = { date, units: 0n };
 
     // Some sources write the vestings as they stand after the acceleration, so those of its own day do not count
     // against it, and earlier accelerations count once, whether or not the vestings show them.
-    const before = (other: string): Units =>
-      vestings?.isReadable === true ? splits.scaleBetween(vestings.before(other), issuedOn, date) : 0n;
-    const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + least];
-    const vested = byVestings > byEvents ? byVestings : byEvents;
-    const exceeds = excess > tolerance && accelerated + units > unadjusted + tolerance;
+    const before = (other: string): Units => (vestings?.isReadable === true ? vestings.before(other) : 0n);
+    const [byDay, byFirst] = [before(date), before(first.date)];
+    const scaled = (part: Units): Units => splits.scaleBetween(part, issuedOn, date);
+    const most = largest([
+      quantity - largest([scaled(byDay) + sameDay.units, scaled(byFirst) + least]),
+      unadjusted - largest([byDay + sameDay.units, byFirst + stated]),
+      0n,
+    ]);
+    const exceeds = excess > tolerance && stated + units > unadjusted + tolerance;
     const isCertain =
       hasFixedQuantity(security) &&
-      !isIssuedInDoubt(security, step, book) &&
+      !isInDoubt(security, step, book) &&
       book.unitsDoubt(security.family, issuedOn, date) === undefined;
-    if (exceeds || units > quantity - vested + tolerance) {
-      const most = quantity > vested ? quantity - vested : 0n;
+    if (exceeds || units > most + tolerance) {
       const unvested = exceeds ? smallest([most, units - excess]) : most;
       report.add(exceeds && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
         record: event.record,
@@ -177,7 +187,7 @@ function checkAccelerations(
         details: { quantity: formatUnits(quantity), unvested: formatUnits(unvested), accelerated: formatUnits(units) },
       });
     }
-    accelerated += units;
+    stated += units;
     least += units;
     sameDay = { date, units: sameDay.units + units };
   }
@@ -196,9 +206,7 @@ function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVest
     if (units <= 0n) continue;
     taken = splits.scaleBetween(taken, day, step.date) + units;
     day = step.date;
-    const scaled = vestedShares.atMost(day);
-    const unscaled = vestings.through(day);
-    const vested = scaled > unscaled ? scaled : unscaled;
+    const vested = largest([vestedShares.atMost(day), vestedShares.unadjusted(day)]);
     if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
     report.add('exercise_unvested', {
       record,
