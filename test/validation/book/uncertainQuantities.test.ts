@@ -222,6 +222,19 @@ describe('certificates from both sides of a split', () => {
     expect(sold('101', '200', uneven, '2021-01-20')).toEqual([]);
     expect(sold('101', '204', uneven, '2021-01-20')).toEqual(['transfer_results']);
   });
+
+  it('may be cut to ten decimals when several transfers deliver them', () => {
+    const sold = (each: string) =>
+      findings([
+        stock('a'),
+        stock('b'),
+        stockTransfer('x', 'a', '100', ['m', 'n', 'o']),
+        stockTransfer('y', 'b', '100', ['m', 'n', 'o']),
+        ...['m', 'n', 'o'].map((id) => stock(id, { date: D, quantity: each, stakeholder_id: 'bob' })),
+      ]).filter((rule) => rule !== 'successor_shared?');
+    for (const right of ['66.6666666666', '66.6666666667']) expect(sold(right)).toEqual([]);
+    for (const wrong of ['66.6666666665', '66.6666666668']) expect(sold(wrong)).toEqual(['transfer_results']);
+  });
 });
 
 describe('one certificate for an exercise and something else', () => {

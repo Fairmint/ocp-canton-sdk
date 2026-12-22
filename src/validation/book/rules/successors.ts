@@ -104,8 +104,9 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
     if (firstResult === undefined || date === undefined) continue;
     // Certificates from both sides of a split only add up when they are counted in the same shares.
     const isOneDay = results.every(({ issuedOn }) => issuedOn === firstResult.issuedOn);
-    // Counting in other units rounds every number down.
-    const slack = BigInt(2 * (group.length + 1) * results.length);
+    // Every certificate is cut to ten decimals, and counting in other units rounds every number down.
+    const cut = BigInt(results.length);
+    const slack = cut * BigInt(2 * (group.length + 1));
     const mismatch = [asStated, ...(isOneDay ? [] : firstResult.splits.countingsIn(date))]
       .map((count) => {
         const held = sum(results.map(({ issued, issuedOn }) => count(issued?.units ?? 0n, issuedOn)));
@@ -113,7 +114,7 @@ function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, repo
       })
       .find(
         ({ held, range, isCounted }) =>
-          range !== undefined && largest([range.least - held, held - range.most]) > (isCounted ? slack : 0n)
+          range !== undefined && largest([range.least - held, held - range.most]) >= (isCounted ? slack : cut)
       );
     if (mismatch?.range === undefined) continue;
     const { held, range, isCounted } = mismatch;

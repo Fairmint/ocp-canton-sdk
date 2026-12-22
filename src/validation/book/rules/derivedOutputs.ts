@@ -147,10 +147,16 @@ const rangeOf = (readings: readonly RoundedUnits[]): Range => {
 
 /** What an event may have brought to one of its certificates, in the units of that certificate. */
 interface Part {
+  readonly range: Range;
+  /** How far rounding may have moved the certificate from that. */
+  readonly rounding: Units;
+}
+
+interface Parts {
   readonly on: string;
-  readonly stated: Range;
+  readonly stated: Part;
   /** The same when a split may not have adjusted the grant. */
-  readonly unadjusted: Range;
+  readonly unadjusted: Part;
 }
 
 const addRanges = (ranges: readonly Range[]): Range => [
@@ -191,11 +197,19 @@ class GrantOrigins {
 /** Whether a quantity is above a limit by more than rounding, which is always less than the tolerance. */
 const exceeds = (units: Units, limit: Units, tolerance: Units): boolean => units > limit && units - limit >= tolerance;
 
+/** One in the last decimal place of a fraction, which a source may have rounded there. */
+function lastPlaceOf(units: Units): Units {
+  if (!hasFraction(units)) return 0n;
+  let place = 1n;
+  while (units % (place * 10n) === 0n) place *= 10n;
+  return place;
+}
+
 /** How far a certificate may be from the readings of what an event brings to it. */
 function roundingOf(taken: RoundedUnits, readings: readonly RoundedUnits[], held: Units): Units {
   const isScaled = readings.some(({ units, tolerance }) => units !== taken.units || tolerance !== taken.tolerance);
   // Without a split, a certificate that has a fraction itself was not rounded to whole shares.
-  if (!isScaled && hasFraction(held)) return hasFraction(taken.units) ? 1n : 0n;
+  if (!isScaled && hasFraction(held)) return lastPlaceOf(taken.units);
   return largest(readings.map(({ tolerance }) => tolerance));
 }
 
@@ -207,14 +221,12 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
   const [first] = events;
   const [firstResult] = results;
   if (first === undefined || firstResult === undefined) return;
-  const partsOfEvents: Part[][] = [];
+  const partsOfEvents: Parts[][] = [];
   const held = results.map(({ issued, issuedOn }) => ({ on: issuedOn, units: issued?.units ?? 0n }));
-  // Every fraction is cut to ten decimals.
-  const roundings = held.map(({ on, units }) => ({ on, units: hasFraction(units) ? 1n : 0n }));
   let doubt: string | undefined;
   for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
-    const parts: Part[] = [];
+    const parts: Parts[] = [];
     const grantedOn = origins.dateOf(source);
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
@@ -223,18 +235,19 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       // Shares of another class, or in units that no known split explains, cannot be compared.
       if (splits.hasUnreadable || isOtherClass(source, result)) return;
       const taken = { units: quantity, tolerance: hasFraction(quantity) ? ONE : 0n };
-      const byDate = splits.readingsBetween(taken, date, issuedOn);
-      const byGrant = splits.readingsBetween(taken, grantedOn, issuedOn);
-      parts.push({ on: issuedOn, stated: rangeOf(byDate), unadjusted: rangeOf([...byDate, ...byGrant]) });
-      // A split may leave each of several certificates a fraction, even when it leaves none of them all.
-      const shares = event.resultIds.length > 1 ? [date, grantedOn] : [];
-      const rounding = largest([
-        roundingOf(taken, [...byDate, ...byGrant], issued?.units ?? 0n),
-        ...shares
-          .flatMap((from) => splits.readingsBetween(exactly(ONE), from, issuedOn))
-          .map((share) => share.tolerance),
-      ]);
-      roundings.push({ on: issuedOn, units: rounding });
+      const partFrom = (...days: string[]): Part => {
+        const readings = days.flatMap((day) => splits.readingsBetween(taken, day, issuedOn));
+        // A split may leave each of several certificates a fraction, even when it leaves none of them all.
+        const shares = (event.resultIds.length > 1 ? days : []).flatMap((day) =>
+          splits.readingsBetween(exactly(ONE), day, issuedOn)
+        );
+        const rounding = largest([
+          roundingOf(taken, readings, issued?.units ?? 0n),
+          ...shares.map(({ tolerance }) => tolerance),
+        ]);
+        return { range: rangeOf(readings), rounding };
+      };
+      parts.push({ on: issuedOn, stated: partFrom(date), unadjusted: partFrom(date, grantedOn) });
       doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
     }
     partsOfEvents.push(parts);
@@ -243,11 +256,15 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
   const compare = (reading: 'stated' | 'unadjusted', count: Counting) => {
     const [least, most] = addRanges(
       partsOfEvents.map((parts): Range => [
-        smallest(parts.map((part) => count(part[reading][0], part.on))),
-        largest(parts.map((part) => count(part[reading][1], part.on))),
+        smallest(parts.map((part) => count(part[reading].range[0], part.on))),
+        largest(parts.map((part) => count(part[reading].range[1], part.on))),
       ])
     );
     const delivered = sum(held.map(({ units, on }) => count(units, on)));
+    const roundings = [
+      ...held.map(({ units, on }) => ({ units: lastPlaceOf(units), on })),
+      ...partsOfEvents.flatMap((parts) => parts.map((part) => ({ units: part[reading].rounding, on: part.on }))),
+    ];
     // Counting in other units rounds every number down.
     const slack = count === asStated ? 0n : BigInt(2 * roundings.length);
     const tolerance = sum(roundings.map(({ units, on }) => count(units, on))) + slack;

@@ -133,6 +133,33 @@ describe('what exercises deliver', () => {
       expect(delivered('66.6666666666', ['66.6666666667'])).toEqual([]);
       expect(delivered('100', each(6, '16.6666666668'))).toEqual(['exercise_output_exceeds']);
     });
+
+    it('may be rounded in the last decimal that is given', () => {
+      expect(delivered('100.333333', ['100.3334'])).toEqual([]);
+      expect(delivered('100.33', ['100.333333'])).toEqual([]);
+      expect(delivered('100', ['16.67', '16.67', '16.67', '16.67', '16.67', '16.67'])).toEqual([]);
+      expect(delivered('100', ['100.01'])).toEqual(['exercise_output_exceeds']);
+      expect(delivered('100.333333', ['100.3335'])).toEqual(['exercise_output_exceeds']);
+    });
+
+    it('are not left by a split from before the exercise', () => {
+      const exercised = (certificates: string[]) =>
+        findings([
+          option('o', { quantity: '1000' }),
+          stockSplit('split', '1', '3', { date: '2020-06-01' }),
+          optionExercise(
+            'x',
+            'o',
+            '100',
+            certificates.map((_, index) => `s${index}`)
+          ),
+          ...certificates.map((quantity, index) => stock(`s${index}`, { date: D, quantity })),
+        ]);
+      expect(exercised(['50', '50'])).toEqual([]);
+      // Only the shares of a grant that the split did not adjust could be rounded to this.
+      expect(exercised(['50', '51'])).toEqual(['split_units_ambiguous?']);
+      expect(exercised(['50', '52'])).toEqual(['exercise_output_exceeds']);
+    });
   });
 
   it('may be in the units of either side of a split of that day', () => {
