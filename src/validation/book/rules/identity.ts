@@ -1,0 +1,192 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { Book } from '../book';
+import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
+import { textOf, unitsOf, type BookRecord } from '../records';
+import { nameSome, type Reporter } from '../report';
+import { formatUnits } from '../units';
+
+/** Ids that must be unique, and records that look like the same thing twice. */
+export function checkIdentity(book: Book, report: Reporter): void {
+  checkIssuerCount(book, report);
+  checkObjectIds(book, report);
+  checkSecurityIds(book, report);
+  checkProbableDuplicates(book, report);
+  checkCustomIds(book, report);
+}
+
+function groupBy<T>(values: Iterable<T>, keyOf: (value: T) => string | undefined): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const value of values) {
+    const key = keyOf(value);
+    if (key === undefined) continue;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [value]);
+    else group.push(value);
+  }
+  return groups;
+}
+
+function checkIssuerCount(book: Book, report: Reporter): void {
+  const issuers = book.ofType('ISSUER');
+  if (issuers.length === 1 || (issuers.length === 0 && !book.full)) return;
+  report.add('issuer_count', {
+    subject: 'ISSUER',
+    message: `A book needs exactly one issuer, but this one has ${issuers.length}`,
+    recordIds: issuers.map(({ id }) => id),
+    details: { count: issuers.length },
+  });
+}
+
+function checkObjectIds(book: Book, report: Reporter): void {
+  for (const [subject, records] of groupBy(book.allRecords, ({ id, subject: name }) =>
+    id === '' ? undefined : name
+  )) {
+    const [first] = records;
+    if (first === undefined || records.length < 2) continue;
+    const identical = records.every(({ data }) => isDeepStrictEqual(data, first.data));
+    report.add('duplicate_object_id', {
+      record: first,
+      message:
+        `${records.length} ${identical ? 'identical' : 'different'} objects have the id of ${subject}; ` +
+        'only the first is followed',
+      details: { count: records.length, identical, positions: records.map(({ position }) => position) },
+    });
+  }
+  for (const [id, records] of groupBy(book.records, (record) => (record.id === '' ? undefined : record.id))) {
+    if (records.length < 2) continue;
+    const types = records.map(({ type }) => type);
+    report.add('object_id_reused_across_types', {
+      subject: `ID:${id}`,
+      message: `The id ${id} is used by objects of ${types.length} types: ${types.join(', ')}`,
+      recordIds: [id],
+      details: { types },
+    });
+  }
+  for (const record of book.allRecords) {
+    const fields = ['id', 'security_id', 'stakeholder_id'].filter((field) => record.data[field] === '');
+    if (fields.length === 0) continue;
+    report.add('empty_identifier', {
+      record,
+      message: `${record.subject} has an empty ${fields.join(' and ')}`,
+      details: { fields },
+    });
+  }
+}
+
+function checkSecurityIds(book: Book, report: Reporter): void {
+  for (const [securityId, issuances] of book.issuances) {
+    for (const record of issuances) {
+      if (record.id !== securityId || securityId === '') continue;
+      report.add('security_id_equals_issuance_id', {
+        record,
+        message: `${record.subject} uses its own object id as its security_id`,
+        securityIds: [securityId],
+      });
+    }
+    if (issuances.length < 2) continue;
+    const types = [...new Set(issuances.map(({ type }) => type))];
+    const cause = report.add('duplicate_security_id', {
+      subject: `SECURITY:${securityId}`,
+      message: `${issuances.length} issuances share the security_id ${securityId}, ${
+        types.length === 1 ? 'all of one instrument' : `across instruments (${types.join(', ')})`
+      }`,
+      recordIds: issuances.map(({ id }) => id),
+      securityIds: [securityId],
+      details: { count: issuances.length, types, sameInstrument: types.length === 1 },
+    });
+    report.blame(securityId, cause);
+  }
+}
+
+/** What a transaction acts on and states, besides its date and quantity. */
+const IDENTIFYING_FIELDS = [
+  'security_id',
+  'stakeholder_id',
+  'stock_class_id',
+  'stock_plan_id',
+  'issuer_id',
+  'custom_id',
+  'vesting_condition_id',
+  'trigger_id',
+  'new_status',
+  'relationship_started',
+  'relationship_ended',
+] as const;
+
+/**
+ * Several equal exercises or releases on one day are normal. Repeated acceptances and splits have rules of their own.
+ */
+function mayRepeat({ type }: BookRecord): boolean {
+  return (
+    type === 'TX_EQUITY_COMPENSATION_EXERCISE' ||
+    type === 'TX_EQUITY_COMPENSATION_RELEASE' ||
+    type === 'TX_STOCK_CLASS_SPLIT' ||
+    type.endsWith('_ACCEPTANCE')
+  );
+}
+
+function eventKey(record: BookRecord): string | undefined {
+  const { type, data, date } = record;
+  if (date === undefined || mayRepeat(record) || !(type.startsWith('TX_') || type.startsWith('CE_'))) return undefined;
+  const issuance = ISSUANCE_FAMILIES.has(type);
+  const quantity = issuance ? issuedQuantity(record) : eventQuantity(record);
+  const total = quantity?.units ?? unitsOf(data, 'new_shares_authorized') ?? unitsOf(data, 'shares_reserved');
+  return JSON.stringify([
+    type,
+    date,
+    // Two issuances of one event have different security ids.
+    ...IDENTIFYING_FIELDS.map((field) => (issuance && field === 'security_id' ? null : (textOf(data, field) ?? null))),
+    total === undefined ? null : formatUnits(total),
+    quantity?.currency ?? null,
+  ]);
+}
+
+function checkProbableDuplicates(book: Book, report: Reporter): void {
+  for (const records of groupBy(book.records, eventKey).values()) {
+    const [first, ...repeats] = records;
+    if (first === undefined || repeats.length === 0) continue;
+    const securityIds = new Set(records.map(({ data }) => textOf(data, 'security_id') ?? ''));
+    report.add('probable_duplicate_record', {
+      record: first,
+      message: `${first.subject} states the same event as ${nameSome(repeats.map(({ id }) => id))}`,
+      recordIds: records.map(({ id }) => id),
+      securityIds: [...securityIds].filter((id) => id !== ''),
+    });
+  }
+}
+
+const PLACEHOLDER_CUSTOM_ID = /^(?:|-+|\.+|n\/?a|none|null|tbd|unknown)$/i;
+
+function checkCustomIds(book: Book, report: Reporter): void {
+  const groups = groupBy(book.securities.values(), ({ issuance, family }) => {
+    const customId = (textOf(issuance.data, 'custom_id') ?? '').trim();
+    if (PLACEHOLDER_CUSTOM_ID.test(customId)) return undefined;
+    const scope = family === 'stock' ? (textOf(issuance.data, 'stock_class_id') ?? '') : family;
+    return `CUSTOM_ID:${scope}/${customId}`;
+  });
+  for (const [subject, securities] of groups) {
+    if (securities.length < 2) continue;
+    // Sweep by issuance date: a balance or reissued certificate may keep the number, because its source has ended.
+    const ordered = [...securities].sort((a, b) => (a.issuedOn < b.issuedOn ? -1 : a.issuedOn > b.issuedOn ? 1 : 0));
+    const overlapping = new Set<(typeof ordered)[number]>();
+    let last: (typeof ordered)[number] | undefined;
+    for (const security of ordered) {
+      if (last !== undefined && (last.end === undefined || security.issuedOn < last.end.date)) {
+        overlapping.add(last).add(security);
+      }
+      const lastsLonger =
+        last === undefined ||
+        (last.end !== undefined && (security.end === undefined || security.end.date > last.end.date));
+      if (lastsLonger) last = security;
+    }
+    if (overlapping.size === 0) continue;
+    const holders = [...overlapping];
+    report.add('duplicate_custom_id', {
+      subject,
+      message: `${holders.length} securities outstanding at one time share the custom_id of ${holders[0]?.issuance.subject ?? subject}`,
+      recordIds: holders.map(({ issuance }) => issuance.id),
+      securityIds: holders.map(({ securityId }) => securityId),
+      details: { customId: textOf(holders[0]?.issuance.data ?? {}, 'custom_id') },
+    });
+  }
+}

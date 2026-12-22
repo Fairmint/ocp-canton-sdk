@@ -46,3 +46,5 @@ export type {
   WithdrawAuthorizationResult,
 } from './functions/OpenCapTable/issuerAuthorization/types';
 export { withdrawAuthorization } from './functions/OpenCapTable/issuerAuthorization/withdrawAuthorization';
+
+export * from './validation/book';

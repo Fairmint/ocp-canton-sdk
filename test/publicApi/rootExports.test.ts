@@ -28,7 +28,9 @@ describe('package root exports', () => {
       'ENVIRONMENT_PRESETS',
       'LOCALNET_PRESET',
       'MAINNET_PRESET',
+      'OCF_BOOK_RULES',
       'OCF_OBJECT_TYPE_TO_ENTITY_TYPE',
+      'OcpBookValidationError',
       'OcpClient',
       'OcpContextManager',
       'OcpContractError',
@@ -40,6 +42,7 @@ describe('package root exports', () => {
       'SCRATCHNET_PRESET',
       'TESTNET_PRESET',
       'applyCommandContext',
+      'assertValidOcfBook',
       'authorizeIssuer',
       'buildCreateIssuerCommand',
       'buildUpdateCapTableCommand',
@@ -71,6 +74,7 @@ describe('package root exports', () => {
       'unsafeToPartyId',
       'unsafeToSecurityId',
       'validateConfig',
+      'validateOcfBook',
       'withdrawAuthorization',
     ]);
   });
