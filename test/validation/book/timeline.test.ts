@@ -236,6 +236,21 @@ describe('splits', () => {
     expect(findings(sameDay, { splitAuthorizationWindowDays: 0 })).toEqual([]);
   });
 
+  it('leave a fraction that is not outstanding once the whole shares are exercised', () => {
+    const exercised = (quantity: string) =>
+      findings(
+        [
+          option('o', { quantity: '101', vesting_terms_id: 'terms', expiration_date: '2020-12-31' }),
+          stockSplit('split', '1', '2', { date: '2020-06-01' }),
+          optionExercise('x', 'o', quantity, ['s'], { date: '2020-07-01' }),
+          stock('s', { date: '2020-07-01', quantity }),
+        ],
+        { asOf: '2021-01-01' }
+      );
+    expect(exercised('50')).toEqual([]);
+    expect(exercised('49')).toEqual(['vesting_not_started?', 'expired_outstanding?']);
+  });
+
   it('need no authorization in part of a book, which may lack it', () => {
     expect(findings([stockSplit('split', '2', '1')], { scope: 'partial' })).toEqual([]);
     expect(findings([stockSplit('split', '2', '1')])).toEqual(['split_without_authorized_adjustment?']);

@@ -4,7 +4,7 @@ import { compareText, groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { takesEverything, type SecurityTimeline } from '../timeline';
+import { usedUpOn, type SecurityTimeline } from '../timeline';
 import { formatUnits } from '../units';
 
 /** Ids that must be unique, and records that look like the same thing twice. */
@@ -178,13 +178,11 @@ function checkProbableDuplicates(book: Book, report: Reporter): void {
  * The day a security ended, or was exercised or released in full. An exercised warrant may have a remainder, but nobody
  * can tell unless something happens to it.
  */
-function lastedUntil({ end, steps, family }: SecurityTimeline): string | undefined {
+function lastedUntil(security: SecurityTimeline): string | undefined {
+  const { end, steps, family } = security;
   if (end !== undefined) return end.date;
-  const last = steps.filter(({ event: { action } }) => action === 'exercise' || action === 'release').pop();
-  if (last === undefined) return undefined;
-  const { date, draw } = last;
-  const leavesNothing = draw !== undefined && (draw.remainder <= 0n || takesEverything(draw));
-  return family === 'warrant' || leavesNothing ? date : undefined;
+  if (family === 'warrant') return steps.filter(({ event }) => event.action === 'exercise').pop()?.date;
+  return usedUpOn(security);
 }
 
 /** After every date of a book. */

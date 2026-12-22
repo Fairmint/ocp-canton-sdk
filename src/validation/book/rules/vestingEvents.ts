@@ -2,7 +2,7 @@ import type { Book } from '../book';
 import { compareText, take } from '../collections';
 import { objectsOf, textOf } from '../records';
 import { MAX_KNOWN_IDS, type Reporter } from '../report';
-import type { SecurityStep, SecurityTimeline } from '../timeline';
+import { usedUpOn, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { VestingGraph } from '../vestingGraph';
 
 /** Vesting starts and events against the terms of their security: the right condition, once, on the path taken. */
@@ -161,7 +161,7 @@ function isOffPath({ conditionId }: MetCondition, latest: MetCondition | undefin
 
 function checkNotStarted(security: SecurityTimeline, graph: VestingGraph, report: Reporter): void {
   const { securityId, issuance, end, intervals } = security;
-  const isGone = end !== undefined || intervals[intervals.length - 1]?.units === 0n;
+  const isGone = end !== undefined || intervals[intervals.length - 1]?.units === 0n || usedUpOn(security) !== undefined;
   // Explicit vestings stand in for the terms, and then nothing depends on a start.
   if (isGone || objectsOf(issuance.data, 'vestings').length > 0) return;
   const start = [...graph.nodes.values()].find(({ trigger }) => trigger === 'VESTING_START_DATE');

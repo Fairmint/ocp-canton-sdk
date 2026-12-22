@@ -3,7 +3,7 @@ import { compareText, countPrefix, groupBy } from '../collections';
 import { addPeriod, parseDate } from '../dates';
 import { objectsOf, textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
-import type { SecurityStep, SecurityTimeline } from '../timeline';
+import { usedUpOn, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { ValidateOcfBookOptions } from '../types';
 import { formatUnits } from '../units';
 
@@ -66,7 +66,7 @@ function checkExpired(security: SecurityTimeline, expiresOn: string, asOf: strin
   const held = security.quantityOn(asOf);
   // Nobody can tell whether an exercised warrant has a remainder.
   const isExercised = steps.some(({ event, date }) => event.action === 'exercise' && date <= asOf);
-  if (held === 0n || (family === 'warrant' && isExercised)) return;
+  if (held === 0n || (family === 'warrant' && isExercised) || usedUpOn(security, asOf) !== undefined) return;
   report.add('expired_outstanding', {
     record: issuance,
     message: `${securityId} expired on ${expiresOn}, but ${held === undefined ? 'nothing' : `${formatUnits(held)} of it is outstanding: no event`} ends it`,

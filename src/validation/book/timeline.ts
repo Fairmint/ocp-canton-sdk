@@ -373,6 +373,21 @@ export function takesEverything({ remainder, reading }: Draw): boolean {
   return equalWithin(remainder, 0n, reading.tolerance);
 }
 
+/**
+ * The day of the last exercise or release, up to a given day if there is one, when that leaves nothing of the security.
+ * Unlike a holding of zero, this includes a fraction of a share that a split left and nobody can exercise.
+ */
+export function usedUpOn({ steps }: SecurityTimeline, asOf?: string): string | undefined {
+  const last = steps
+    .filter(({ event: { action }, date }) => {
+      const draws = action === 'exercise' || action === 'release';
+      return draws && (asOf === undefined || date <= asOf);
+    })
+    .pop();
+  const draw = last?.draw;
+  return draw !== undefined && (draw.remainder <= 0n || takesEverything(draw)) ? last?.date : undefined;
+}
+
 /** What the balance of an event may state when a reading leaves `remainder`. The first is that of the units rule. */
 export function balanceReadings(
   { kind, nextSplit, tolerance }: QuantityReading,
