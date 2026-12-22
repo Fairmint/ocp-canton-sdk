@@ -92,11 +92,10 @@ export interface TimelineInput {
   readonly family: SecurityFamily;
   readonly issuance: BookRecord;
   readonly classId: string | undefined;
+  /** The splits that change the quantity: not the one a reissuance made this security for. */
   readonly splits: ClassSplits;
   /** A reason that holds for the whole life of the security. */
   readonly uncertainty: string | undefined;
-  /** The split a reissuance made this security for: its quantity is already in that split's units. */
-  readonly reissuedForSplit: BookRecord | undefined;
   readonly events: readonly BookEvent[];
   /** What the issuance of a balance or result security states. */
   readonly issuedBy: (securityId: string) => { date: string | undefined; quantity: Units | undefined } | undefined;
@@ -135,6 +134,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
     }
 
     const before = readings === undefined ? undefined : advance(readings, input, date);
+    if (before !== undefined && before.length > MAX_READINGS) {
+      before.length = MAX_READINGS;
+      uncertainty ??= 'splits on the days of several events allow too many readings to follow';
+    }
     const quantity = usableQuantity(event, issued);
     let draw: Draw | undefined;
     if (before !== undefined && quantity !== undefined) {
@@ -150,6 +153,9 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
     } else {
       readings = draw === undefined || before === undefined ? undefined : remaining(before, draw);
       if (family === 'warrant') uncertainty ??= 'the warrant was exercised before, by a quantity OCF does not record';
+      if (event.action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU') {
+        uncertainty ??= 'performance units may have paid out more or less than their target before';
+      }
       intervals.set(date, readings?.[0]?.units);
     }
   }
@@ -272,25 +278,24 @@ function advance(readings: readonly QuantityReading[], input: TimelineInput, dat
   return distinct([...after, ...alternatives]);
 }
 
-const MAX_READINGS = 8;
+/** Every event on the day of a split can double the readings. */
+const MAX_READINGS = 64;
 
 function distinct(readings: readonly QuantityReading[]): QuantityReading[] {
   const seen = new Set<string>();
-  return readings
-    .filter((reading) => {
-      const key = `${reading.units}/${reading.kind === 'unadjusted' ? 'unadjusted' : reading.nextSplit}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, MAX_READINGS);
+  return readings.filter((reading) => {
+    const key = `${reading.units}/${reading.kind === 'unadjusted' ? 'unadjusted' : reading.nextSplit}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function applySplits(reading: QuantityReading, input: TimelineInput, to: number): QuantityReading {
   let { units, tolerance } = reading;
   for (let index = reading.nextSplit; index < to; index += 1) {
     const split = input.splits.splits[index];
-    if (split === undefined || split.record === input.reissuedForSplit) continue;
+    if (split === undefined) continue;
     units = scaleUnits(units, split.numerator, split.denominator);
     tolerance = scaleUnits(tolerance, split.numerator, split.denominator);
     if (hasFraction(units)) tolerance += ONE;
@@ -313,6 +318,33 @@ export function takesEverything({ remainder, reading }: Draw): boolean {
   return equalWithin(remainder, 0n, reading.tolerance);
 }
 
+/** A quantity a balance may state. */
+export interface BalanceReading {
+  readonly units: Units;
+  readonly tolerance: Units;
+}
+
+/**
+ * What the balance of an event may state when a reading leaves `remainder`. The first is in the units of the balance's
+ * own date. It may also be in those from before a split of that day, or repeat the units of the event.
+ */
+export function balanceReadings(
+  { kind, nextSplit, tolerance }: QuantityReading,
+  remainder: Units,
+  splits: ClassSplits,
+  heldOn: string
+): [BalanceReading, ...BalanceReading[]] {
+  const asStated: BalanceReading = { units: remainder, tolerance };
+  if (kind === 'unadjusted') return [asStated];
+  const [first, ...others] = [...new Set([splits.countThrough(heldOn), splits.countBefore(heldOn), nextSplit])]
+    .filter((end) => end > nextSplit)
+    .map((end): BalanceReading => {
+      const units = splits.scale(remainder, nextSplit, end);
+      return { units, tolerance: splits.scale(tolerance, nextSplit, end) + (hasFraction(units) ? ONE : 0n) };
+    });
+  return first === undefined ? [asStated] : [first, ...others, asStated];
+}
+
 function drawTerminal(
   readings: readonly QuantityReading[],
   quantity: Units,
@@ -321,18 +353,14 @@ function drawTerminal(
   date: string
 ): Draw | undefined {
   const balance = event.balanceId === undefined ? undefined : input.issuedBy(event.balanceId);
-  const through = input.splits.countThrough(date);
   const fits = (reading: QuantityReading): boolean => {
     const remainder = reading.units - quantity;
     if (remainder < 0n && !equalWithin(remainder, 0n, reading.tolerance)) return false;
     if (event.balanceId !== undefined && balance?.quantity === undefined) return remainder > 0n;
-    const held = balance?.quantity ?? 0n;
-    return (
-      equalWithin(held, remainder, reading.tolerance) ||
-      // The event may be written in the units from before the day's split and its balance in those after it.
-      (reading.kind === 'other_side_of_split' &&
-        remainder > 0n &&
-        equalWithin(held, input.splits.scale(remainder, reading.nextSplit, through), reading.tolerance))
+    const held = balance?.quantity;
+    if (held === undefined || remainder <= 0n) return equalWithin(held ?? 0n, remainder, reading.tolerance);
+    return balanceReadings(reading, remainder, input.splits, balance?.date ?? date).some(({ units, tolerance }) =>
+      equalWithin(held, units, tolerance)
     );
   };
   const reading =

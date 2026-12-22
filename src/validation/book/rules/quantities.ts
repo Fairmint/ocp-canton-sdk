@@ -13,6 +13,7 @@ import { textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import { hasFraction } from '../splits';
 import {
+  balanceReadings,
   equalWithin,
   mayAccrueInterest,
   movesNothing,
@@ -153,11 +154,12 @@ function checkDraw(
   const { securityId, family } = security;
   const { reading, quantity, remainder } = draw;
   const available = reading.units;
+  const balanceOn = balanceId === undefined ? undefined : book.securities.get(balanceId)?.issuedOn;
   // A converted quantity of a convertible counts security units, while the convertible holds money.
   const uncertainty =
     family === 'convertible' && action === 'conversion'
       ? 'the converted quantity may count something other than the principal'
-      : step.uncertainty;
+      : (step.uncertainty ?? book.unitsDoubt(family, security.issuedOn, step.date, balanceOn ?? step.date));
 
   if (remainder < 0n && !takesEverything(draw)) {
     const cause = reportMismatch(
@@ -241,14 +243,18 @@ function checkDraw(
   }
 
   if (held === undefined) return;
-  if (!equalWithin(held, remainder, reading.tolerance)) {
-    // The event may be written in the units from before the day's split, and its balance in those after it.
-    const after = security.splits.scale(remainder, reading.nextSplit, security.splits.countThrough(step.date));
-    if (reading.kind !== 'other_side_of_split' || !equalWithin(held, after, reading.tolerance)) {
-      reportBalance(event, security, draw, held, uncertainty, report);
-    }
-  } else if (held !== remainder) {
-    reportRounding(event, remainder, held, [securityId], report);
+  const readings = balanceReadings(reading, remainder, security.splits, balanceOn ?? step.date);
+  const fitting = readings.find(({ units, tolerance }) => equalWithin(held, units, tolerance));
+  const [byDefault] = readings;
+  if (fitting === undefined) {
+    reportBalance(event, security, { ...draw, remainder: byDefault.units }, held, uncertainty, report);
+  } else if (fitting !== byDefault && reading.kind === 'default') {
+    reportOtherReading(event, [securityId, balanceId], report, {
+      balance: formatUnits(held),
+      expected: formatUnits(byDefault.units),
+    });
+  } else if (held !== fitting.units) {
+    reportRounding(event, fitting.units, held, [securityId], report);
   }
 }
 
@@ -306,20 +312,22 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
   if (results.some(({ family, issued }) => !families.includes(family) || issued?.currency !== quantity.currency))
     return;
 
-  const { splits, issuedOn, classId } = first;
+  const { splits, issuedOn, classId, family } = first;
   const date = record.date ?? issuedOn;
   const actual = total(results);
-  const expected = splits.scaleBetween(quantity.units, date, issuedOn);
-  // Results that are later than their event may be in other units than it.
-  const tolerance = expected !== quantity.units && hasFraction(expected) ? ONE : 0n;
+  // Results that are later than their event may be in other units than it, or repeat its number.
+  const readings = [...new Set([...splits.readingsBetween(quantity.units, date, issuedOn), quantity.units])];
+  const [expected = quantity.units] = readings;
   if (actual === expected) return;
   const ids = [...event.sourceIds, ...resultIds];
-  if (equalWithin(actual, expected, tolerance)) {
+  const fitting = readings.find((units) =>
+    equalWithin(actual, units, units !== quantity.units && hasFraction(units) ? ONE : 0n)
+  );
+  if (fitting === expected) {
     reportRounding(event, expected, actual, ids, report);
     return;
   }
-  const acrossSplit = splits.scale(quantity.units, splits.countBefore(date), splits.countThrough(date));
-  if (acrossSplit !== quantity.units && equalWithin(actual, acrossSplit, hasFraction(acrossSplit) ? ONE : 0n)) {
+  if (fitting !== undefined) {
     reportOtherReading(event, ids, report, { quantity: formatUnits(quantity.units), results: formatUnits(actual) });
     return;
   }
@@ -338,6 +346,7 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
   if (results.some((result) => result.issuedOn !== issuedOn || result.classId !== classId)) {
     uncertainty ??= 'the results are in the units of different dates or classes';
   }
+  uncertainty ??= book.unitsDoubt(family, date, issuedOn);
   reportMismatch(
     'transfer_results',
     {
@@ -361,43 +370,87 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
   // Lots of different classes have no common unit.
   if (result.family !== 'stock' || effects.some(({ security }) => security.classId !== classId)) return;
 
-  const defaults: QuantityReading[] = [];
-  const alternatives: QuantityReading[] = [];
+  const lots: Array<readonly QuantityReading[]> = [];
   let uncertainty: string | undefined;
   for (const { step } of effects) {
-    const [byDefault] = step.before ?? [];
-    if (byDefault === undefined) return;
-    defaults.push(byDefault);
-    alternatives.push(step.before?.find(({ kind }) => kind !== 'default') ?? byDefault);
+    if (step.before === undefined || step.before.length === 0) return;
+    lots.push(step.before);
     uncertainty ??= step.uncertainty;
   }
-  const actual = result.issued?.units ?? 0n;
   const date = effects[0]?.step.date ?? issuedOn;
-  const compare = (readings: readonly QuantityReading[]): { expected: Units; tolerance: Units } => ({
-    expected: splits.scaleBetween(sum(readings.map(({ units }) => units)), date, issuedOn),
-    tolerance: sum(readings.map(({ tolerance }) => tolerance)),
-  });
-  const { expected, tolerance } = compare(defaults);
-  const other = compare(alternatives);
+  uncertainty ??= book.unitsDoubt('stock', date, issuedOn, ...effects.map(({ security }) => security.issuedOn));
+
+  const actual = result.issued?.units ?? 0n;
+  const tolerance = sum(lots.map((readings) => largest(readings.map((reading) => reading.tolerance))));
+  const expected = splits.scaleBetween(sum(lots.map(([byDefault]) => byDefault?.units ?? 0n)), date, issuedOn);
   const ids = [...sourceIds, ...resultIds];
   if (actual === expected) return;
-  if (equalWithin(actual, expected, tolerance)) reportRounding(event, expected, actual, ids, report);
-  else if (equalWithin(actual, other.expected, other.tolerance)) {
-    reportOtherReading(event, ids, report, { held: formatUnits(other.expected), heldByDefault: formatUnits(expected) });
-  } else {
-    reportMismatch(
-      'consolidation_sum',
-      {
-        event,
-        securityIds: ids,
-        expected,
-        actual,
-        message: `${record.subject} consolidates ${formatUnits(expected)} into a security of ${formatUnits(actual)}`,
-        uncertainty,
-      },
-      report
-    );
+  if (equalWithin(actual, expected, tolerance)) {
+    reportRounding(event, expected, actual, ids, report);
+    return;
   }
+  const mixed = compareMixedUnits(lots, actual, tolerance, (units) => splits.readingsBetween(units, date, issuedOn));
+  if (mixed === 'fits') {
+    reportOtherReading(event, ids, report, { heldByDefault: formatUnits(expected), result: formatUnits(actual) });
+    return;
+  }
+  if (mixed === 'unknown')
+    uncertainty ??= 'the lots are from the days of splits, and their units can be mixed in too many ways';
+  reportMismatch(
+    'consolidation_sum',
+    {
+      event,
+      securityIds: ids,
+      expected,
+      actual,
+      message: `${record.subject} consolidates ${formatUnits(expected)} into a security of ${formatUnits(actual)}`,
+      uncertainty,
+    },
+    report
+  );
+}
+
+const largest = (units: readonly Units[]): Units => units.reduce((a, b) => (a > b ? a : b), 0n);
+
+/** How many different sums of the lots of a consolidation are followed before only their range is compared. */
+const MAX_SUMS = 1_000;
+
+/**
+ * Whether lots add up to a quantity when each may be in the units of either side of a split of its own day. `unknown`
+ * when there are too many mixes to try them all and the quantity lies between the smallest and the largest.
+ */
+function compareMixedUnits(
+  lots: ReadonlyArray<readonly QuantityReading[]>,
+  actual: Units,
+  tolerance: Units,
+  toResult: (units: Units) => Units[]
+): 'fits' | 'unknown' | 'differs' {
+  let [certain, least, most]: [Units, Units, Units] = [0n, 0n, 0n];
+  let sums: Set<Units> | undefined = new Set([0n]);
+  for (const readings of lots) {
+    const choices = [...new Set(readings.map(({ units }) => units))];
+    const [first = 0n] = choices;
+    if (choices.length === 1) {
+      certain += first;
+      continue;
+    }
+    least += choices.reduce((a, b) => (a < b ? a : b));
+    most += largest(choices);
+    if (sums === undefined) continue;
+    const next = new Set<Units>();
+    for (const before of sums) for (const units of choices) next.add(before + units);
+    sums = next.size > MAX_SUMS ? undefined : next;
+  }
+  if (sums !== undefined) {
+    const fits = [...sums].some((units) =>
+      toResult(certain + units).some((total) => equalWithin(total, actual, tolerance))
+    );
+    return fits ? 'fits' : 'differs';
+  }
+  const lowest = toResult(certain + least).reduce((a, b) => (a < b ? a : b));
+  return actual >= lowest - tolerance && actual <= largest(toResult(certain + most)) + tolerance
+    ? 'unknown'
+    : 'differs';
 }
 
 function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
@@ -445,7 +498,11 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
         expected: first.units,
         actual,
         message: `${record.subject} reissues ${formatUnits(first.units)} of ${security.securityId} as ${formatUnits(actual)}`,
-        uncertainty: step.uncertainty,
+        uncertainty:
+          step.uncertainty ??
+          (splitId !== undefined && named < 0 && !book.full
+            ? 'the split it names is not in the input'
+            : book.unitsDoubt('stock', security.issuedOn, step.date, ...results.map(({ issuedOn }) => issuedOn))),
       },
       report
     );

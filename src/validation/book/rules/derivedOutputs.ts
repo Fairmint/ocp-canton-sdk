@@ -1,5 +1,5 @@
 import type { Book } from '../book';
-import { compareText, DisjointSets, groupBy } from '../collections';
+import { compareText, DisjointSets, groupBy, pushTo } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
@@ -20,8 +20,9 @@ export function checkDerivedOutputs(book: Book, report: Reporter): void {
   const adjustments = groupBy(book.ofType('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT'), ({ data }) =>
     textOf(data, 'stock_class_id')
   );
+  const origins = new GrantOrigins(book);
   for (const group of settledTogether(outputs, book)) {
-    if (group.every(({ action }) => action !== 'conversion')) checkDelivered(group, book, report);
+    if (group.every(({ action }) => action !== 'conversion')) checkDelivered(group, origins, book, report);
     else if (group.every(({ record }) => record.type === 'TX_STOCK_CONVERSION')) {
       checkConverted(group, adjustments, book, report);
     }
@@ -31,25 +32,25 @@ export function checkDerivedOutputs(book: Book, report: Reporter): void {
 /** The events that share a resulting security, which only add up together. */
 function settledTogether(events: readonly BookEvent[], book: Book): BookEvent[][] {
   const sets = new DisjointSets<BookEvent>();
-  const shared = new Set<BookEvent>();
-  for (const event of events) {
-    for (const id of event.resultIds) {
-      for (const { event: other } of book.claims.get(id) ?? []) {
-        if (other !== event) sets.merge(event, other);
-        // An event of another kind had a part in the result, so its quantity cannot be compared.
-        if (other.action !== event.action && !(isDelivery(other) && isDelivery(event))) shared.add(event);
-      }
-    }
+  const mixed = new Set<BookEvent>();
+  // Each list of claims is read once, because thousands of events can share one certificate.
+  for (const id of new Set(events.flatMap(({ resultIds }) => resultIds))) {
+    const [first, ...others] = (book.claims.get(id) ?? []).map(({ event }) => event);
+    if (first === undefined) continue;
+    for (const other of others) sets.merge(first, other);
+    // An event of another kind had a part in the result, so its quantity cannot be compared.
+    if (others.some((other) => kindOf(other) !== kindOf(first))) mixed.add(first);
   }
+  const mixedRoots = new Set([...mixed].map((event) => sets.find(event)));
   const groups = new Map<BookEvent, BookEvent[]>();
   for (const event of events) {
     const root = sets.find(event);
-    const group = groups.get(root) ?? [];
-    group.push(event);
-    groups.set(root, group);
+    if (!mixedRoots.has(root)) pushTo(groups, root, event);
   }
-  return [...groups.values()].filter((group) => !group.some((event) => shared.has(event)));
+  return [...groups.values()];
 }
+
+const kindOf = (event: BookEvent): string => (isDelivery(event) ? 'delivery' : event.record.type);
 
 const isDelivery = ({ action, families }: BookEvent): boolean =>
   action === 'release' || (action === 'exercise' && families.includes('equity_compensation'));
@@ -139,29 +140,77 @@ function settlementOf(group: readonly BookEvent[], book: Book): Settlement | und
 
 const NET_SETTLEMENT = /\bnet\b|cash-?less|withh|surrender|tax/i;
 
+type Range = readonly [least: Units, most: Units];
+
+const rangeOf = (units: readonly Units[]): Range => [
+  units.reduce((a, b) => (a < b ? a : b)),
+  units.reduce((a, b) => (a > b ? a : b)),
+];
+
+const addRanges = (ranges: readonly Range[]): Range => [
+  sum(ranges.map(([least]) => least)),
+  sum(ranges.map(([, most]) => most)),
+];
+
+/** The day a grant was first made: a balance or transferred grant may keep the terms of that day. */
+class GrantOrigins {
+  private readonly dates = new Map<string, string>();
+
+  constructor(private readonly book: Book) {}
+
+  dateOf(grant: SecurityTimeline): string {
+    const path: string[] = [];
+    let date = grant.issuedOn;
+    let next: SecurityTimeline | undefined = grant;
+    while (next !== undefined) {
+      const known = this.dates.get(next.securityId);
+      date = known ?? next.issuedOn;
+      if (known !== undefined) break;
+      // Set at once, so that a circle ends here.
+      this.dates.set(next.securityId, date);
+      path.push(next.securityId);
+      next = this.sourceOf(next);
+    }
+    for (const id of path) this.dates.set(id, date);
+    return date;
+  }
+
+  private sourceOf({ securityId, family }: SecurityTimeline): SecurityTimeline | undefined {
+    const [sourceId] = this.book.claims.get(securityId)?.[0]?.event.sourceIds ?? [];
+    const source = sourceId === undefined ? undefined : this.book.securities.get(sourceId);
+    return source?.family === family ? source : undefined;
+  }
+}
+
 /** Exercised and released quantities against the stock they result in. */
-function checkDelivered(group: readonly BookEvent[], book: Book, report: Reporter): void {
+function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book: Book, report: Reporter): void {
   const settlement = settlementOf(group, book);
   if (settlement === undefined) return;
   const { events, results, delivered, securityIds } = settlement;
-  // Shares of another class, or in units that no known split explains, cannot be compared.
-  if (results.some((result) => result.splits.hasUnreadable || events.some((e) => isOtherClass(e.source, result))))
-    return;
-
-  let [most, least, tolerance]: [Units, Units, Units] = [0n, 0n, 0n];
-  for (const { quantity, date } of events) {
+  const quantities: Array<{ stated: Range; unadjusted: Range }> = [];
+  let tolerance = 0n;
+  let doubt: string | undefined;
+  for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
-    const readings = [quantity];
-    for (const { issuedOn, splits } of results) {
-      const through = splits.countThrough(issuedOn);
-      readings.push(splits.scale(quantity, splits.countThrough(date), through));
-      readings.push(splits.scale(quantity, splits.countBefore(date), through));
+    const stated = [quantity];
+    const unadjusted = [quantity];
+    const grantedOn = origins.dateOf(source);
+    for (const id of event.resultIds) {
+      const result = book.securities.get(id);
+      if (result === undefined) continue;
+      const { splits, issuedOn } = result;
+      // Shares of another class, or in units that no known split explains, cannot be compared.
+      if (splits.hasUnreadable || isOtherClass(source, result)) return;
+      stated.push(...splits.readingsBetween(quantity, date, issuedOn));
+      unadjusted.push(...splits.readingsBetween(quantity, grantedOn, issuedOn));
+      doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
     }
-    most += readings.reduce((a, b) => (a > b ? a : b));
-    least += readings.reduce((a, b) => (a < b ? a : b));
-    if (readings.some(hasFraction)) tolerance += ONE;
+    if ([...stated, ...unadjusted].some(hasFraction)) tolerance += ONE;
+    quantities.push({ stated: rangeOf(stated), unadjusted: rangeOf([...stated, ...unadjusted]) });
   }
   if (tolerance === 0n && results.some(({ issued }) => hasFraction(issued?.units ?? 0n))) tolerance = ONE;
+  const [least, most] = addRanges(quantities.map(({ stated }) => stated));
+  const [leastUnadjusted, mostUnadjusted] = addRanges(quantities.map(({ unadjusted }) => unadjusted));
 
   const [first] = events;
   if (first === undefined) return;
@@ -173,10 +222,18 @@ function checkDelivered(group: readonly BookEvent[], book: Book, report: Reporte
     details: { taken: formatUnits(most), delivered: formatUnits(delivered) },
   };
   if (delivered > most + tolerance) {
-    report.add('exercise_output_exceeds', {
-      ...finding,
-      message: `${names} take ${formatUnits(most)} shares, but result in ${formatUnits(delivered)}`,
-    });
+    const message = `${names} take ${formatUnits(most)} shares, but result in ${formatUnits(delivered)}`;
+    if (delivered <= mostUnadjusted + tolerance) {
+      report.add('split_units_ambiguous', {
+        ...finding,
+        message: `${message}, as if a split had not adjusted the grant`,
+      });
+    } else if (doubt !== undefined) {
+      const details = { check: 'exercise_output_exceeds', uncertainty: doubt, ...finding.details };
+      report.add('quantity_mismatch_uncertain', { ...finding, message: `${message} (not certain: ${doubt})`, details });
+    } else {
+      report.add('exercise_output_exceeds', { ...finding, message });
+    }
     return;
   }
   if (delivered >= least - tolerance) return;
@@ -188,10 +245,16 @@ function checkDelivered(group: readonly BookEvent[], book: Book, report: Reporte
       !NET_SETTLEMENT.test(textOf(event.record.data, 'consideration_text') ?? '')
   );
   if (!isPlainExercise) return;
-  report.add('exercise_output_less', {
-    ...finding,
-    message: `${names} take ${formatUnits(least)} shares, but result in only ${formatUnits(delivered)}`,
-  });
+  const message = `${names} take ${formatUnits(least)} shares, but result in only ${formatUnits(delivered)}`;
+  // After a reverse split, a grant that it did not adjust delivers fewer shares.
+  if (leastUnadjusted < least && delivered >= leastUnadjusted - tolerance) {
+    report.add('split_units_ambiguous', {
+      ...finding,
+      message: `${message}, as if a split had not adjusted the grant`,
+    });
+    return;
+  }
+  report.add('exercise_output_less', { ...finding, message });
 }
 
 /** The one ratio right of a class, with the class it names. */

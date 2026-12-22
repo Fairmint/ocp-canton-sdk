@@ -20,7 +20,9 @@ export class ClassSplits {
   constructor(
     readonly splits: readonly ClassSplit[],
     /** Whether some split of the class has no usable date or ratio, which leaves later quantities in unknown units. */
-    readonly hasUnreadable: boolean
+    readonly hasUnreadable: boolean,
+    /** A split that is left out, because the quantities it scales are in its units already. */
+    readonly leftOut?: ClassSplit
   ) {}
 
   /** How many splits are dated before the date. */
@@ -44,6 +46,14 @@ export class ClassSplits {
       else high = middle;
     }
     return low;
+  }
+
+  without(record: BookRecord): ClassSplits {
+    return new ClassSplits(
+      this.splits.filter((split) => split.record !== record),
+      this.hasUnreadable,
+      this.splits.find((split) => split.record === record)
+    );
   }
 
   /** Applies the splits numbered `from` up to `to` one by one, rounding down each time. */
@@ -79,6 +89,16 @@ export class ClassSplits {
   /** The quantity on `to` of a quantity stated on `from`. */
   scaleBetween(units: Units, from: string, to: string): Units {
     return this.scale(units, this.countThrough(from), this.countThrough(to));
+  }
+
+  /**
+   * Everything a quantity stated on `from` may be in a record of `to`, each once, because either day may be that of a
+   * split. The first is that of the units rule.
+   */
+  readingsBetween(units: Units, from: string, to: string): Units[] {
+    const ends = [this.countThrough(to), this.countBefore(to)];
+    const starts = [this.countThrough(from), this.countBefore(from)];
+    return [...new Set(starts.flatMap((start) => ends.map((end) => this.scale(units, start, end))))];
   }
 }
 

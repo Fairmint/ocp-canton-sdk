@@ -57,8 +57,9 @@ export function checkSuccessors(book: Book, report: Reporter): void {
 function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
   if (claims.some(({ event, role }) => role !== 'result' || !canShareResults(event.action))) return false;
   const transfers = claims.filter(({ event }) => event.action === 'transfer');
-  const { issued, splits, issuedOn } = book.securities.get(securityId) ?? {};
-  if (transfers.length === 0 || issued === undefined || splits === undefined || issuedOn === undefined) return true;
+  const security = book.securities.get(securityId);
+  if (transfers.length === 0 || security?.issued === undefined) return true;
+  const { issued, splits, issuedOn, family } = security;
 
   // A quantity may be from before a split of its day.
   let [least, most] = [0n, 0n];
@@ -68,6 +69,7 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
     // What this security got of a transfer into several, or in another currency, cannot be told.
     if (resultIds.length > 1 || quantity === undefined || quantity.currency !== issued.currency) return true;
     const date = record.date ?? issuedOn;
+    if (book.unitsDoubt(family, date, issuedOn) !== undefined) return true;
     const [before, after] = [splits.countBefore(date), splits.countThrough(date)].map((from) =>
       splits.scale(quantity.units, from, splits.countThrough(issuedOn))
     ) as [Units, Units];

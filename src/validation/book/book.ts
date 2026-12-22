@@ -29,6 +29,11 @@ export interface Book {
   readonly records: readonly BookRecord[];
   /** Whether the input claims to be the whole book. */
   readonly full: boolean;
+  /**
+   * Why quantities of different dates may differ in units that this input does not explain. Part of a book may lack a
+   * split, which changes nothing within one day and no amount of money.
+   */
+  readonly unitsDoubt: (family: SecurityFamily, ...dates: string[]) => string | undefined;
   /** The records of one `object_type`, in input order. */
   readonly ofType: (type: string) => readonly BookRecord[];
   readonly find: (type: string, id: string) => BookRecord | undefined;
@@ -103,6 +108,17 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     }
   }
 
+  const reissuedFor = new Map<BookRecord, ClassSplits>();
+  /** A certificate made for a split is in its units already, even when it is dated before that split. */
+  const splitsOn = (securityId: string, classId: string | undefined): ClassSplits => {
+    const all = splitsOf(classId);
+    const split = splitBehind(claims.get(securityId), find);
+    if (split === undefined || textOf(split.data, 'stock_class_id') !== classId) return all;
+    const others = reissuedFor.get(split) ?? all.without(split);
+    reissuedFor.set(split, others);
+    return others;
+  };
+
   const securities = new Map<string, SecurityTimeline>();
   for (const [securityId, issuancesOfId] of issuances) {
     const [issuance] = issuancesOfId;
@@ -116,9 +132,8 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
         family,
         issuance,
         classId: units.classId,
-        splits: splitsOf(units.classId),
+        splits: splitsOn(securityId, units.classId),
         uncertainty: issuancesOfId.length > 1 ? 'several issuances share the security_id' : units.uncertainty,
-        reissuedForSplit: splitBehind(claims.get(securityId), find),
         events: eventsOn.get(securityId) ?? [],
         issuedBy: (id) => {
           const issued = issuances.get(id)?.[0];
@@ -153,6 +168,10 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     allRecords,
     records,
     full,
+    unitsDoubt: (family, ...dates) =>
+      full || family === 'convertible' || new Set(dates).size < 2
+        ? undefined
+        : 'the input is part of a book, which may lack a split',
     ofType,
     find,
     findAnyType: (id) => byId.get(id),

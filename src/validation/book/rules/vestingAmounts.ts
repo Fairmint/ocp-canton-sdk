@@ -23,7 +23,7 @@ export function checkVestingAmounts(book: Book, report: Reporter): void {
     const vestings = statedVestings(security.issuance);
     if (vestings !== undefined) checkVestings(security, vestings, book, report);
     else checkTermsQuantity(security, book, report);
-    checkAccelerations(security, vestings, report);
+    checkAccelerations(security, vestings, book, report);
     if (vestings?.isReadable === true) checkUnvestedExercises(security, vestings, report);
   }
 }
@@ -108,7 +108,12 @@ function quantityOn({ issued, splits, issuedOn }: SecurityTimeline, date: string
 
 const movedUnits = ({ event }: SecurityStep): Units => event.quantity?.units ?? 0n;
 
-function checkAccelerations(security: SecurityTimeline, vestings: StatedVestings | undefined, report: Reporter): void {
+function checkAccelerations(
+  security: SecurityTimeline,
+  vestings: StatedVestings | undefined,
+  book: Book,
+  report: Reporter
+): void {
   const { securityId, issuance, issuedOn, splits } = security;
   const securityIds = [securityId];
   const accelerations = accelerationsOf(security);
@@ -125,7 +130,6 @@ function checkAccelerations(security: SecurityTimeline, vestings: StatedVestings
     return;
   }
 
-  const isCertain = hasFixedQuantity(security);
   let accelerated = 0n;
   let sameDay = { date: '', units: 0n };
   for (const step of accelerations) {
@@ -143,6 +147,7 @@ function checkAccelerations(security: SecurityTimeline, vestings: StatedVestings
     const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + accelerated];
     const vested = byVestings > byEvents ? byVestings : byEvents;
     const exceeds = accelerated + units > quantity + tolerance;
+    const isCertain = hasFixedQuantity(security) && book.unitsDoubt(security.family, issuedOn, date) === undefined;
     if (exceeds || units > quantity - vested + tolerance) {
       const unvested = quantity > vested ? quantity - vested : 0n;
       report.add(exceeds && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
