@@ -59,7 +59,9 @@ function checkSign(record: BookRecord, report: Reporter): void {
       details: { field, value: formatUnits(units) },
     });
   }
-  if (moved?.units === 0n) {
+  // A convertible given for services has no amount invested, and says what was given instead.
+  const isExplained = type === 'TX_CONVERTIBLE_ISSUANCE' && Boolean(textOf(data, 'consideration_text')?.trim());
+  if (moved?.units === 0n && !isExplained) {
     report.add('zero_quantity', {
       record,
       message: `${record.subject} has a ${moved.field} of zero`,

@@ -98,7 +98,8 @@ export interface ValidateOcfBookOptions {
   readonly splitAuthorizationWindowDays?: number;
   /**
    * The day the book claims to describe, as `YYYY-MM-DD` (an OCF manifest's `as_of`). The validator reads no clock, so
-   * `transaction_after_as_of` and `expired_outstanding` are only checked when it is given.
+   * `transaction_after_as_of` and `expired_outstanding` are only checked when it is given, and `plan_over_reserved`
+   * counts a grant as expired only by this day or that of the last record.
    */
   readonly asOf?: string;
 }

@@ -123,7 +123,7 @@ describe('one list for thousands of events', () => {
   ];
 
   it.each<[string, (count: number) => OcfJson[], string[]]>([
-    ['the claims on a shared certificate', (count) => exercised(count, count * 100), ['successor_shared?']],
+    ['the claims on a shared certificate', (count) => exercised(count, count * 100), []],
     [
       'the claims on a certificate of one share too many',
       (count) => exercised(count, count * 100 + 1),
@@ -246,10 +246,7 @@ describe('one list for thousands of events', () => {
           ]),
           stock(`t${count}`, { stock_class_id: 'b', stakeholder_id: 'bob', date: day(count) }),
         ];
-        return () =>
-          expect(new Set(findings(history))).toEqual(
-            new Set(['transfer_results', 'output_after_event?', 'successor_shared?'])
-          );
+        return () => expect(new Set(findings(history))).toEqual(new Set(['transfer_results', 'successor_shared?']));
       });
     },
     TIMEOUT_MS

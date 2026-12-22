@@ -250,9 +250,8 @@ describe('stock plan pools', () => {
         optionExercise('f', 'p', '10', ['m']),
         stock('m', { date: D, quantity: '20' }),
       ]);
-    const known = ['return_exceeds_released', 'successor_shared?'];
-    expect(history('100').sort()).toEqual(known);
-    expect(history('101').sort()).toEqual(['plan_over_reserved?', ...known]);
+    expect(history('100')).toEqual(['return_exceeds_released']);
+    expect(history('101').sort()).toEqual(['plan_over_reserved?', 'return_exceeds_released']);
   });
 
   it('get back a return in full that comes before a split and a later grant', () => {
@@ -292,6 +291,21 @@ describe('stock plan pools', () => {
     const history = (date: string) => [plan('100'), grant('o', { expiration_date: D }), grant('p', { date })];
     expect(findings(history('2021-01-02'))).toEqual([]);
     expect(findings(history(D))).toEqual(['plan_over_reserved?']);
+  });
+
+  it('are not cured by a grant that is still to expire', () => {
+    const cured = (more: OcfJson[], asOf?: string) => {
+      const history = [...definitions(), plan('100'), grant('o', { quantity: '150', expiration_date: LATER }), ...more];
+      return validateOcfBook(history, { asOf }).violations.flatMap(({ rule, details }) =>
+        rule === 'plan_over_reserved' ? [details.cured] : []
+      );
+    };
+    expect(cured([])).toEqual([false]);
+    expect(cured([], LATER)).toEqual([false]);
+    // It has expired by the date of the book, or by that of a later record.
+    expect(cured([], '2022-01-02')).toEqual([true]);
+    expect(cured([stock('s', { date: '2022-01-02' })])).toEqual([true]);
+    expect(cured([stock('s', { date: '2022-01-02' })], D)).toEqual([true]);
   });
 
   it('may receive shares from another plan', () => {

@@ -1,22 +1,24 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
 import { compareText, countPrefix, DisjointSets, groupBy, pushTo } from '../collections';
-import { addPeriod } from '../dates';
+import { addPeriod, laterDate } from '../dates';
 import { EVER, findExcesses, type LevelChange, type LimitChange } from '../levels';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { exactly, type ClassSplits } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
+import type { ValidateOcfBookOptions } from '../types';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
-import { reportExcesses } from './ceilings';
+import { latestDate, reportExcesses } from './ceilings';
 
 /**
  * Stock plan pools, counted from the events: what a plan granted, less what returned to it. OCF asks for this ('The
  * event chain should always control'), so an exercised grant stays counted, and so does a cancelled one whose plan
  * retires shares. Part of a book does not show all grants and cancellations, so it is not checked.
  */
-export function checkPools(book: Book, report: Reporter): void {
+export function checkPools(book: Book, report: Reporter, { asOf = EVER }: ValidateOcfBookOptions): void {
   if (!book.full) return;
+  const lastDay = laterDate(asOf, latestDate(book));
   const pools = new Map<string, Pool>();
   const poolOf = (planId: string): Pool => {
     const pool = pools.get(planId) ?? { granted: [], fromOthers: [] };
@@ -29,7 +31,7 @@ export function checkPools(book: Book, report: Reporter): void {
   const mixes = readMixes(lineages, mixed);
   for (const lineage of lineages) {
     checkReturns(lineage, mixes.get(lineage), report);
-    const missing = countLineage(lineage, poolOf, book);
+    const missing = countLineage(lineage, poolOf, book, lastDay);
     for (const release of missing) if (lineage.planId !== undefined) pushTo(unreturned, lineage.planId, release);
   }
 
@@ -493,7 +495,7 @@ function checkReturnDates(
  * they are granted, so a return of too many cannot hide an over-allocation. Returns the cancellations that no return
  * answers.
  */
-function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book): Released[] {
+function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book, lastDay: string): Released[] {
   const { planId, securities, splits, returns, mixture } = lineage;
   const granted: Dated[] = [];
   if (mixture?.issued !== undefined) {
@@ -515,7 +517,7 @@ function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: 
     ...returns.map(({ date, units, planId: to }) => ({ date, units, to: to ?? planId })),
     ...(retiresShares(planId, book)
       ? []
-      : [...unreturned, ...expired(lineage)].map(({ date, units }) => ({ date, units, to: planId }))),
+      : [...unreturned, ...expired(lineage, lastDay)].map(({ date, units }) => ({ date, units, to: planId }))),
   ].sort((a, b) => compareText(a.date, b.date));
   let [left, day, next] = [0n, EVER, 0];
   for (const { date, units, to } of back) {
@@ -561,16 +563,20 @@ function unreturnedOf({ released, returns, splits, delivers }: Lineage): Release
   return unreturned;
 }
 
-/** Grants that lapsed with no event to say so. Nobody can hold them any more, so they count as returned. */
-function expired({ securities }: Lineage): Array<{ date: string; units: Units }> {
+/**
+ * Grants that lapsed by the last day of the book with no event to say so. Nobody can hold them any more, so they count
+ * as returned. One that is still to lapse cures nothing yet.
+ */
+function expired({ securities }: Lineage, lastDay: string): Array<{ date: string; units: Units }> {
   return securities.flatMap((security) => {
     const { family, issuance, end, steps } = security;
     const expiresOn = textOf(issuance.data, 'expiration_date');
     if (family !== 'equity_compensation' || end !== undefined || expiresOn === undefined) return [];
     if (steps.some(({ date }) => date > expiresOn)) return [];
     const date = addPeriod(expiresOn, 1, 'DAYS');
-    const units = date === undefined || date < security.issuedOn ? undefined : security.quantityOn(date);
-    return date === undefined || units === undefined || units === 0n ? [] : [{ date, units }];
+    if (date === undefined || date < security.issuedOn || date > lastDay) return [];
+    const units = security.quantityOn(date);
+    return units === undefined || units === 0n ? [] : [{ date, units }];
   });
 }
 

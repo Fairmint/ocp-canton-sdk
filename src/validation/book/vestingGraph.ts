@@ -53,8 +53,8 @@ interface Vests {
   readonly occurrences: number;
 }
 
-/** Below this, a difference from the whole is the rounding of a decimal portion such as 0.0208333333. */
-export const PORTION_TOLERANCE = 1e-6;
+/** Below this, a difference from the whole is the rounding of a decimal portion such as 0.020833 or 2.0833%. */
+export const PORTION_TOLERANCE = 1e-4;
 
 /**
  * Reads the conditions of a VestingTerms object.

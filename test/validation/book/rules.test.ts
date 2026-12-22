@@ -258,6 +258,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '10000000' })],
     [tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'other', new_shares_authorized: '10000000' })]
   ),
+  grant_without_class_or_plan: book(
+    [option('o', { stock_plan_id: undefined }), option('p', { stock_class_id: undefined })],
+    [option('o', { stock_plan_id: undefined, stock_class_id: undefined })]
+  ),
   plan_excludes_class: book(
     [
       stockClass('b'),
@@ -407,16 +411,16 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: '2019-12-31' })]
   ),
   output_after_event: book(
-    // Released shares may arrive up to the settlement date.
+    // Released shares arrive on the settlement date, and a certificate within a week.
     [
       option('o', { compensation_type: 'RSU', exercise_price: undefined }),
       release('x', 'o', ['t']),
-      stock('t', on('2021-01-03')),
+      stock('t', on('2021-01-10')),
     ],
     [
       option('o', { compensation_type: 'RSU', exercise_price: undefined }),
       release('x', 'o', ['t']),
-      stock('t', on('2021-01-04')),
+      stock('t', on('2021-01-11')),
     ]
   ),
   release_settlement_before_release: book(
@@ -582,14 +586,21 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     ]
   ),
   successor_shared: book(
-    [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
     [
       option('o'),
       option('p', { quantity: '50' }),
       optionExercise('x', 'o', '100', ['s']),
       optionExercise('y', 'p', '50', ['s']),
       stock('s', { date: D, quantity: '150' }),
-    ]
+    ],
+    [
+      option('o'),
+      option('p', { ...bob, quantity: '50' }),
+      optionExercise('x', 'o', '100', ['s']),
+      optionExercise('y', 'p', '50', ['s']),
+      stock('s', { date: D, quantity: '150' }),
+    ],
+    ['output_other_holder']
   ),
   successor_cycle: book(
     [stock('s'), reissue('x', 's', ['t']), stock('t', on(D)), reissue('y', 't', ['u']), stock('u', on(D))],
@@ -940,7 +951,6 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o', { ...vesting('150'), ...unit })]
   ),
   vestings_below_quantity: book([stock('s', vesting('50', '50'))], [stock('s', vesting('50', '49'))]),
-  vestings_rounding: book([stock('s', vesting('33.5', '66.5'))], [stock('s', vesting('33.33', '66.66'))]),
   zero_vesting_amount: book([stock('s', vesting('50', '50'))], [stock('s', vesting('0', '100'))]),
   vestings_and_terms_differ: book(
     [
@@ -1056,14 +1066,14 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   book_currency_outlier: book(pricedLots('USD'), pricedLots('EUR')),
 
   transaction_after_as_of: { ...book([stock('s', on(D))], [stock('s', on('2021-01-02'))]), options: { asOf: D } },
-  before_formation: book([stock('s', on('2015-01-01'))], [stock('s', on('2014-12-31'))]),
+  before_formation: book([stock('s', on('2014-12-01'))], [stock('s', on('2014-11-30'))]),
   approval_after_transaction: book(
     [stock('s', { board_approval_date: '2020-01-01' })],
     [stock('s', { board_approval_date: '2020-01-02' })]
   ),
   issued_before_class_approval: book(
-    [stockClass('b', { board_approval_date: '2020-01-01' }), stock('s', { stock_class_id: 'b' })],
-    [stockClass('b', { board_approval_date: '2020-01-02' }), stock('s', { stock_class_id: 'b' })]
+    [stockClass('b', { board_approval_date: '2020-02-01' }), stock('s', { stock_class_id: 'b' })],
+    [stockClass('b', { board_approval_date: '2020-02-02' }), stock('s', { stock_class_id: 'b' })]
   ),
   repricing_without_price: book(
     [option('o'), reprice('x', 'o', usd('2'))],

@@ -69,11 +69,10 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
   const difference = total - issued.units;
   const details = { quantity: formatUnits(issued.units), vestings: formatUnits(total) };
   const message = `The vestings of ${record.subject} add up to ${details.vestings}, but its quantity is ${details.quantity}`;
+  // Less than a share is the rounding of decimal amounts.
   if (absolute(difference) >= ONE) {
     const exceeds = hasFixedQuantity(security) ? 'vestings_exceed_quantity' : 'vestings_exceed_uncertain';
     report.add(difference > 0n ? exceeds : 'vestings_below_quantity', { record, message, securityIds, details });
-  } else if (difference !== 0n) {
-    report.add('vestings_rounding', { record, message, securityIds, details });
   }
 
   // Nothing tells which path was taken, so the vestings may be those of any.
@@ -209,7 +208,7 @@ function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVest
     if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
     report.add('exercise_unvested', {
       record: event.record,
-      message: `${event.record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested`,
+      message: `${event.record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested and the grant does not say that it is early_exercisable`,
       securityIds: [securityId],
       details: { taken: formatUnits(taken), vested: formatUnits(vested) },
     });

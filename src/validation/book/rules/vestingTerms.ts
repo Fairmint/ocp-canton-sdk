@@ -1,5 +1,6 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
+import { objectOf, objectsOf } from '../records';
 import type { Reporter } from '../report';
 import { PORTION_TOLERANCE } from '../vestingGraph';
 
@@ -19,17 +20,23 @@ export function checkVestingTerms(book: Book, report: Reporter): void {
 
     const { best } = graph;
     if (best === undefined) continue;
-    const reportTotal = (rule: OcfBookRuleId, words: string): void => {
+    const reportTotal = (rule: OcfBookRuleId, words: string, hint = ''): void => {
       report.add(rule, {
         record,
-        message: `${record.subject} vests ${words} of a security: at most ${best.portion} on any path`,
+        message: `${record.subject} vests ${words} of a security: at most ${best.portion} on any path${hint}`,
         details: { portion: best.portion },
       });
     };
     if (best.portion > 1 + PORTION_TOLERANCE) reportTotal('vesting_terms_exceed_whole', 'more than the whole');
     // How much a fixed quantity is of a security depends on the security.
     if (best.quantity === 0n && best.portion < 1 - PORTION_TOLERANCE) {
-      reportTotal('vesting_terms_below_whole', 'only a part');
+      const isOfRest = objectsOf(record.data, 'vesting_conditions').some(
+        (condition) => objectOf(condition, 'portion')?.remainder === true
+      );
+      const hint = isOfRest
+        ? '. Parts of the remainder shrink each time, and may be meant as equal parts of the whole'
+        : '';
+      reportTotal('vesting_terms_below_whole', 'only a part', hint);
     }
   }
 }
