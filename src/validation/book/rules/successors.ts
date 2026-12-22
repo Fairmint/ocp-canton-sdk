@@ -1,9 +1,10 @@
 import type { Book, SuccessorClaim } from '../book';
-import { findCycles, pushTo } from '../collections';
-import { resultsMayChangeFamily, type EventAction } from '../events';
+import { findCycles, groupBy, pushTo } from '../collections';
+import { resultsMayChangeFamily, type BookEvent, type EventAction } from '../events';
 import { nameSome, type Reporter } from '../report';
 import { exactly } from '../splits';
-import { largest, smallest } from '../units';
+import type { SecurityTimeline } from '../timeline';
+import { formatUnits, largest, smallest, sum, type Units } from '../units';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
@@ -27,9 +28,11 @@ export function checkSuccessors(book: Book, report: Reporter): void {
     }
   }
 
+  const claimedTwice = new Set<string>();
   for (const [securityId, claims] of book.claims) {
     if (claims.length < 2) continue;
     const shared = isSharedOutput(securityId, claims, book);
+    if (!shared) claimedTwice.add(securityId);
     report.add(shared ? 'successor_shared' : 'successor_claimed_twice', {
       subject: `SECURITY:${securityId}`,
       message: `${claims.length} events ${shared ? 'result in the same security' : 'each claim to create'} ${securityId}${shared ? '' : ', which can only be created once'}: ${nameSome(claims.map(({ event }) => event.record.subject))}`,
@@ -38,6 +41,8 @@ export function checkSuccessors(book: Book, report: Reporter): void {
       details: { roles: claims.map(({ role }) => role) },
     });
   }
+
+  checkJointTransfers(book, claimedTwice, report);
 
   for (const cycle of findCycles(successorGraph(book))) {
     report.add('successor_cycle', {
@@ -56,25 +61,85 @@ export function checkSuccessors(book: Book, report: Reporter): void {
  */
 function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
   if (claims.some(({ event, role }) => role !== 'result' || !canShareResults(event.action))) return false;
-  const transfers = claims.filter(({ event }) => event.action === 'transfer');
+  const transfers = claims.flatMap(({ event }) => (event.action === 'transfer' ? [event] : []));
   const security = book.securities.get(securityId);
   if (transfers.length === 0 || security?.issued === undefined) return true;
-  const { issued, issuedOn, family } = security;
+  const range = rangeTransferred(transfers, [security], book);
+  if (range === undefined) return true;
+  const { units } = security.issued;
+  return range.least <= units && (transfers.length < claims.length || range.most >= units);
+}
 
-  let [least, most] = [0n, 0n];
-  for (const { event } of transfers) {
-    const { record, quantity, resultIds } = event;
-    // What was transferred in another currency cannot be told.
-    if (quantity === undefined || quantity.currency !== issued.currency) return true;
-    const { splits } = book.effectsOf(event)[0]?.security ?? security;
-    const date = record.date ?? issuedOn;
-    if (book.unitsDoubt(family, date, issuedOn) !== undefined) return true;
-    const readings = splits.readingsBetween(exactly(quantity.units), date, issuedOn);
-    // Another result of the transfer may have got any part of it.
-    if (resultIds.length === 1) least += smallest(readings.map(({ units, tolerance }) => units - tolerance));
-    most += largest(readings.map(({ units, tolerance }) => units + tolerance));
+/**
+ * Transfers that have the same several results, and nothing else in them, deliver together what they take. Each of the
+ * results may be within bounds although all of them hold too much or too little.
+ */
+function checkJointTransfers(book: Book, claimedTwice: ReadonlySet<string>, report: Reporter): void {
+  const transfers = book.events.filter(({ action, resultIds }) => action === 'transfer' && resultIds.length > 1);
+  for (const group of groupBy(transfers, ({ resultIds }) => JSON.stringify([...resultIds].sort())).values()) {
+    const [first] = group;
+    if (first === undefined || group.length < 2) continue;
+    const { record, resultIds, families } = first;
+    if (resultIds.some((id) => book.claims.get(id)?.length !== group.length)) continue;
+    const results = resultIds.flatMap((id) => book.securities.get(id) ?? []);
+    const classIds = new Set(
+      [...results, ...group.flatMap((event) => book.effectsOf(event).map(({ security }) => security))].map(
+        ({ classId }) => classId
+      )
+    );
+    // A result with a finding of its own has no quantity to trust, and another class has other units.
+    const isComparable =
+      results.length === resultIds.length &&
+      classIds.size === 1 &&
+      results.every(
+        ({ securityId, family, issued }) =>
+          issued !== undefined &&
+          families.includes(family) &&
+          !claimedTwice.has(securityId) &&
+          book.issuances.get(securityId)?.length === 1
+      );
+    if (!isComparable) continue;
+    const range = rangeTransferred(group, results, book);
+    const held = sum(results.map(({ issued }) => issued?.units ?? 0n));
+    if (range === undefined || (range.least <= held && range.most >= held)) continue;
+    const expected = formatUnits(held > range.most ? range.most : range.least);
+    report.add('transfer_results', {
+      record,
+      message: `${nameSome(group.map((event) => event.record.subject))} transfer ${expected} together, but their results hold ${formatUnits(held)}`,
+      recordIds: group.map((event) => event.record.id),
+      securityIds: [...group.flatMap(({ sourceIds }) => sourceIds), ...resultIds],
+      details: { expected, actual: formatUnits(held) },
+    });
   }
-  return least <= issued.units && (transfers.length < claims.length || most >= issued.units);
+}
+
+/** The least and the most that transfers bring to securities, or `undefined` when that cannot be told. */
+function rangeTransferred(
+  transfers: readonly BookEvent[],
+  results: readonly SecurityTimeline[],
+  book: Book
+): { least: Units; most: Units } | undefined {
+  let [least, most] = [0n, 0n];
+  const [first] = results;
+  if (first === undefined || results.some(({ mayVary }) => mayVary)) return undefined;
+  const days = [...new Set(results.map(({ issuedOn }) => issuedOn))];
+  for (const event of transfers) {
+    const { record, quantity, resultIds } = event;
+    const source = book.effectsOf(event)[0]?.security ?? first;
+    // What was transferred in another currency cannot be told, and neither can interest or an estimate.
+    if (quantity === undefined || quantity.currency !== first.issued?.currency || source.mayVary) return undefined;
+    const date = record.date ?? first.issuedOn;
+    if (book.unitsDoubt(first.family, date, ...days) !== undefined) return undefined;
+    const readings = days.flatMap((day) => source.splits.readingsBetween(exactly(quantity.units), date, day));
+    // Every certificate may be rounded to whole shares.
+    const count = BigInt(results.length);
+    // Another result of the transfer may have got any part of it.
+    if (resultIds.length === results.length) {
+      least += smallest(readings.map(({ units, tolerance }) => units - tolerance * count));
+    }
+    most += largest(readings.map(({ units, tolerance }) => units + tolerance * count));
+  }
+  return { least, most };
 }
 
 const canShareResults = (action: EventAction): boolean => action === 'transfer' || resultsMayChangeFamily(action);

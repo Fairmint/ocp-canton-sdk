@@ -77,6 +77,8 @@ export interface SecurityTimeline {
   /** The class whose splits scale the quantity, or `undefined` when none can be told. */
   readonly classId: string | undefined;
   readonly splits: ClassSplits;
+  /** Whether what it is worth can change with no event: a convertible with interest, or a warrant of no fixed quantity. */
+  readonly mayVary: boolean;
   readonly steps: readonly SecurityStep[];
   readonly intervals: readonly QuantityInterval[];
   /** The step that ended the security. An option exercised in full has no such step, but holds zero. */
@@ -177,6 +179,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
     stakeholderId: textOf(issuance.data, 'stakeholder_id'),
     classId: input.classId,
     splits,
+    mayVary:
+      family === 'convertible'
+        ? mayAccrueInterest(issuance)
+        : family === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED',
     steps,
     intervals: intervals.list,
     end,

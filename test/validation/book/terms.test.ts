@@ -10,6 +10,7 @@ import {
   optionExercise,
   ratioMechanism,
   ratioRight,
+  safe,
   stakeholder,
   stock,
   stockClass,
@@ -146,6 +147,119 @@ describe('several sellers', () => {
       ]);
     expect(history('200')).toEqual(['successor_shared?']);
     expect(history('99')).toEqual(['successor_claimed_twice']);
+  });
+
+  /** Two holders sell their 100 to one buyer, who gets one instrument for both. */
+  const joined = (
+    type: 'CONVERTIBLE' | 'WARRANT',
+    amounts: readonly [string, string],
+    delivered: string,
+    sold: OcfJson,
+    bought = sold
+  ) => {
+    const issue = type === 'WARRANT' ? warrant : safe;
+    const moved = (amount: string) => (type === 'WARRANT' ? { quantity: amount } : { amount: usd(amount) });
+    return findings([
+      stakeholder('carol'),
+      issue('a', sold),
+      issue('b', { ...sold, stakeholder_id: 'carol' }),
+      ...['a', 'b'].map((id, index) =>
+        tx(`TX_${type}_TRANSFER`, `x${id}`, {
+          security_id: id,
+          ...moved(amounts[index] ?? ''),
+          resulting_security_ids: ['m'],
+        })
+      ),
+      issue('m', {
+        date: D,
+        stakeholder_id: 'bob',
+        ...(type === 'WARRANT' ? { quantity: delivered } : { investment_amount: usd(delivered) }),
+        ...bought,
+      }),
+    ]);
+  };
+
+  it('may sell notes with their interest, which the new note counts or not', () => {
+    const note = { convertible_type: 'NOTE' };
+    expect(joined('CONVERTIBLE', ['100', '100'], '200', note)).toEqual(['successor_shared?']);
+    expect(joined('CONVERTIBLE', ['100', '100'], '220', note)).toEqual(['successor_shared?']);
+    const withInterest = joined('CONVERTIBLE', ['110', '105'], '200', note);
+    expect(withInterest).toContain('successor_shared?');
+    expect(withInterest.filter((rule) => !rule.endsWith('?'))).toEqual([]);
+  });
+
+  it('may sell warrants whose quantity the instrument does not fix', () => {
+    const estimated = { quantity_source: 'HUMAN_ESTIMATED' };
+    expect(joined('WARRANT', ['100', '100'], '250', estimated)).toEqual(['successor_shared?']);
+    expect(joined('WARRANT', ['100', '100'], '250', estimated, { quantity_source: 'INSTRUMENT_FIXED' })).toEqual([
+      'successor_shared?',
+    ]);
+  });
+
+  it('may differ from the estimate of a single seller too, but not from a fixed quantity', () => {
+    const sold = (source: string) =>
+      findings([
+        warrant('w', { quantity_source: source }),
+        tx('TX_WARRANT_TRANSFER', 'x', { security_id: 'w', quantity: '100', resulting_security_ids: ['v'] }),
+        warrant('v', { date: D, stakeholder_id: 'bob', quantity: '120' }),
+      ]);
+    expect(sold('HUMAN_ESTIMATED')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(sold('INSTRUMENT_FIXED')).toEqual(['transfer_results']);
+  });
+
+  it('get exactly what they sold of SAFEs and of warrants with a fixed quantity', () => {
+    for (const type of ['CONVERTIBLE', 'WARRANT'] as const) {
+      expect(joined(type, ['100', '100'], '200', {})).toEqual(['successor_shared?']);
+      for (const wrong of ['199', '220']) {
+        expect(joined(type, ['100', '100'], wrong, {})).toEqual(['successor_claimed_twice']);
+      }
+    }
+  });
+
+  interface Crossed {
+    /** What happens before the certificates are issued. */
+    readonly between?: OcfJson[];
+    readonly date?: string;
+    /** Further certificates of the second seller alone. */
+    readonly to?: string[];
+  }
+
+  /** Two holders sell their 100 each and deliver the same certificates `u0` and `u1` together. */
+  const crossed = (quantities: string[], { between = [], date = D, to = [] }: Crossed = {}) =>
+    findings([
+      stakeholder('carol'),
+      stock('s'),
+      stock('t', { stakeholder_id: 'carol' }),
+      stockTransfer('x', 's', '100', ['u0', 'u1']),
+      stockTransfer('y', 't', '100', ['u1', 'u0', ...to]),
+      ...between,
+      ...quantities.map((quantity, index) => stock(`u${index}`, { stakeholder_id: 'bob', date, quantity })),
+    ]);
+  const SHARED = ['successor_shared?', 'successor_shared?'];
+
+  it('may deliver several certificates together, which hold what they sold', () => {
+    expect(crossed(['150', '50'])).toEqual(SHARED);
+    expect(crossed(['100', '100'])).toEqual(SHARED);
+    expect(crossed(['150', '150'])).toEqual(['transfer_results', ...SHARED]);
+    expect(crossed(['150', '49'])).toEqual(['transfer_results', ...SHARED]);
+    // One certificate that is wrong by itself is named alone.
+    expect(crossed(['250', '50'])).toEqual(['successor_claimed_twice', 'successor_shared?']);
+  });
+
+  it('may deliver those in the units after a split', () => {
+    const late = { between: forward, date: LATER };
+    const errors = (quantities: string[], options: Crossed) =>
+      crossed(quantities, options).filter((rule) => !rule.endsWith('?'));
+    expect(errors(['300', '100'], late)).toEqual([]);
+    expect(errors(['150', '50'], late)).toEqual([]);
+    expect(errors(['300', '101'], late)).toEqual(['transfer_results']);
+    expect(errors(['150', '49'], late)).toEqual(['transfer_results']);
+  });
+
+  it('are not added up when more than these certificates and sales belong together', () => {
+    expect(crossed(['100', '50', '50'], { to: ['u2'] })).toEqual(SHARED);
+    const exercise = [option('o', { stakeholder_id: 'bob' }), optionExercise('z', 'o', '100', ['u0'])];
+    expect(crossed(['200', '100'], { between: exercise })).toEqual(SHARED);
   });
 });
 

@@ -15,7 +15,6 @@ import { exactly, type ClassSplits, type RoundedUnits } from '../splits';
 import {
   balanceReadings,
   equalWithin,
-  mayAccrueInterest,
   movesNothing,
   takesEverything,
   type Draw,
@@ -422,16 +421,11 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
   const { expected, actual } = comparison;
 
   let uncertainty: string | undefined;
-  if (results.some(({ issuance }) => issuance.type === 'TX_CONVERTIBLE_ISSUANCE' && mayAccrueInterest(issuance))) {
-    uncertainty = 'the amount may include interest that the new convertibles do not';
-  }
-  if (
-    results.some(
-      ({ issuance, family: kind }) =>
-        kind === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED'
-    )
-  ) {
-    uncertainty = 'the instrument does not fix the warrant quantity';
+  if (source.mayVary || results.some(({ mayVary }) => mayVary)) {
+    uncertainty =
+      family === 'convertible'
+        ? 'the amount may include interest that the new convertibles do not'
+        : 'the instrument does not fix the warrant quantity';
   }
   if (results.some((result) => result.classId !== classId)) {
     uncertainty ??= 'the results are in the units of another class';
