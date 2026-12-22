@@ -4,16 +4,20 @@ import type {
   CapitalizationDefinitionRules,
   ConversionTriggerFor,
   ConversionTriggerType,
+  ConvertibleConversionRight,
   Monetary,
 } from '../../../types';
+import { resolveConversionRightType } from '../../../utils/conversionRightType';
 import {
   cleanComments,
   dateStringToDAMLTime,
   monetaryToDaml,
   normalizeNumericString,
+  normalizePercentageString,
   optionalDateStringToDAMLTime,
   optionalString,
 } from '../../../utils/typeConversions';
+import { convertibleConversionRightToDaml } from '../convertibleIssuance/createConvertibleIssuance';
 import { triggerFieldsToDaml } from '../shared/triggerFields';
 import { filterAndMapVestingsToDaml } from '../shared/vesting';
 
@@ -43,7 +47,7 @@ export type WarrantConversionMechanismInput =
   | {
       type: 'PPS_BASED_CONVERSION';
       description: string;
-      discount: boolean;
+      discount?: boolean;
       discount_percentage?: string | null;
       discount_amount?: Monetary | null;
     };
@@ -72,7 +76,9 @@ export interface StockClassConversionRightInput {
   converts_to_future_round?: boolean;
 }
 
-export type WarrantConversionRightKindInput = WarrantConversionRightInput | StockClassConversionRightInput;
+/** Any branch of the OCF `conversion_right` union. A `type` missing from untyped JSON is inferred from the mechanism. */
+export type WarrantConversionRightKindInput =
+  WarrantConversionRightInput | StockClassConversionRightInput | ConvertibleConversionRight;
 
 /** Exact object-shaped exercise-trigger row from the OCF schema. */
 export type WarrantExerciseTriggerInput = ConversionTriggerFor<WarrantConversionRightKindInput>;
@@ -125,12 +131,13 @@ function mapWarrantCapitalizationRules(
 }
 
 function warrantMechanismToDamlVariant(
-  m: WarrantConversionMechanismInput
+  m: WarrantConversionMechanismInput,
+  mechanismPath: string
 ): Fairmint.OpenCapTable.Types.Conversion.OcfWarrantConversionMechanism {
   const raw = m as unknown;
   if (raw == null || typeof raw !== 'object' || !('type' in raw)) {
     throw new OcpValidationError(
-      'conversion_right.conversion_mechanism',
+      mechanismPath,
       'conversion_right.conversion_mechanism is required for warrant issuance',
       { code: OcpErrorCodes.REQUIRED_FIELD_MISSING, receivedValue: raw }
     );
@@ -147,7 +154,10 @@ function warrantMechanismToDamlVariant(
       return {
         tag: 'OcfWarrantMechanismPercentCapitalization',
         value: {
-          converts_to_percent: normalizeNumericString(mech.converts_to_percent),
+          converts_to_percent: normalizePercentageString(
+            mech.converts_to_percent,
+            `${mechanismPath}.converts_to_percent`
+          ),
           capitalization_definition: optionalString(mech.capitalization_definition ?? undefined),
           capitalization_definition_rules: mapWarrantCapitalizationRules(mech.capitalization_definition_rules),
         },
@@ -156,7 +166,12 @@ function warrantMechanismToDamlVariant(
     case 'FIXED_AMOUNT_CONVERSION':
       return {
         tag: 'OcfWarrantMechanismFixedAmount',
-        value: { converts_to_quantity: normalizeNumericString(mech.converts_to_quantity) },
+        value: {
+          converts_to_quantity: normalizeNumericString(
+            mech.converts_to_quantity,
+            `${mechanismPath}.converts_to_quantity`
+          ),
+        },
       };
 
     case 'VALUATION_BASED_CONVERSION':
@@ -164,7 +179,9 @@ function warrantMechanismToDamlVariant(
         tag: 'OcfWarrantMechanismValuationBased',
         value: {
           valuation_type: mech.valuation_type,
-          valuation_amount: mech.valuation_amount ? monetaryToDaml(mech.valuation_amount) : null,
+          valuation_amount: mech.valuation_amount
+            ? monetaryToDaml(mech.valuation_amount, `${mechanismPath}.valuation_amount`)
+            : null,
           capitalization_definition: optionalString(mech.capitalization_definition ?? undefined),
           capitalization_definition_rules: mapWarrantCapitalizationRules(mech.capitalization_definition_rules),
         },
@@ -176,9 +193,15 @@ function warrantMechanismToDamlVariant(
         tag: 'OcfWarrantMechanismPpsBased',
         value: {
           description: mech.description,
-          discount: mech.discount,
-          discount_percentage: dpct === '' || dpct == null ? null : normalizeNumericString(dpct),
-          discount_amount: mech.discount_amount ? monetaryToDaml(mech.discount_amount) : null,
+          // OCF admits an omitted discount only when no discount is given; the DAML field is required.
+          discount: mech.discount ?? false,
+          discount_percentage:
+            dpct === '' || dpct == null
+              ? null
+              : normalizePercentageString(dpct, `${mechanismPath}.discount_percentage`),
+          discount_amount: mech.discount_amount
+            ? monetaryToDaml(mech.discount_amount, `${mechanismPath}.discount_amount`)
+            : null,
         },
       };
     }
@@ -187,7 +210,7 @@ function warrantMechanismToDamlVariant(
       const _exhaustive: never = mech;
       throw new OcpParseError(
         `Unknown warrant conversion_mechanism.type: "${(_exhaustive as { type: string }).type}" for WARRANT_CONVERSION_RIGHT`,
-        { code: OcpErrorCodes.UNKNOWN_ENUM_VALUE }
+        { source: `${mechanismPath}.type`, code: OcpErrorCodes.UNKNOWN_ENUM_VALUE }
       );
     }
   }
@@ -207,8 +230,8 @@ function warrantNestedConversionTrigger(
   return {
     type_: typeEnum,
     trigger_id: t.trigger_id,
-    nickname: typeof t.nickname === 'string' ? t.nickname : null,
-    trigger_description: typeof t.trigger_description === 'string' ? t.trigger_description : null,
+    nickname: optionalString(t.nickname),
+    trigger_description: optionalString(t.trigger_description),
     ...triggerFields,
     conversion_right: {
       tag: 'OcfRightConvertible',
@@ -226,7 +249,10 @@ function warrantNestedConversionTrigger(
 }
 
 /** Typed helper: convert a strict StockClassRatioConversionMechanismInput to DAML ratio fields. */
-function toDamlRatio(mech: StockClassRatioConversionMechanismInput): {
+function toDamlRatio(
+  mech: StockClassRatioConversionMechanismInput,
+  mechanismPath: string
+): {
   ratio: Fairmint.OpenCapTable.Types.Stock.OcfRatio;
   conversion_price: Fairmint.OpenCapTable.Types.Monetary.OcfMonetary;
   rounding_type: Fairmint.OpenCapTable.Types.Conversion.OcfRoundingType | null;
@@ -235,7 +261,7 @@ function toDamlRatio(mech: StockClassRatioConversionMechanismInput): {
   const rawRounding = mech.rounding_type as string | null | undefined;
   if (rawRounding == null) {
     throw new OcpValidationError(
-      'conversion_right.conversion_mechanism.rounding_type',
+      `${mechanismPath}.rounding_type`,
       'OCF RatioConversionMechanism requires rounding_type',
       {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -254,22 +280,18 @@ function toDamlRatio(mech: StockClassRatioConversionMechanismInput): {
     ? roundingTypeMap[rawRounding]
     : undefined;
   if (roundingType === undefined) {
-    throw new OcpValidationError(
-      'conversion_right.conversion_mechanism.rounding_type',
-      'Unsupported rounding_type value',
-      {
-        code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-        expectedType: "'NORMAL' | 'CEILING' | 'FLOOR'",
-        receivedValue: mech.rounding_type,
-      }
-    );
+    throw new OcpValidationError(`${mechanismPath}.rounding_type`, 'Unsupported rounding_type value', {
+      code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
+      expectedType: "'NORMAL' | 'CEILING' | 'FLOOR'",
+      receivedValue: mech.rounding_type,
+    });
   }
   return {
     ratio: {
-      numerator: normalizeNumericString(mech.ratio.numerator),
-      denominator: normalizeNumericString(mech.ratio.denominator),
+      numerator: normalizeNumericString(mech.ratio.numerator, `${mechanismPath}.ratio.numerator`),
+      denominator: normalizeNumericString(mech.ratio.denominator, `${mechanismPath}.ratio.denominator`),
     },
-    conversion_price: monetaryToDaml(mech.conversion_price),
+    conversion_price: monetaryToDaml(mech.conversion_price, `${mechanismPath}.conversion_price`),
     rounding_type: roundingType,
   };
 }
@@ -292,15 +314,16 @@ function buildWarrantStockClassConversionRight(
     );
   }
 
+  const mechanismPath = `warrantIssuance.exercise_triggers[${index}].conversion_right.conversion_mechanism`;
   // Runtime guard: protect against invalid data reaching this path (e.g. from untyped JSON)
   const mechType = (details.conversion_mechanism as { type: string }).type;
   if (mechType !== 'RATIO_CONVERSION') {
     throw new OcpParseError(
       `Unsupported conversion_mechanism.type "${mechType}" for STOCK_CLASS_CONVERSION_RIGHT on warrant — only RATIO_CONVERSION is supported`,
-      { source: 'conversion_right.conversion_mechanism', code: OcpErrorCodes.UNKNOWN_ENUM_VALUE }
+      { source: mechanismPath, code: OcpErrorCodes.UNKNOWN_ENUM_VALUE }
     );
   }
-  const { ratio, conversion_price, rounding_type } = toDamlRatio(details.conversion_mechanism);
+  const { ratio, conversion_price, rounding_type } = toDamlRatio(details.conversion_mechanism, mechanismPath);
   const converts_to_future_round =
     typeof details.converts_to_future_round === 'boolean' ? details.converts_to_future_round : null;
 
@@ -349,14 +372,20 @@ function buildWarrantRight(
       { code: OcpErrorCodes.REQUIRED_FIELD_MISSING, receivedValue: rawRight }
     );
   }
-  const cr = rawRight as WarrantConversionRightKindInput;
+  const cr = {
+    ...rawRight,
+    type: resolveConversionRightType(rawRight as Record<string, unknown>),
+  } as WarrantConversionRightKindInput;
 
   switch (cr.type) {
     case 'STOCK_CLASS_CONVERSION_RIGHT': {
       return buildWarrantStockClassConversionRight(trigger, cr, index);
     }
     case 'WARRANT_CONVERSION_RIGHT': {
-      const mechanism = warrantMechanismToDamlVariant(cr.conversion_mechanism);
+      const mechanism = warrantMechanismToDamlVariant(
+        cr.conversion_mechanism,
+        `${triggerPath}.conversion_right.conversion_mechanism`
+      );
       const converts_to_future_round =
         typeof cr.converts_to_future_round === 'boolean' ? cr.converts_to_future_round : null;
       const converts_to_stock_class_id = optionalString(cr.converts_to_stock_class_id);
@@ -370,6 +399,11 @@ function buildWarrantRight(
         },
       };
     }
+    case 'CONVERTIBLE_CONVERSION_RIGHT':
+      return {
+        tag: 'OcfRightConvertible',
+        value: convertibleConversionRightToDaml(cr, `${triggerPath}.conversion_right`),
+      };
     default: {
       const _exhaustive: never = cr;
       throw new OcpParseError(`Unknown conversion_right.type: "${(_exhaustive as { type: string }).type}"`, {
@@ -445,8 +479,8 @@ function buildWarrantTrigger(t: WarrantExerciseTriggerInput, index: number) {
   return {
     type_: typeEnum,
     trigger_id: trigger.trigger_id,
-    nickname: typeof trigger.nickname === 'string' ? trigger.nickname : null,
-    trigger_description: typeof trigger.trigger_description === 'string' ? trigger.trigger_description : null,
+    nickname: optionalString(trigger.nickname),
+    trigger_description: optionalString(trigger.trigger_description),
     conversion_right,
     ...triggerFields,
   };
@@ -495,10 +529,10 @@ export function warrantIssuanceDataToDaml(d: {
     ),
     consideration_text: optionalString(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions,
-    quantity: d.quantity != null ? normalizeNumericString(d.quantity) : null,
+    quantity: d.quantity != null ? normalizeNumericString(d.quantity, 'warrantIssuance.quantity') : null,
     quantity_source: quantitySourceDaml ?? null,
-    exercise_price: d.exercise_price ? monetaryToDaml(d.exercise_price) : null,
-    purchase_price: monetaryToDaml(d.purchase_price),
+    exercise_price: d.exercise_price ? monetaryToDaml(d.exercise_price, 'warrantIssuance.exercise_price') : null,
+    purchase_price: monetaryToDaml(d.purchase_price, 'warrantIssuance.purchase_price'),
     exercise_triggers: d.exercise_triggers.map((t, idx) => buildWarrantTrigger(t, idx)),
     warrant_expiration_date: optionalDateStringToDAMLTime(
       d.warrant_expiration_date,

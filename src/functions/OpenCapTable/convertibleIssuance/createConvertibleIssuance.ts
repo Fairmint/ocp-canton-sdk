@@ -1,12 +1,14 @@
 import { type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
 import type { ConversionTriggerFor, ConversionTriggerType, Monetary } from '../../../types';
+import { resolveConversionRightType } from '../../../utils/conversionRightType';
 import {
   cleanComments,
   dateStringToDAMLTime,
   isRecord,
   monetaryToDaml,
   normalizeNumericString,
+  normalizePercentageString,
   optionalDateStringToDAMLTime,
   optionalString,
   safeString,
@@ -78,6 +80,27 @@ function triggerTypeToDamlEnum(
   }
 }
 
+/** Convert the optional exit multiple a SAFE or a note may carry; a ratio needs both of its sides. */
+function exitMultipleToDaml(
+  exitMultiple: unknown,
+  fieldPath: string
+): Fairmint.OpenCapTable.Types.Stock.OcfRatio | null {
+  if (exitMultiple === undefined || exitMultiple === null) return null;
+  const ratio = isRecord(exitMultiple) ? exitMultiple : {};
+  const requireSide = (side: 'numerator' | 'denominator'): string => {
+    const value = ratio[side];
+    if (typeof value !== 'string' && typeof value !== 'number') {
+      throw new OcpValidationError(`${fieldPath}.${side}`, `exit_multiple requires a ${side}`, {
+        code: value === undefined || value === null ? OcpErrorCodes.REQUIRED_FIELD_MISSING : OcpErrorCodes.INVALID_TYPE,
+        expectedType: 'OCF Numeric string',
+        receivedValue: value,
+      });
+    }
+    return normalizeNumericString(value, `${fieldPath}.${side}`);
+  };
+  return { numerator: requireSide('numerator'), denominator: requireSide('denominator') };
+}
+
 function mechanismInputToDamlEnum(
   m: ConvertibleConversionMechanismInput | (Record<string, unknown> & { type?: string }) | undefined,
   mechanismPath: string
@@ -143,32 +166,17 @@ function mechanismInputToDamlEnum(
     switch (typeStr) {
       case 'SAFE_CONVERSION': {
         const anyM = m as Record<string, unknown>;
-        const exitMultipleValue = (() => {
-          const r = (anyM as { exit_multiple?: unknown }).exit_multiple as
-            { numerator?: string; denominator?: string } | undefined;
-          if (!r) return null;
-          const num =
-            r.numerator !== undefined
-              ? normalizeNumericString(String(r.numerator), mechanismField('exit_multiple.numerator'))
-              : undefined;
-          const den =
-            r.denominator !== undefined
-              ? normalizeNumericString(String(r.denominator), mechanismField('exit_multiple.denominator'))
-              : undefined;
-          if (!num || !den) return null;
-          return { numerator: num, denominator: den };
-        })();
         return {
           tag: 'OcfConvMechSAFE',
           value: {
             conversion_discount:
               anyM.conversion_discount != null
-                ? normalizeNumericString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
+                ? normalizePercentageString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
                 : null,
             conversion_valuation_cap: anyM.conversion_valuation_cap
               ? monetaryToDaml(anyM.conversion_valuation_cap as Monetary, mechanismField('conversion_valuation_cap'))
               : null,
-            exit_multiple: exitMultipleValue,
+            exit_multiple: exitMultipleToDaml(anyM.exit_multiple, mechanismField('exit_multiple')),
             conversion_mfn: (anyM.conversion_mfn as boolean | null) ?? null,
             conversion_timing: safeTiming(anyM.conversion_timing),
             capitalization_definition: optionalString(anyM.capitalization_definition as string | undefined),
@@ -218,7 +226,7 @@ function mechanismInputToDamlEnum(
                 }
 
                 return {
-                  rate: rate != null ? normalizeNumericString(rate, `${interestRatePath}.rate`) : null,
+                  rate: rate != null ? normalizePercentageString(rate, `${interestRatePath}.rate`) : null,
                   accrual_start_date: dateStringToDAMLTime(accrualStartDate, `${interestRatePath}.accrual_start_date`),
                   accrual_end_date: optionalDateStringToDAMLTime(
                     ir.accrual_end_date,
@@ -302,14 +310,14 @@ function mechanismInputToDamlEnum(
             compounding_type: compoundingToDaml(anyM.compounding_type),
             conversion_discount:
               anyM.conversion_discount != null
-                ? normalizeNumericString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
+                ? normalizePercentageString(anyM.conversion_discount as string, mechanismField('conversion_discount'))
                 : null,
             conversion_valuation_cap: anyM.conversion_valuation_cap
               ? monetaryToDaml(anyM.conversion_valuation_cap as Monetary, mechanismField('conversion_valuation_cap'))
               : null,
             capitalization_definition: optionalString(anyM.capitalization_definition as string | undefined),
             capitalization_definition_rules: mapCapRules(anyM.capitalization_definition_rules),
-            exit_multiple: null,
+            exit_multiple: exitMultipleToDaml(anyM.exit_multiple, mechanismField('exit_multiple')),
             conversion_mfn: (anyM.conversion_mfn as boolean | null) ?? null,
           },
         } as Fairmint.OpenCapTable.Types.Conversion.OcfConvertibleConversionMechanism;
@@ -326,7 +334,7 @@ function mechanismInputToDamlEnum(
         return {
           tag: 'OcfConvMechPercentCapitalization',
           value: {
-            converts_to_percent: normalizeNumericString(
+            converts_to_percent: normalizePercentageString(
               anyM.converts_to_percent,
               mechanismField('converts_to_percent')
             ),
@@ -389,7 +397,7 @@ function mechanismInputToDamlEnum(
             discount_percentage:
               anyM.discount_percentage === '' || anyM.discount_percentage == null
                 ? null
-                : normalizeNumericString(anyM.discount_percentage as string, mechanismField('discount_percentage')),
+                : normalizePercentageString(anyM.discount_percentage as string, mechanismField('discount_percentage')),
             discount_amount: anyM.discount_amount
               ? monetaryToDaml(anyM.discount_amount as Monetary, mechanismField('discount_amount'))
               : null,
@@ -427,32 +435,35 @@ function mechanismInputToDamlEnum(
   });
 }
 
-function buildConvertibleRight(input: ConversionTriggerInput, index: number) {
-  const rightPath = `convertibleIssuance.conversion_triggers[${index}].conversion_right`;
-  const rawDetails = (input as unknown as Record<string, unknown>).conversion_right;
-  if (!rawDetails || typeof rawDetails !== 'object' || Array.isArray(rawDetails)) {
+/**
+ * Convert a conversion right that must be a convertible one, inferring an omitted OCF `type` from the mechanism.
+ * Shared with the warrant writer, whose triggers may carry such a right too.
+ */
+export function convertibleConversionRightToDaml(
+  rawRight: unknown,
+  rightPath: string
+): Fairmint.OpenCapTable.Types.Conversion.OcfConvertibleConversionRight {
+  if (!isRecord(rawRight)) {
     throw new OcpValidationError(rightPath, 'conversion_right is required for each convertible conversion trigger', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-      receivedValue: rawDetails,
+      receivedValue: rawRight,
     });
   }
-  const rawDetailsRecord = rawDetails as Record<string, unknown>;
-  if (rawDetailsRecord.type !== 'CONVERTIBLE_CONVERSION_RIGHT') {
-    throw new OcpValidationError(`${rightPath}.type`, 'Expected CONVERTIBLE_CONVERSION_RIGHT', {
-      code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-      receivedValue: rawDetailsRecord.type,
-    });
+  const type = resolveConversionRightType(rawRight);
+  if (type !== 'CONVERTIBLE_CONVERSION_RIGHT') {
+    throw new OcpValidationError(
+      `${rightPath}.type`,
+      'Expected CONVERTIBLE_CONVERSION_RIGHT, the only right the v34 contract can store on a convertible',
+      { code: OcpErrorCodes.UNKNOWN_ENUM_VALUE, expectedType: 'CONVERTIBLE_CONVERSION_RIGHT', receivedValue: type }
+    );
   }
-  const details = rawDetailsRecord as unknown as ConvertibleConversionRightInput;
-  const mechanism = mechanismInputToDamlEnum(details.conversion_mechanism, `${rightPath}.conversion_mechanism`);
-  const convertsToFutureRound =
-    typeof details.converts_to_future_round === 'boolean' ? details.converts_to_future_round : null;
-  const convertsToStockClassId = optionalString(details.converts_to_stock_class_id);
+  const details = rawRight as unknown as ConvertibleConversionRightInput;
   return {
     type_: 'CONVERTIBLE_CONVERSION_RIGHT',
-    conversion_mechanism: mechanism,
-    converts_to_future_round: convertsToFutureRound,
-    converts_to_stock_class_id: convertsToStockClassId,
+    conversion_mechanism: mechanismInputToDamlEnum(details.conversion_mechanism, `${rightPath}.conversion_mechanism`),
+    converts_to_future_round:
+      typeof details.converts_to_future_round === 'boolean' ? details.converts_to_future_round : null,
+    converts_to_stock_class_id: optionalString(details.converts_to_stock_class_id),
   };
 }
 
@@ -484,7 +495,10 @@ function buildTriggerToDaml(t: ConversionTriggerInput, index: number) {
   const { trigger_id } = trigger;
   const nickname = optionalString(trigger.nickname);
   const trigger_description = optionalString(trigger.trigger_description);
-  const conversion_right = buildConvertibleRight(trigger, index);
+  const conversion_right = convertibleConversionRightToDaml(
+    rawTriggerRecord.conversion_right,
+    `${triggerPath}.conversion_right`
+  );
   const triggerFields = triggerFieldsToDaml(trigger, triggerPath);
   return {
     type_: typeEnum,
@@ -526,10 +540,10 @@ export function convertibleIssuanceDataToDaml(d: {
     ),
     consideration_text: optionalString(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions,
-    investment_amount: monetaryToDaml(d.investment_amount),
+    investment_amount: monetaryToDaml(d.investment_amount, 'convertibleIssuance.investment_amount'),
     convertible_type: convertibleTypeToDaml(d.convertible_type),
     conversion_triggers: d.conversion_triggers.map((t, idx) => buildTriggerToDaml(t, idx)),
-    pro_rata: d.pro_rata != null ? normalizeNumericString(d.pro_rata) : null,
+    pro_rata: d.pro_rata != null ? normalizeNumericString(d.pro_rata, 'convertibleIssuance.pro_rata') : null,
     seniority: d.seniority.toString(),
     comments: cleanComments(d.comments),
   };
