@@ -15,7 +15,7 @@ type OcfRecord = Record<string, unknown>;
 /** The DAML record the SDK would submit for this object. */
 export function writeToLedgerData(entityType: OcfEntityType, source: OcfRecord): OcfRecord {
   const operation = buildOcfEditData(...([entityType, source] as unknown as Parameters<typeof buildOcfEditData>));
-  return operation.value as unknown as OcfRecord;
+  return operation.value;
 }
 
 /** The OCF object the SDK reads for a DAML record. */

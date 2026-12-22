@@ -551,7 +551,7 @@ export function convertibleConversionRightFromDaml(
     ...(typeof right.converts_to_stock_class_id === 'string' && right.converts_to_stock_class_id.length
       ? { converts_to_stock_class_id: right.converts_to_stock_class_id }
       : {}),
-  } as NativeConvertibleConversionRight;
+  };
 }
 
 const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigger[] => {
@@ -609,7 +609,7 @@ const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigge
       'conversion_mechanism' in r.conversion_right
     ) {
       // Handle direct convertible right shape (no OcfRightConvertible wrapper)
-      conversion_right = convertibleConversionRightFromDaml(r.conversion_right as Record<string, unknown>, rightPath);
+      conversion_right = convertibleConversionRightFromDaml(r.conversion_right, rightPath);
     }
     if (!conversion_right) {
       throw new OcpValidationError(rightPath, 'Required field is missing', {
