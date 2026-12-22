@@ -101,6 +101,13 @@ function checkTermsQuantity(security: SecurityTimeline, book: Book, report: Repo
   });
 }
 
+/** Whether the issued quantity is in units that the book may not explain, or another issuance states it too. */
+function isIssuedInDoubt({ family, classId }: SecurityTimeline, { uncertainty }: SecurityStep, book: Book): boolean {
+  // What a warrant has left can be uncertain although what it was issued for is not.
+  if (family === 'warrant') return classId === undefined && book.ofType('TX_STOCK_CLASS_SPLIT').length > 0;
+  return uncertainty !== undefined;
+}
+
 const movedUnits = ({ event }: SecurityStep): Units => event.quantity?.units ?? 0n;
 
 function checkAccelerations(
@@ -152,7 +159,10 @@ function checkAccelerations(
     const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + least];
     const vested = byVestings > byEvents ? byVestings : byEvents;
     const exceeds = excess > tolerance && accelerated + units > unadjusted + tolerance;
-    const isCertain = hasFixedQuantity(security) && book.unitsDoubt(security.family, issuedOn, date) === undefined;
+    const isCertain =
+      hasFixedQuantity(security) &&
+      !isIssuedInDoubt(security, step, book) &&
+      book.unitsDoubt(security.family, issuedOn, date) === undefined;
     if (exceeds || units > quantity - vested + tolerance) {
       const most = quantity > vested ? quantity - vested : 0n;
       const unvested = exceeds ? smallest([most, units - excess]) : most;

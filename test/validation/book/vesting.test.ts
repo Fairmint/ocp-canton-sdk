@@ -4,6 +4,7 @@ import {
   acceleration,
   authorize,
   condition,
+  exerciseTrigger,
   monthsAfter,
   ON_EVENT,
   ON_START,
@@ -12,6 +13,8 @@ import {
   optionExercise,
   stock,
   stockCancellation,
+  stockClass,
+  stockPlan,
   stockSplit,
   stockTransfer,
   tx,
@@ -205,6 +208,29 @@ describe('explicit vestings', () => {
     expect(findings([option('o', units), released, stock('s', { date: D, quantity: '150' })])).toEqual([
       'quantity_mismatch_uncertain?',
     ]);
+  });
+
+  it('are only suspicious when a split of an unknown class may explain them', () => {
+    const accelerated = (security: OcfJson, split: OcfJson[]) =>
+      findings([
+        stockClass('b'),
+        stockPlan('wide', { stock_class_ids: ['common', 'b'] }),
+        security,
+        ...split,
+        acceleration('a', 'o', '500'),
+      ]);
+    const split = [
+      stockSplit('sp', '10', '1', { date: '2020-06-01' }),
+      authorize('au', '900000000', { date: '2020-06-01' }),
+    ];
+    const unvested = tranches(['2025-01-01', '100']);
+    const either = option('o', { ...unvested, stock_class_id: undefined, stock_plan_id: 'wide' });
+    expect(accelerated(either, split)).toEqual(['plan_split_ambiguous?', 'acceleration_exceeds_unvested?']);
+    expect(accelerated(either, [])).toEqual(['acceleration_exceeds_quantity']);
+    const triggers = [exerciseTrigger('t1'), exerciseTrigger('t2', 'b')];
+    const open = warrant('o', { ...unvested, exercise_triggers: triggers });
+    expect(accelerated(open, split)).toEqual(['acceleration_exceeds_unvested?']);
+    expect(accelerated(open, [])).toEqual(['acceleration_exceeds_quantity']);
   });
 
   it('of an estimated warrant say little', () => {
