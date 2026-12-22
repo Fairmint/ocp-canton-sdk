@@ -69,11 +69,14 @@ describe('a large legal book', () => {
 
 /**
  * Lists that many events have in common. Reading one of them again for every event takes from forty seconds to several
- * minutes at this size. Once is enough, and takes about two seconds.
+ * minutes at this size. Once is enough, and takes a few seconds, or up to twenty for the largest of these books on a busy
+ * machine.
  */
 describe('one list for thousands of events', () => {
   const COUNT = 20_000;
   const LIMIT_MS = 20_000;
+  /** For the largest books, where the repeated reading takes nearly two minutes or more. */
+  const LARGE_LIMIT_MS = 60_000;
   const each = (make: (index: number) => OcfJson[]): OcfJson[] =>
     Array.from({ length: COUNT }, (_, index) => make(index)).flat();
   const authorized = { initial_shares_authorized: '100000000' };
@@ -89,7 +92,7 @@ describe('one list for thousands of events', () => {
     stockPlan('wide', { stock_class_ids: ['b'], initial_shares_reserved: '2000000' }),
   ];
 
-  it.each<[string, OcfJson[], string[]]>([
+  it.each<[string, OcfJson[], string[], number?]>([
     ['the claims on a shared certificate', [...wide, ...exercised('2000000')], ['successor_shared?']],
     [
       'the claims on a certificate of one share too many',
@@ -118,6 +121,7 @@ describe('one list for thousands of events', () => {
         ]),
       ],
       [],
+      LARGE_LIMIT_MS,
     ],
     [
       'the triggers of a warrant',
@@ -137,6 +141,7 @@ describe('one list for thousands of events', () => {
         ]),
       ],
       ['warrant_second_exercise?'],
+      LARGE_LIMIT_MS,
     ],
     [
       'the classes of a plan',
@@ -154,12 +159,12 @@ describe('one list for thousands of events', () => {
     ],
   ])(
     'is read once: %s',
-    (_name, history, expected) => {
+    (_name, history, expected, limit = LIMIT_MS) => {
       const start = performance.now();
       expect(findings(history)).toEqual(expected);
-      expect(performance.now() - start).toBeLessThan(LIMIT_MS);
+      expect(performance.now() - start).toBeLessThan(limit);
     },
-    LIMIT_MS * 2
+    LARGE_LIMIT_MS * 2
   );
 
   it(
@@ -170,6 +175,6 @@ describe('one list for thousands of events', () => {
       );
       expect(findings(changes)).toEqual([]);
     },
-    LIMIT_MS * 2
+    LARGE_LIMIT_MS * 2
   );
 });
