@@ -28,30 +28,89 @@ const ocp = new OcpClient({
 });
 ```
 
-## Replicating a book
+## Replicate a book
 
-`@open-captable-protocol/canton/replication` reads a book from the ledger and compares it with a
-source:
+A load or an update of a cap table goes through these steps. `ocfObjects` is the company's OCF data
+and `issuerPartyId` its party on the ledger:
 
-- `extractCantonOcfManifest` reads several contracts at a time and throws when an object that the
-  cap table lists is missing or unreadable. With `failOnReadErrors: false`,
-  `extractCantonOcfManifestWithReport` lists what it skipped; do not compute a diff from such a
-  manifest.
-- `computeReplicationDiff` returns the creates, edits and deletes. Each edit names its
-  `differences`; `duplicates` and `conflicts` list source items to look at before you submit.
-- An OpenCapTable-v34 write loads the whole book, and the ledger refuses one above about 10,000
-  objects. `assessCapTableCapacity` shows how close a write is, and `CapTableBatch` logs a warning
-  when it is given `capacity`.
-- `planCapTableCreateBatches` splits a first load into batches that can be submitted one after the
-  other. The load is then not atomic, and the limit on the size of the book stays.
+```ts
+import {
+  assertValidOcfBook,
+  mapOcfObjectTypeToEntityType,
+  type OcfCreateOperation,
+} from '@open-captable-protocol/canton';
+import {
+  assessCapTableCapacity,
+  buildCantonOcfDataMap,
+  computeReplicationDiff,
+  extractCantonOcfManifest,
+  normalizeObjectType,
+  planCapTableCreateBatches,
+} from '@open-captable-protocol/canton/replication';
 
-The writers refuse, naming the field, a valid OCF value that the v34 contract cannot store.
+// 1. Load the source, and extract what the ledger holds.
+const capTable = ocp.OpenCapTable.capTable;
+const state = await capTable.getState(issuerPartyId);
+if (!state) throw new Error('Create the issuer first');
+const manifest = await extractCantonOcfManifest(canton.ledger, state);
+
+// 2. Stop on a source that is not sound.
+assertValidOcfBook(ocfObjects);
+
+// 3. See how much room the cap table has.
+console.log(assessCapTableCapacity(state));
+
+// 4. Compare the source with the ledger.
+const source = ocfObjects.map((data) => {
+  const entityType = mapOcfObjectTypeToEntityType(normalizeObjectType(data.object_type));
+  if (!entityType) throw new Error(`Unknown object_type ${data.object_type}`);
+  return { entityType, data };
+});
+const diff = computeReplicationDiff(source, state, {
+  cantonOcfData: buildCantonOcfDataMap(manifest),
+  securityIds: state.securityIds,
+});
+
+// 5. Plan the batches of a first load.
+const creates = diff.creates.map(
+  ({ entityType, data }) => ({ type: entityType, data }) as OcfCreateOperation
+);
+const batches = planCapTableCreateBatches(creates);
+
+// 6. Write them, each on the cap table that the one before it left.
+let { capTableContractId } = state;
+for (const { operations } of batches) {
+  const commandId = `load-${capTableContractId}`;
+  const batch = capTable.update({ capTableContractId, actAs: [issuerPartyId], commandId });
+  for (const operation of operations) batch.createOperation(operation);
+  capTableContractId = (await batch.execute()).updatedCapTableCid;
+}
+```
+
+1. **Extract or load.** `extractCantonOcfManifest` reads several contracts at a time and throws when
+   an object that the cap table lists is missing or unreadable. With `failOnReadErrors: false`,
+   `extractCantonOcfManifestWithReport` lists what it skipped; do not compute a diff from such a
+   manifest.
+2. **Validate the book**, as the [next section](#validate-a-whole-book) describes. The same check
+   takes the extracted manifest.
+3. **Look at the capacity.** An OpenCapTable-v34 write loads the whole book, and the ledger refuses
+   one above about 10,000 objects. `assessCapTableCapacity` shows how full the cap table is and,
+   given the numbers of creates, edits and deletes, how close a write comes. `CapTableBatch` logs a
+   warning when it is given `capacity`.
+4. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
+   Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
+   before you go on.
+5. **Plan batches.** `planCapTableCreateBatches` splits creates into batches that can be submitted
+   one after the other. The load is then not atomic, and the limit on the size of the book stays.
+   Submit deletes before the creates and edits after them; a small update fits in one batch.
+6. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
+   store. Step 2 has already reported each of them as `not_writable`.
 
 ## Validate a whole book
 
 `validateOcfBook` checks a company's complete OCF data and reports everything that is wrong with it.
-It needs no ledger and no clock, knows no limit of any contract version, and reports bad data
-instead of throwing. Its input is what `extractCantonOcfManifest` returns, or a list of OCF objects.
+It needs no ledger and no clock, and reports bad data instead of throwing. Its input is what
+`extractCantonOcfManifest` returns, or a list of OCF objects.
 
 ```ts
 import { validateOcfBook } from '@open-captable-protocol/canton';
@@ -65,7 +124,7 @@ for (const { severity, rule, subject, message, causedBy } of report.violations) 
 It checks:
 
 - **Objects and references:** the OCF schemas, unique ids, that every id names an object of the
-  right kind, and values that the ledger does not keep, such as empty comments.
+  right kind.
 - **Order and quantities:** events before the issuance or after the end of a security, balances,
   transfers, consolidations and reissuances that do not add up, and stock splits.
 - **Terms:** what balances, exercises and conversions take over from their source, conversion
@@ -74,11 +133,16 @@ It checks:
   against quantities, accelerations and exercises. The schedule of vesting terms is not evaluated.
 - **Totals over the whole history:** authorized shares of each class and of the issuer, stock plan
   pools with their returns, and share numbers.
+- **What the ledger would do:** objects that the writers refuse, and values that they leave out,
+  such as empty texts and vestings of zero. An all-zero UUID in an optional reference is read as
+  none, as the writers do.
 
 An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
 is legal OCF that a truthful history rarely contains, such as more shares outstanding than are
-authorized, or numbers that only fit when a quantity is read in the units from before a split.
-`OCF_BOOK_RULES` lists every rule with its severity, its basis and a description.
+authorized, or numbers that only fit when a quantity is read in the units from before a split. A
+limit of the current contract is a warning too, because the object is still valid OCF:
+`not_writable` gives the reason of the writers. `OCF_BOOK_RULES` lists every rule with its severity,
+its basis and a description.
 
 **In a report**, show every violation, and start with those that have no `causedBy`: the others
 follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
