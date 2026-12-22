@@ -871,7 +871,10 @@ export function computeReplicationDiff(
     const isFreed = (holderType: OcfEntityType, holderId: string, securityId: string): boolean => {
       const holderKey = `${holderType}:${holderId}`;
       if (deletedItems.has(holderKey)) return true;
-      return editedItems.has(holderKey) && seenItems.get(holderKey)?.security_id !== securityId;
+      if (!editedItems.has(holderKey)) return false;
+      // An id that is not text names no other security, so it frees nothing.
+      const newSecurityId = getIssuanceSecurityId(holderType, seenItems.get(holderKey) ?? {});
+      return newSecurityId !== undefined && newSecurityId !== securityId;
     };
 
     for (const { entityType, id } of creates) {
