@@ -12,7 +12,13 @@
 import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { CapTableState } from '../functions/OpenCapTable/capTable/getCapTableState';
 import type { OcfManifest } from './cantonOcfExtractor';
-import { DEFAULT_DEPRECATED_FIELDS, DEFAULT_INTERNAL_FIELDS, ocfDeepEqual } from './ocfComparison';
+import {
+  DEFAULT_DEPRECATED_FIELDS,
+  DEFAULT_INTERNAL_FIELDS,
+  ocfCompare,
+  ocfDeepEqual,
+  type OcfComparisonOptions,
+} from './ocfComparison';
 import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
 
 // Preserve the public utils import path while keeping the protocol-native guard implementation centralized.
@@ -376,11 +382,26 @@ export function buildCantonOcfDataMap(manifest: OcfManifest): CantonOcfDataMap {
 // Replication Diff
 // ============================================================================
 
+/** The deprecated fields of every object but a stock plan, where `stock_class_id` is required or meaningful. */
+const NON_PLAN_DEPRECATED_FIELDS = DEFAULT_DEPRECATED_FIELDS.filter((field) => field !== 'stock_class_id');
+
 /**
- * Issuance entity types that enforce security_id uniqueness on Canton.
- * These types maintain a separate `*_by_security_id` map in the CapTable contract,
- * and creating two issuances with the same security_id will fail with
- * "security_id already exists".
+ * How replication compares a record of `entityType` with the one on Canton: internal database fields are ignored, and
+ * deprecated fields only where OCF deprecates them. `stock_class_id` is deprecated on a stock plan alone, where
+ * `normalizeOcfData` folds it into `stock_class_ids`, so a lot, grant, valuation or class adjustment moved to another
+ * class differs. Pass it to `ocfCompare`, with both sides through `normalizeOcfData`, to compare as the diff does.
+ */
+export function replicationComparison(entityType: OcfEntityType): OcfComparisonOptions {
+  return {
+    ignoredFields: DEFAULT_INTERNAL_FIELDS,
+    deprecatedFields: entityType === 'stockPlan' ? DEFAULT_DEPRECATED_FIELDS : NON_PLAN_DEPRECATED_FIELDS,
+  };
+}
+
+/**
+ * Issuance entity types, whose security_id must be unique across all four. The CapTable contract keeps one
+ * `*_by_security_id` map per type and refuses a repeat within a type ("security_id already exists"); it does not
+ * notice one shared between types.
  */
 const ISSUANCE_ENTITY_TYPES: ReadonlySet<OcfEntityType> = new Set([
   'stockIssuance',
@@ -401,6 +422,11 @@ export interface ReplicationItem {
   operation: 'create' | 'edit' | 'delete';
   /** OCF data for create/edit operations */
   data?: unknown;
+  /**
+   * For an edit, the fields that differ, as `ocfCompare` describes them (source value first). They quote cap table
+   * data, so treat them as you treat `data`.
+   */
+  differences?: readonly string[];
 }
 
 /**
@@ -416,19 +442,31 @@ export interface SourceReplicationItem {
 }
 
 /**
- * A security_id conflict detected during diff computation.
- * This occurs when a proposed CREATE has a security_id that already exists
- * on Canton under a different object ID.
+ * Two issuances that claim one security_id: two source items, or a proposed create and an issuance on Canton.
  */
 export interface SecurityIdConflict {
-  /** The canonical OCF object ID of the source item that would conflict */
+  /** The canonical OCF object ID of the source item that claims a taken security_id */
   id: string;
   /** The entity type of the conflicting item */
   entityType: OcfEntityType;
-  /** The security_id value that already exists on Canton */
+  /** The security_id value that is already taken */
   securityId: string;
+  /** Where the other claim is: another source item, or only on Canton */
+  origin: 'source' | 'canton';
+  /** The object that holds the security_id, when known */
+  heldBy?: { entityType: OcfEntityType; id: string };
   /** Human-readable description of the conflict */
   message: string;
+}
+
+/** A source item left out of the diff because an earlier one has the same entity type and object ID. */
+export interface DuplicateSourceItem {
+  /** Entity type (SDK format) */
+  entityType: OcfEntityType;
+  /** The repeated canonical OCF object ID */
+  id: string;
+  /** Whether the repeat holds the same data as the first item. When false, its data is lost unless the source is fixed. */
+  identical: boolean;
 }
 
 /**
@@ -444,13 +482,14 @@ export interface ReplicationDiff {
   /** Total number of operations (creates + edits + deletes) */
   total: number;
   /**
-   * Security ID conflicts detected in proposed creates.
-   * Each conflict indicates a CREATE that will fail because its security_id
-   * is already taken by a different object on Canton. The conflicting items
-   * are still included in `creates` (they represent real source-vs-Canton diffs),
-   * but callers should handle conflicts before submitting to DAML.
+   * Security IDs claimed twice, across all four issuance types. A claim by two source items is always reported; a
+   * create whose security_id is taken on Canton is reported when the `securityIds` option is given, unless this diff
+   * also deletes or renames the holder. The conflicting items are still included in the operations (they represent
+   * real source-vs-Canton diffs), but callers should handle conflicts before submitting to DAML.
    */
   conflicts: SecurityIdConflict[];
+  /** Source items skipped because an earlier item has the same entity type and object ID; the first one wins. */
+  duplicates: DuplicateSourceItem[];
 }
 
 /**
@@ -494,33 +533,13 @@ export interface ComputeReplicationDiffOptions {
    * Populated from `CapTableState.securityIds` (returned by `getCapTableState`).
    */
   securityIds?: Map<OcfEntityType, Set<string>>;
-}
 
-/**
- * Compute what needs to be synced to Canton.
- *
- * Compares a list of source items (desired state) against Canton state (actual state)
- * and returns operations needed to synchronize them. The database is the source of truth:
- * items in DB but not Canton are created, items in Canton but not DB are deleted.
- *
- * @param sourceItems - OCF items from any source (desired state)
- * @param cantonState - Current Canton state from getCapTableState()
- * @param options - Sync options
- * @returns Replication diff with creates, edits, and deletes
- *
- * @example
- * ```typescript
- * const sourceItems = [
- *   { entityType: 'stakeholder', data: { id: 'stakeholder-1', ... } },
- *   { entityType: 'stockClass', data: { id: 'stock-class-1', ... } },
- * ];
- * const cantonState = await getCapTableState(client, issuerPartyId);
- * const diff = computeReplicationDiff(sourceItems, cantonState);
- * // diff.creates = items in source but not Canton
- * // diff.edits = items in both with data differences
- * // diff.deletes = items in Canton but not source
- * ```
- */
+  /**
+   * Fields to ignore at any depth, besides those `replicationComparison` ignores. Pass `['vestings']` when the source
+   * computes that array instead of recording it.
+   */
+  ignoredFields?: readonly string[];
+}
 
 function describeSourceValue(value: unknown): string {
   if (value === null) {
@@ -554,30 +573,96 @@ function getSourceObjectId(item: SourceReplicationItem, data: Record<string, unk
   return id;
 }
 
+/** The security_id of an issuance, or `undefined` for any other object. */
+function getIssuanceSecurityId(entityType: OcfEntityType, data: Record<string, unknown>): string | undefined {
+  if (!ISSUANCE_ENTITY_TYPES.has(entityType)) return undefined;
+  const securityId = data.security_id;
+  return typeof securityId === 'string' && securityId.length > 0 ? securityId : undefined;
+}
+
+function isIdenticalSourceData(
+  entityType: OcfEntityType,
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean {
+  try {
+    return ocfDeepEqual(normalizeOcfData(a), normalizeOcfData(b), replicationComparison(entityType));
+  } catch {
+    // Normalization refuses data that contradicts itself. The repeat is skipped either way, so report it as different.
+    return false;
+  }
+}
+
+/** Finds which object on Canton holds a security_id, when the state says so. */
+function createSecurityIdHolderLookup(
+  cantonState: CapTableState
+): (entityType: OcfEntityType, securityId: string) => string | undefined {
+  const objectIdsByContract = new Map<OcfEntityType, Map<string, string>>();
+  return (entityType, securityId) => {
+    const contractId = cantonState.securityIdContracts?.get(entityType)?.get(securityId);
+    if (contractId === undefined) return undefined;
+    let objectIds = objectIdsByContract.get(entityType);
+    if (!objectIds) {
+      objectIds = new Map(
+        [...(cantonState.contractIds.get(entityType) ?? [])].map(([objectId, contract]) => [contract, objectId])
+      );
+      objectIdsByContract.set(entityType, objectIds);
+    }
+    return objectIds.get(contractId);
+  };
+}
+
+/**
+ * Compute what needs to be synced to Canton.
+ *
+ * Compares a list of source items (desired state) against Canton state (actual state)
+ * and returns operations needed to synchronize them. The database is the source of truth:
+ * items in DB but not Canton are created, items in Canton but not DB are deleted.
+ *
+ * It only reads its arguments, so it serves as a dry run: inspect `edits[].differences`, `conflicts` and `duplicates`
+ * before submitting anything. Submit `deletes` with or before `creates`: a replacement may reuse the security_id of
+ * the issuance it replaces.
+ *
+ * @param sourceItems - OCF items from any source (desired state)
+ * @param cantonState - Current Canton state from getCapTableState()
+ * @param options - Sync options
+ * @returns Replication diff with creates, edits, and deletes
+ *
+ * @example
+ * ```typescript
+ * const sourceItems = [
+ *   { entityType: 'stakeholder', data: { id: 'stakeholder-1', ... } },
+ *   { entityType: 'stockClass', data: { id: 'stock-class-1', ... } },
+ * ];
+ * const cantonState = await getCapTableState(client, issuerPartyId);
+ * const diff = computeReplicationDiff(sourceItems, cantonState);
+ * // diff.creates = items in source but not Canton
+ * // diff.edits = items in both with data differences
+ * // diff.deletes = items in Canton but not source
+ * ```
+ */
 export function computeReplicationDiff(
   sourceItems: SourceReplicationItem[],
   cantonState: CapTableState,
   options: ComputeReplicationDiffOptions = {}
 ): ReplicationDiff {
-  const { cantonOcfData, reportDifferences = false, securityIds } = options;
+  const { cantonOcfData, reportDifferences = false, securityIds, ignoredFields = [] } = options;
 
   const creates: ReplicationItem[] = [];
   const edits: ReplicationItem[] = [];
   const deletes: ReplicationItem[] = [];
   const conflicts: SecurityIdConflict[] = [];
+  const duplicates: DuplicateSourceItem[] = [];
 
   // Track source items by type for delete detection
   const sourceIdsByType = new Map<OcfEntityType, Set<string>>();
 
   // Track seen items to prevent duplicate create/edit operations
-  const seenItems = new Set<string>();
+  const seenItems = new Map<string, Record<string, unknown>>();
 
-  // Comparison options for OCF deep equality
-  const comparisonOptions = {
-    ignoredFields: DEFAULT_INTERNAL_FIELDS,
-    deprecatedFields: DEFAULT_DEPRECATED_FIELDS,
-    reportDifferences,
-  };
+  // The first source item to claim each security_id, and the items reported for claiming it again
+  const securityIdClaims = new Map<string, { entityType: OcfEntityType; id: string; existsInCanton: boolean }>();
+  const conflictedItems = new Set<string>();
 
   // Process each source item
   for (const item of sourceItems) {
@@ -588,10 +673,16 @@ export function computeReplicationDiff(
 
     // Skip duplicate items with the same canonical object ID and entity type.
     const itemKey = `${entityType}:${objectId}`;
-    if (seenItems.has(itemKey)) {
+    const firstData = seenItems.get(itemKey);
+    if (firstData) {
+      duplicates.push({
+        entityType,
+        id: objectId,
+        identical: isIdenticalSourceData(entityType, firstData, sourceData),
+      });
       continue;
     }
-    seenItems.add(itemKey);
+    seenItems.set(itemKey, sourceData);
 
     // Track for delete detection.
     let typeIds = sourceIdsByType.get(entityType);
@@ -604,6 +695,30 @@ export function computeReplicationDiff(
     const cantonIds = cantonState.entities.get(entityType) ?? new Set();
     const existsInCanton = cantonIds.has(objectId);
 
+    const securityId = getIssuanceSecurityId(entityType, sourceData);
+    if (securityId !== undefined) {
+      const claim = { entityType, id: objectId, existsInCanton };
+      const earlierClaim = securityIdClaims.get(securityId);
+      if (!earlierClaim) {
+        securityIdClaims.set(securityId, claim);
+      } else {
+        // Report the item that is still to be created, whichever order the source lists them in.
+        const [holder, claimant] =
+          existsInCanton && !earlierClaim.existsInCanton ? [claim, earlierClaim] : [earlierClaim, claim];
+        conflictedItems.add(`${claimant.entityType}:${claimant.id}`);
+        conflicts.push({
+          id: claimant.id,
+          entityType: claimant.entityType,
+          securityId,
+          origin: 'source',
+          heldBy: { entityType: holder.entityType, id: holder.id },
+          message:
+            `${getEntityTypeLabel(claimant.entityType, 1)} id="${claimant.id}" has security_id="${securityId}", ` +
+            `which the source also gives to ${getEntityTypeLabel(holder.entityType, 1)} id="${holder.id}".`,
+        });
+      }
+    }
+
     if (!existsInCanton) {
       // Item in source but not Canton → CREATE
       creates.push({
@@ -612,28 +727,6 @@ export function computeReplicationDiff(
         operation: 'create',
         data: item.data,
       });
-
-      // Check for security_id conflicts on issuance creates
-      // The DAML contract enforces security_id uniqueness via *_by_security_id maps.
-      // If the source has a new object ID but reuses a security_id already on Canton,
-      // the create will be rejected. Detect this early with an actionable message.
-      if (securityIds && ISSUANCE_ENTITY_TYPES.has(entityType)) {
-        const securityId = typeof sourceData.security_id === 'string' ? sourceData.security_id : undefined;
-        if (securityId) {
-          const cantonSecurityIds = securityIds.get(entityType);
-          if (cantonSecurityIds?.has(securityId)) {
-            conflicts.push({
-              id: objectId,
-              entityType: item.entityType,
-              securityId,
-              message:
-                `${getEntityTypeLabel(item.entityType, 1)} id="${objectId}" has ` +
-                `security_id="${securityId}" which already exists on Canton under a different ` +
-                `object ID. This indicates duplicate security_id values in the source data.`,
-            });
-          }
-        }
-      }
     } else if (cantonOcfData) {
       // Deep comparison: compare actual OCF data to detect changes
       const cantonTypeData = cantonOcfData.get(entityType);
@@ -656,15 +749,21 @@ export function computeReplicationDiff(
       const normalizedCantonData = normalizeOcfData(cantonItemData);
 
       // Compare source data with Canton data using semantic OCF equality
-      const isEqual = ocfDeepEqual(normalizedSourceData, normalizedCantonData, comparisonOptions);
+      const comparison = replicationComparison(entityType);
+      const { equal, differences } = ocfCompare(normalizedSourceData, normalizedCantonData, {
+        ...comparison,
+        ignoredFields: [...(comparison.ignoredFields ?? []), ...ignoredFields],
+        reportDifferences,
+      });
 
-      if (!isEqual) {
+      if (!equal) {
         // Data differs → EDIT
         edits.push({
           id: objectId,
           entityType: item.entityType,
           operation: 'edit',
           data: item.data,
+          differences,
         });
       }
       // If equal, skip (data is already in sync)
@@ -688,11 +787,47 @@ export function computeReplicationDiff(
     }
   }
 
+  // Compare the creates with Canton once the deletes and edits that free a security_id are known. The contract applies
+  // both before it creates.
+  if (securityIds) {
+    const findHolder = createSecurityIdHolderLookup(cantonState);
+    const deletedItems = new Set(deletes.map(({ entityType, id }) => `${entityType}:${id}`));
+    const editedItems = new Set(edits.map(({ entityType, id }) => `${entityType}:${id}`));
+    const isFreed = (holderType: OcfEntityType, holderId: string, securityId: string): boolean => {
+      const holderKey = `${holderType}:${holderId}`;
+      if (deletedItems.has(holderKey)) return true;
+      return editedItems.has(holderKey) && seenItems.get(holderKey)?.security_id !== securityId;
+    };
+
+    for (const { entityType, id } of creates) {
+      const itemKey = `${entityType}:${id}`;
+      const securityId = getIssuanceSecurityId(entityType, seenItems.get(itemKey) ?? {});
+      if (securityId === undefined || conflictedItems.has(itemKey)) continue;
+
+      for (const holderType of ISSUANCE_ENTITY_TYPES) {
+        if (!securityIds.get(holderType)?.has(securityId)) continue;
+        const holderId = findHolder(holderType, securityId);
+        if (holderId !== undefined && isFreed(holderType, holderId, securityId)) continue;
+        conflicts.push({
+          id,
+          entityType,
+          securityId,
+          origin: 'canton',
+          ...(holderId !== undefined ? { heldBy: { entityType: holderType, id: holderId } } : {}),
+          message:
+            `${getEntityTypeLabel(entityType, 1)} id="${id}" has security_id="${securityId}", which already exists on ` +
+            `Canton under ${holderId === undefined ? 'another object ID' : `${getEntityTypeLabel(holderType, 1)} id="${holderId}"`}.`,
+        });
+      }
+    }
+  }
+
   return {
     creates,
     edits,
     deletes,
     total: creates.length + edits.length + deletes.length,
     conflicts,
+    duplicates,
   };
 }

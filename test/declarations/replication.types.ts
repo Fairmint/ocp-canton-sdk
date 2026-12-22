@@ -38,6 +38,7 @@ import {
   ocfDeepEqual,
   parseOcfEntityInput,
   parseOcfObject,
+  replicationComparison,
   SCHEMA_DEFAULT_EQUIVALENCE_RULES,
   SECURITY_ID_FIELD_TO_ENTITY_TYPE,
   sortTransactions,
@@ -47,6 +48,7 @@ import {
   type ComputeReplicationDiffOptions,
   type CreateFactoryParams,
   type CreateFactoryResult,
+  type DuplicateSourceItem,
   type ExtractCantonOcfOptions,
   type OcfComparisonOptions,
   type OcfComparisonResult,
@@ -118,11 +120,13 @@ const edits: ReplicationItem[] = diff.edits;
 const deletes: ReplicationItem[] = diff.deletes;
 const conflicts: SecurityIdConflict[] = diff.conflicts;
 const total: number = diff.total;
+const duplicates: DuplicateSourceItem[] = diff.duplicates;
 void creates;
 void edits;
 void deletes;
 void conflicts;
 void total;
+void duplicates;
 
 // computeReplicationDiff accepts ComputeReplicationDiffOptions
 const opts: ComputeReplicationDiffOptions = { cantonOcfData: cantonDataMap, reportDifferences: true };
@@ -151,6 +155,7 @@ const cmpOpts: OcfComparisonOptions = {
   reportDifferences: false,
 };
 ocfCompare({}, {}, cmpOpts);
+ocfCompare({}, {}, replicationComparison('stockIssuance'));
 
 // createOcfMismatchError returns OcfMismatchError
 const mismatch: OcfMismatchError = createOcfMismatchError('msg', [], {}, {});
