@@ -356,3 +356,10 @@ describe('Error hierarchy', () => {
     expect(Object.isFrozen(error.context?.nested)).toBe(true);
   });
 });
+
+describe('OcpErrorCodes', () => {
+  // Callers store and match these strings, so a value must not drift from its name.
+  it.each(Object.entries(OcpErrorCodes))('%s has its own name as its value', (name, code) => {
+    expect(code).toBe(name);
+  });
+});
