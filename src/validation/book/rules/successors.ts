@@ -72,19 +72,23 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
   return range.least <= units && (transfers.length < claims.length || range.most >= units);
 }
 
-/** Whether one holder took it all, as with several exercises on one certificate that holds exactly their sum. */
+/**
+ * Whether one holder took it all, as with several exercises on one certificate that holds exactly their sum. The shares
+ * are counted as on the day of the certificate, which may follow a split. A conversion may give another number of shares.
+ */
 function isExplainedByHolder(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
   const security = book.securities.get(securityId);
   if (security?.issued === undefined || security.stakeholderId === undefined) return false;
   let taken = 0n;
   for (const { event } of claims) {
     const { quantity, resultIds } = event;
-    const holder = book.effectsOf(event)[0]?.security.stakeholderId;
+    const [effect] = book.effectsOf(event);
+    const holder = effect?.security.stakeholderId;
     // An event with several results may have brought any part of its quantity to this one.
     if (quantity === undefined || quantity.currency !== security.issued.currency || resultIds.length !== 1)
       return false;
-    if (holder !== security.stakeholderId) return false;
-    taken += quantity.units;
+    if (effect === undefined || holder !== security.stakeholderId || event.action === 'conversion') return false;
+    taken += security.splits.scaleBetween(quantity.units, effect.step.date, security.issuedOn);
   }
   return taken === security.issued.units;
 }

@@ -102,6 +102,20 @@ describe('what exercises deliver', () => {
     expect(together('201')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
   });
 
+  it('is added up in the shares of the certificate when a split lies between the events', () => {
+    const together = (quantity: string) =>
+      findings([
+        option('o', { quantity: '50' }),
+        option('p', { date: '2021-06-02' }),
+        optionExercise('x', 'o', '50', ['s'], { date: '2021-05-31' }),
+        stockSplit('split', '2', '1', { date: '2021-06-01' }),
+        optionExercise('y', 'p', '100', ['s'], { date: '2021-06-03' }),
+        stock('s', { date: '2021-06-03', quantity }),
+      ]).filter((finding) => finding === 'successor_shared?');
+    expect(together('200')).toEqual([]);
+    expect(together('150')).toEqual(['successor_shared?']);
+  });
+
   it('is not known for one of several certificates that an event results in', () => {
     expect(
       findings([

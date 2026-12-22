@@ -248,6 +248,31 @@ describe('stock plan pools', () => {
     expect(history('100', '100', '200')).toEqual(['two_terminal_events', 'return_exceeds_released']);
     // A cancellation that names no balance leaves the rest to a later one.
     expect(history('40', '60', '100')).toEqual(['partial_without_balance', 'used_after_partial']);
+    // But no more than that rest.
+    expect(history('40', '80', '120')).toEqual([
+      'partial_without_balance',
+      'used_after_partial',
+      'return_exceeds_released',
+    ]);
+  });
+
+  it('get back no more than the rest, however often its cancellation is recorded and whatever splits follow', () => {
+    const history = (returned: string, rest: string, more: OcfJson[] = []) =>
+      findings([
+        plan('1000'),
+        grant('o'),
+        optionCancellation('x', 'o', '40'),
+        ...more,
+        optionCancellation('y', 'o', rest, { date: '2021-03-01' }),
+        optionCancellation('z', 'o', rest, { date: '2021-03-02' }),
+        back('r', 'o', returned, { date: LATER }),
+      ]).filter((finding) => finding === 'return_exceeds_released');
+    expect(history('100', '60')).toEqual([]);
+    expect(history('160', '60')).toEqual(['return_exceeds_released']);
+    // After a 2:1 split, 40 old shares and 120 new ones are 200 new ones.
+    const split = [stockSplit('split', '2', '1', { date: '2021-02-01' })];
+    expect(history('200', '120', split)).toEqual([]);
+    expect(history('320', '120', split)).toEqual(['return_exceeds_released']);
   });
 
   it('never get back what was granted only later', () => {

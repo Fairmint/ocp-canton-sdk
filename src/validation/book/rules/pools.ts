@@ -183,8 +183,12 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
     for (const security of securities) {
       const { splits } = security;
       isUncertain ||= security.issued === undefined || security.uncertainty !== undefined;
+      // What is left after an end that did not say where the rest went.
+      let rest: Dated | undefined;
       for (const step of security.steps) {
         const { action, record, quantity } = step.event;
+        if (step.endedBy === undefined && losesRemainder(step))
+          rest = { date: step.date, units: step.draw?.remainder ?? 0n };
         if (action === 'exercise' || action === 'release') delivers = true;
         if (action === 'conversion') converts = true;
         if (action === 'release' && quantity !== undefined && quantity.units > 0n)
@@ -209,7 +213,15 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         // Shares are set free once, however often their end is recorded.
         if (step.endedBy !== undefined && !losesRemainder(step.endedBy)) continue;
         isUncertain ||= splits.doubtOn(step.date) !== undefined;
-        const units = action === 'retraction' ? (step.before?.[0]?.units ?? undefined) : quantity?.units;
+        let units = action === 'retraction' ? step.before?.[0]?.units : quantity?.units;
+        if (step.endedBy !== undefined && rest !== undefined) {
+          const left = splits.scaleBetween(rest.units, rest.date, step.date);
+          if (action === 'retraction') units = left;
+          if (units !== undefined && units > 0n) {
+            units = smallest([units, left]);
+            rest = { date: step.date, units: left - units };
+          }
+        }
         if (units === undefined) isUncertain = true;
         else if (units > 0n)
           released.push({ step, security, date: step.date, units: splits.inUnitsOf(step.date, units) });
