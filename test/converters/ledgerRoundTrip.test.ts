@@ -411,4 +411,25 @@ describe('ledger round trip', () => {
     expect(readBack).toMatchObject({ compensation_type: 'OPTION' });
     expect(readBack).not.toHaveProperty('option_grant_type');
   });
+
+  test('the older OCF spellings of a stock plan and of a plan security are written as the canonical ones', () => {
+    expect(
+      expectConvergentRoundTrip('stockPlan', {
+        object_type: 'STOCK_PLAN',
+        id: 'stock-plan-1',
+        plan_name: 'Plan',
+        initial_shares_reserved: '1000',
+        stock_class_id: 'stock-class-1',
+      })
+    ).toMatchObject({ stock_class_ids: ['stock-class-1'] });
+
+    expect(
+      expectConvergentRoundTrip('equityCompensationAcceptance', {
+        object_type: 'TX_PLAN_SECURITY_ACCEPTANCE',
+        id: 'acceptance-1',
+        date: '2024-01-15',
+        security_id: 'security-1',
+      })
+    ).toMatchObject({ object_type: 'TX_EQUITY_COMPENSATION_ACCEPTANCE' });
+  });
 });

@@ -11,7 +11,7 @@ import {
   type OcfEntityType,
 } from '../functions/OpenCapTable/capTable/entityTypes';
 import { assertSafeOcfJson } from './ocfJsonValidation';
-import { normalizeOcfData } from './planSecurityAliases';
+import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
 import { omitUndefinedProperties } from './safeJson';
 import { normalizeZeroUuidReferences, ZERO_UUID } from './zeroUuidNormalization';
 
@@ -467,8 +467,8 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
 /**
  * Parse and validate OCF input for a specific SDK entity type.
  *
- * Typed SDK inputs must provide the exact canonical object_type for the entity.
- * Schema-supported aliases remain available only through the raw {@link parseOcfObject} ingestion boundary.
+ * The input may use the spellings the OCF schema keeps for older data: a `TX_PLAN_SECURITY_*` object_type for an
+ * equity compensation transaction, or a stock plan's `stock_class_id`. The result always has the canonical form.
  */
 export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, input: unknown): OcfDataTypeFor<T> {
   assertSafeOcfJson(input, entityType);
@@ -477,14 +477,6 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
       code: OcpErrorCodes.INVALID_TYPE,
       expectedType: 'Record<string, unknown>',
       receivedValue: input,
-    });
-  }
-
-  if (entityType === 'stockPlan' && Object.prototype.hasOwnProperty.call(input, 'stock_class_id')) {
-    throw new OcpValidationError('stock_class_id', 'Typed stock plan input requires canonical stock_class_ids', {
-      code: OcpErrorCodes.INVALID_FORMAT,
-      expectedType: 'stock_class_ids: [string, ...string[]]',
-      receivedValue: input.stock_class_id,
     });
   }
 
@@ -498,7 +490,7 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
       receivedValue: receivedObjectType,
     });
   }
-  if (receivedObjectType !== expectedObjectType) {
+  if (normalizeObjectType(receivedObjectType) !== expectedObjectType) {
     throw new OcpValidationError(
       'object_type',
       `Entity type "${entityType}" expects object_type "${expectedObjectType}", received "${receivedObjectType}"`,

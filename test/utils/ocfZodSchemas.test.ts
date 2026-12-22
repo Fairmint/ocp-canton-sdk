@@ -156,19 +156,19 @@ describe('ocfZodSchemas', () => {
       stock_class_id: 'stock-class-1',
     };
 
-    it('keeps legacy normalization available at the raw ingestion boundary', () => {
-      expect(parseOcfObject(legacyStockPlan)).toMatchObject({
-        stock_class_ids: ['stock-class-1'],
-      });
+    it.each([
+      ['raw', () => parseOcfObject(legacyStockPlan)],
+      ['typed entity', () => toRecord(parseOcfEntityInput('stockPlan', legacyStockPlan))],
+    ])('converts the deprecated singular key at the %s boundary', (_boundary, parse) => {
+      const parsed = parse();
+      expect(parsed.stock_class_ids).toEqual(['stock-class-1']);
+      expect(parsed).not.toHaveProperty('stock_class_id');
     });
 
-    it('rejects the legacy singular key at the typed entity boundary before normalization', () => {
-      expect(captureValidationError(() => parseOcfEntityInput('stockPlan', legacyStockPlan))).toMatchObject({
-        code: 'INVALID_FORMAT',
-        fieldPath: 'stock_class_id',
-        expectedType: 'stock_class_ids: [string, ...string[]]',
-        receivedValue: 'stock-class-1',
-      });
+    it('refuses both keys together, as the OCF schema does', () => {
+      expect(() =>
+        parseOcfEntityInput('stockPlan', { ...legacyStockPlan, stock_class_ids: ['stock-class-1'] })
+      ).toThrow(OcpValidationError);
     });
   });
 
@@ -360,17 +360,24 @@ describe('ocfZodSchemas', () => {
     expect(parseMissing).toThrow('Required field is missing or invalid');
   });
 
-  it('typed parsing rejects legacy object_type aliases', () => {
-    const fixture = stripSourceMetadata(
-      loadProductionFixture<Record<string, unknown>>('equityCompensationIssuance', 'option-iso')
-    );
-    const legacyFixture = {
-      ...fixture,
-      object_type: 'TX_PLAN_SECURITY_ISSUANCE',
-    };
+  it.each(planSecurityDiscriminatorCases)(
+    'typed parsing accepts $sourceObjectType as $canonicalObjectType',
+    ({ sourceObjectType, canonicalObjectType, fixture: loadFixture }) => {
+      const fixture = stripSourceMetadata(loadFixture());
+      const entry = entityDiscriminatorCases.find(
+        ({ expectedObjectType }) => expectedObjectType === canonicalObjectType
+      );
+      if (!entry) throw new Error(`No entity type for ${canonicalObjectType}`);
 
-    const parseLegacy = () => parseOcfEntityInput('equityCompensationIssuance', legacyFixture);
-    expect(parseLegacy).toThrow(OcpValidationError);
-    expect(parseLegacy).toThrow('expects object_type "TX_EQUITY_COMPENSATION_ISSUANCE"');
+      const parsed = parseOcfEntityInput(entry.entityType, { ...fixture, object_type: sourceObjectType });
+
+      expect(parsed.object_type).toBe(canonicalObjectType);
+    }
+  );
+
+  it('typed parsing refuses a PlanSecurity alias of another transaction', () => {
+    expect(() =>
+      parseOcfEntityInput('equityCompensationIssuance', { object_type: 'TX_PLAN_SECURITY_TRANSFER' })
+    ).toThrow('expects object_type "TX_EQUITY_COMPENSATION_ISSUANCE"');
   });
 });
