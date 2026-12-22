@@ -33,7 +33,10 @@ import {
 import { getVestingStartAsOcf } from '../../src/functions/OpenCapTable/vestingStart/getVestingStartAsOcf';
 import { vestingTermsDataToDaml } from '../../src/functions/OpenCapTable/vestingTerms/createVestingTerms';
 import { damlVestingTermsDataToNative } from '../../src/functions/OpenCapTable/vestingTerms/getVestingTermsAsOcf';
-import { findVestingGraphIssue } from '../../src/functions/OpenCapTable/vestingTerms/vestingGraphValidation';
+import {
+  findVestingGraphIssue,
+  findVestingGraphIssues,
+} from '../../src/functions/OpenCapTable/vestingTerms/vestingGraphValidation';
 import type {
   OcfValuation,
   OcfVestingAcceleration,
@@ -45,6 +48,7 @@ import type {
 } from '../../src/types';
 import { requireDefined, requireFirst } from '../../src/utils/requireDefined';
 import { expectInvalidDate } from '../utils/dateValidationAssertions';
+import { expectConvergentRoundTrip } from '../utils/ledgerRoundTrip';
 
 function makeBranchingOcfVestingTerms(): OcfVestingTerms {
   return {
@@ -408,7 +412,7 @@ describe('VestingTerms Converters', () => {
       ]);
     });
 
-    test('validates a long relative chain without retaining every transitive ancestor prefix', () => {
+    test('validates a long relative chain without a recursion limit', () => {
       const conditionCount = 10_000;
       const conditions = Array.from({ length: conditionCount }, (_, index): VestingCondition => ({
         id: `condition-${index}`,
@@ -469,38 +473,15 @@ describe('VestingTerms Converters', () => {
         { conditionId: 'service' },
       ],
       [
-        'descendant relative-trigger reference',
+        'relative trigger that waits on its own descendant',
         (input: OcfVestingTerms) => {
           const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
           if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
           trigger.relative_to_condition_id = 'finish';
         },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
+        'vestingTerms.vesting_conditions[2].next_condition_ids[0]',
         'finish',
-        { conditionId: 'service', targetConditionId: 'finish', referenceRelation: 'descendant' },
-      ],
-      [
-        'sibling relative-trigger reference',
-        (input: OcfVestingTerms) => {
-          const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
-          if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
-          trigger.relative_to_condition_id = 'milestone';
-        },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-        'milestone',
-        { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'sibling' },
-      ],
-      [
-        'unreachable relative-trigger reference',
-        (input: OcfVestingTerms) => {
-          input.vesting_conditions[0].next_condition_ids = ['service'];
-          const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
-          if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
-          trigger.relative_to_condition_id = 'milestone';
-        },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-        'milestone',
-        { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'unreachable' },
+        { conditionId: 'service', targetConditionId: 'finish' },
       ],
       [
         'cycle',
@@ -525,6 +506,55 @@ describe('VestingTerms Converters', () => {
           context: expect.objectContaining(context),
         })
       );
+    });
+
+    test.each([
+      ['a sibling branch', ['milestone', 'service']],
+      ['a condition no other one leads to', ['service']],
+    ])('accepts a relative trigger that runs from %s', (_case, startNextIds) => {
+      const input = makeBranchingOcfVestingTerms();
+      input.vesting_conditions[0].next_condition_ids = startNextIds;
+      const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
+      if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
+      trigger.relative_to_condition_id = 'milestone';
+
+      expect(expectConvergentRoundTrip('vestingTerms', { ...input })).toMatchObject({
+        vesting_conditions: input.vesting_conditions,
+      });
+    });
+
+    test('lists every defect of a vesting graph, and stays stable about which one comes first', () => {
+      const condition = (id: string, next_condition_ids: string[], relativeTo?: string): VestingCondition => ({
+        id,
+        quantity: '1',
+        trigger:
+          relativeTo === undefined
+            ? { type: 'VESTING_EVENT' }
+            : {
+                type: 'VESTING_SCHEDULE_RELATIVE',
+                relative_to_condition_id: relativeTo,
+                period: { type: 'DAYS', length: 1, occurrences: 1 },
+              },
+        next_condition_ids,
+      });
+      const conditions = [
+        condition('a', ['missing-1', 'b']),
+        condition('b', ['a'], 'b'),
+        condition('c', ['c'], 'missing-2'),
+        condition('a', []),
+      ];
+
+      const issues = findVestingGraphIssues(conditions);
+
+      expect(issues.map(({ fieldPath, receivedValue }) => [fieldPath, receivedValue])).toEqual([
+        ['vestingTerms.vesting_conditions[3].id', 'a'],
+        ['vestingTerms.vesting_conditions[0].next_condition_ids[0]', 'missing-1'],
+        ['vestingTerms.vesting_conditions[1].trigger.relative_to_condition_id', 'b'],
+        ['vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id', 'missing-2'],
+        ['vestingTerms.vesting_conditions[1].next_condition_ids[0]', 'a'],
+        ['vestingTerms.vesting_conditions[2].next_condition_ids[0]', 'c'],
+      ]);
+      expect(findVestingGraphIssue(conditions)).toEqual(issues[0]);
     });
 
     test('defaults portion.remainder to false when omitted', () => {
@@ -1211,41 +1241,16 @@ describe('VestingTerms drift regression', () => {
       { conditionId: 'service' },
     ],
     [
-      'descendant relative-trigger reference',
+      'relative trigger that waits on its own descendant',
       (conditions: Array<Record<string, unknown>>) => {
         const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
           value: { relative_to_condition_id: string };
         };
         trigger.value.relative_to_condition_id = 'finish';
       },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
+      'vestingTerms.vesting_conditions[2].next_condition_ids[0]',
       'finish',
-      { conditionId: 'service', targetConditionId: 'finish', referenceRelation: 'descendant' },
-    ],
-    [
-      'sibling relative-trigger reference',
-      (conditions: Array<Record<string, unknown>>) => {
-        const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
-          value: { relative_to_condition_id: string };
-        };
-        trigger.value.relative_to_condition_id = 'milestone';
-      },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-      'milestone',
-      { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'sibling' },
-    ],
-    [
-      'unreachable relative-trigger reference',
-      (conditions: Array<Record<string, unknown>>) => {
-        requireDefined(conditions[0], 'condition 0').next_condition_ids = ['service'];
-        const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
-          value: { relative_to_condition_id: string };
-        };
-        trigger.value.relative_to_condition_id = 'milestone';
-      },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-      'milestone',
-      { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'unreachable' },
+      { conditionId: 'service', targetConditionId: 'finish' },
     ],
     [
       'cycle',
