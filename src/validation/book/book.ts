@@ -4,6 +4,7 @@ import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from './records
 import { indexSplits, NO_SPLITS, type ClassSplits } from './splits';
 import { buildTimeline, mayAccrueInterest, type SecurityStep, type SecurityTimeline } from './timeline';
 import { parseUnits, type Units } from './units';
+import { readVestingGraph, type VestingGraph } from './vestingGraph';
 
 /** An event that says it creates a security. */
 export interface SuccessorClaim {
@@ -48,6 +49,8 @@ export interface Book {
    * consolidations, exercises and releases. A conversion makes other shares, so it starts a new lineage.
    */
   readonly lineageOf: (securityId: string) => string;
+  /** The graph of a VestingTerms object, or `undefined` when the book has none with this id. */
+  readonly vestingGraphOf: (termsId: string | undefined) => VestingGraph | undefined;
 }
 
 /** The number of shares an authorization allows, or `undefined` for `UNLIMITED`, `NOT APPLICABLE` and bad values. */
@@ -137,6 +140,15 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     }
   }
 
+  const vestingGraphs = new Map<BookRecord, VestingGraph>();
+  const vestingGraphOf = (termsId: string | undefined): VestingGraph | undefined => {
+    const terms = termsId === undefined ? undefined : find('VESTING_TERMS', termsId);
+    if (terms === undefined) return undefined;
+    const graph = vestingGraphs.get(terms) ?? readVestingGraph(terms);
+    vestingGraphs.set(terms, graph);
+    return graph;
+  };
+
   return {
     allRecords,
     records,
@@ -151,6 +163,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     claims,
     splitsOf,
     lineageOf: (securityId) => lineages.find(securityId),
+    vestingGraphOf,
   };
 }
 

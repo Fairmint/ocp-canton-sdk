@@ -21,7 +21,8 @@ export function checkLifecycle(book: Book, report: Reporter): void {
 /** The rule an event breaks when it is dated before the issuance of its security. Vesting starts commonly are. */
 function earlyEventRule(action: EventAction): OcfBookRuleId | undefined {
   if (action === 'vesting_start') return undefined;
-  if (action === 'vesting_event') return 'vesting_event_before_issuance';
+  // Shares may have vested or been accelerated before the paper for them was made.
+  if (action === 'vesting_event' || action === 'vesting_acceleration') return 'vesting_event_before_issuance';
   // A holder may sign before the issuer does, and the issuance carries the later date.
   if (action === 'acceptance') return 'acceptance_before_issuance';
   return 'event_before_issuance';

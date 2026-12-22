@@ -77,7 +77,10 @@ export const OCF_BOOK_RULES = {
   // Order of events
   event_before_issuance: error('prose', 'An event is dated before the issuance of its security.'),
   acceptance_before_issuance: warning('prose', 'An acceptance is dated before the issuance it accepts.'),
-  vesting_event_before_issuance: warning('prose', 'A vesting event is dated before the issuance of its security.'),
+  vesting_event_before_issuance: warning(
+    'prose',
+    'A vesting event or acceleration is dated before the issuance of its security.'
+  ),
   output_before_event: error('prose', 'A resulting or balance security is dated before the event that creates it.'),
   output_after_event: warning('prose', 'A resulting or balance security is dated after the event that creates it.'),
   release_settlement_before_release: warning('prose', 'A release settles before its own date.'),
@@ -212,6 +215,62 @@ export const OCF_BOOK_RULES = {
   return_without_cancellation: warning('prose', 'Shares return to a pool while their security is still outstanding.'),
   return_before_event: warning('prose', 'Shares return to a pool before the cancellation that sets them free.'),
   return_of_planless_security: warning('prose', 'Shares of a security from no stock plan return to a pool.'),
+
+  // Vesting terms
+  duplicate_vesting_condition: error('prose', 'Two conditions of one vesting terms object share an id.'),
+  missing_vesting_condition: error('prose', 'A vesting condition refers to one that its terms do not have.'),
+  vesting_graph_cycle: error('prose', 'Vesting conditions follow or wait for each other in a circle.'),
+  vesting_amount_invalid: error('accounting', 'A vesting condition vests a negative or undefined part.'),
+  vesting_condition_unreachable: warning('prose', 'A relative vesting condition follows no other condition.'),
+  vesting_relative_to_non_ancestor: warning(
+    'prose',
+    'A vesting condition counts from one that need not have been met before it.'
+  ),
+  several_vesting_start_conditions: warning('prose', 'Vesting terms have more than one start condition.'),
+  vesting_terms_exceed_whole: warning('accounting', 'A path through vesting terms vests more than the whole security.'),
+  vesting_terms_below_whole: warning('accounting', 'No path through vesting terms vests the whole security.'),
+
+  // Vesting records
+  unknown_vesting_condition: error(
+    'prose',
+    "A vesting record names a condition that its security's terms do not have."
+  ),
+  vesting_condition_trigger_mismatch: error(
+    'prose',
+    'A vesting record names a condition with another kind of trigger.'
+  ),
+  vesting_record_without_terms: error('prose', 'A vesting start or event is on a security that has no vesting terms.'),
+  vesting_record_beside_vestings: warning(
+    'prose',
+    'A vesting start or event is on a security that has explicit vestings and no vesting terms.'
+  ),
+  vesting_repeated: warning('prose', 'One vesting condition of a security is recorded as met more than once.'),
+  second_vesting_start: warning('prose', 'The vesting of a security starts on two different conditions.'),
+  vesting_off_path: warning('prose', 'A vesting event does not follow from the conditions met before it.'),
+  vesting_not_started: warning('prose', 'An outstanding security has terms with a start condition but no start.'),
+  vesting_start_after_event: warning('prose', 'The vesting of a security starts after one of its vesting events.'),
+
+  // Vesting amounts
+  vestings_exceed_quantity: error('accounting', 'The vestings of a security add up to more than its quantity.'),
+  vestings_exceed_uncertain: warning(
+    'accounting',
+    'The vestings of stock units or an estimated warrant add up to more than their quantity, which may be a target.'
+  ),
+  vestings_below_quantity: warning('accounting', 'The vestings of a security add up to less than its quantity.'),
+  vestings_rounding: warning('accounting', 'The vestings of a security miss its quantity by less than a share.'),
+  zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero.'),
+  vestings_and_terms_differ: warning(
+    'accounting',
+    'The vestings and the vesting terms of a security vest different totals.'
+  ),
+  vesting_terms_exceed_quantity: warning(
+    'accounting',
+    'The fixed quantities of vesting terms add up to more than the security has.'
+  ),
+  acceleration_exceeds_quantity: error('accounting', 'Accelerations vest more shares than their security has.'),
+  acceleration_exceeds_unvested: warning('accounting', 'An acceleration vests more shares than were still unvested.'),
+  acceleration_on_fully_vested: error('prose', 'An acceleration is on a security that was fully vested when issued.'),
+  exercise_unvested: warning('accounting', 'An exercise or release takes more shares than had vested.'),
 
   // Expiration
   expiration_before_issuance: error('prose', 'A security expires before it is issued.'),

@@ -1,11 +1,14 @@
 import { OCF_BOOK_RULES, validateOcfBook, type OcfBookRuleId, type ValidateOcfBookOptions } from '../../../src';
 import {
+  acceleration,
   authorize,
   condition,
   definitions,
   exerciseTrigger,
   issuer,
+  monthsAfter,
   ON_EVENT,
+  ON_START,
   option,
   optionCancellation,
   optionExercise,
@@ -94,11 +97,43 @@ const capitalization = (fields: Record<string, unknown>) => ({
 const on = (date: string) => ({ date });
 const bob = { stakeholder_id: 'bob' };
 const D = '2021-01-01';
+
+const half = { portion: { numerator: '1', denominator: '2' } };
 const half60 = { date: D, quantity: '60' };
 const half50 = { date: D, quantity: '50' };
 const inClassB = { date: D, stock_class_id: 'b' };
 const eur = (amount: string) => ({ amount, currency: 'EUR' });
+
+/** Vestings of these amounts, the first on 1 January 2020 and one more every year. */
+const vesting = (...amounts: string[]) => ({
+  vestings: amounts.map((amount, index) => ({ date: `${2020 + index}-01-01`, amount })),
+});
 const unvested = { vestings: [{ date: '2025-01-01', amount: '100' }] };
+const halfVested = {
+  vestings: [
+    { date: '2020-06-01', amount: '50' },
+    { date: '2025-01-01', amount: '50' },
+  ],
+};
+const unit = { compensation_type: 'RSU', exercise_price: undefined };
+/** A grant that has started to vest and goes on when an event occurs. */
+const milestoneGrant = () => [
+  vestingTerms('milestone', [condition('start', ON_START, ['launch'], half), condition('launch', ON_EVENT, [], half)]),
+  option('o', { vesting_terms_id: 'milestone' }),
+  vestingStart('v', 'o'),
+];
+/** A grant whose terms fork after the start, on which these conditions are met one after the other. */
+const forkedGrant = (...met: string[]) => [
+  vestingTerms('forked', [
+    condition('start', ON_START, ['left', 'right'], { portion: { numerator: '0', denominator: '1' } }),
+    condition('left', ON_EVENT, ['leaf'], half),
+    condition('right', ON_EVENT, []),
+    condition('leaf', ON_EVENT, [], half),
+  ]),
+  option('o', { vesting_terms_id: 'forked' }),
+  vestingStart('v', 'o'),
+  ...met.map((id, index) => vestingEvent(id, 'o', id, on(`${2021 + index}-01-01`))),
+];
 /** A grant that can be exercised for three months after its holder leaves, and the day that happens. */
 const leaver = (date: string) => [
   option('o', {
@@ -789,6 +824,156 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   return_of_planless_security: book(
     [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')],
     [option('o', { stock_plan_id: undefined }), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')]
+  ),
+
+  duplicate_vesting_condition: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, []), condition('a', ON_EVENT, [])])]
+  ),
+  missing_vesting_condition: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, ['ghost'])])]
+  ),
+  vesting_graph_cycle: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, ['a'], half)])]
+  ),
+  vesting_amount_invalid: book(
+    [vestingTerms('v', [condition('a', ON_START, [], { portion: { numerator: '4', denominator: '4' } })])],
+    [vestingTerms('v', [condition('a', ON_START, [], { portion: { numerator: '4', denominator: '0' } })])]
+  ),
+  vesting_condition_unreachable: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', monthsAfter('a'), [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, []), condition('b', monthsAfter('a'), [])])]
+  ),
+  vesting_relative_to_non_ancestor: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', monthsAfter('a'), [], half)])],
+    [
+      vestingTerms('v', [
+        condition('a', ON_START, ['b', 'c'], half),
+        condition('b', monthsAfter('c'), [], half),
+        condition('c', ON_EVENT, [], half),
+      ]),
+    ]
+  ),
+  several_vesting_start_conditions: book(
+    [vestingTerms('v', [condition('a', ON_START, []), condition('b', ON_EVENT, [])])],
+    [vestingTerms('v', [condition('a', ON_START, []), condition('b', ON_START, [])])]
+  ),
+  vesting_terms_exceed_whole: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [])])]
+  ),
+  vesting_terms_below_whole: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
+    [vestingTerms('v', [condition('a', ON_START, [], half)])]
+  ),
+
+  unknown_vesting_condition: book(
+    [...milestoneGrant(), vestingEvent('e', 'o', 'launch')],
+    [...milestoneGrant(), vestingEvent('e', 'o', 'landing')]
+  ),
+  vesting_condition_trigger_mismatch: book(
+    [...milestoneGrant(), vestingEvent('e', 'o', 'launch')],
+    [...milestoneGrant(), vestingEvent('e', 'o', 'start')]
+  ),
+  vesting_record_without_terms: book(
+    [...milestoneGrant(), vestingEvent('e', 'o', 'launch')],
+    [option('o'), vestingEvent('e', 'o', 'launch')]
+  ),
+  vesting_record_beside_vestings: book(
+    [option('o', { ...unvested, vesting_terms_id: 'terms' }), vestingStart('v', 'o')],
+    [option('o', unvested), vestingStart('v', 'o')]
+  ),
+  vesting_repeated: book(
+    [...milestoneGrant(), vestingEvent('e', 'o', 'launch')],
+    [...milestoneGrant(), vestingEvent('e', 'o', 'launch'), vestingEvent('f', 'o', 'launch', on('2022-01-01'))]
+  ),
+  second_vesting_start: book(
+    [...milestoneGrant()],
+    [
+      vestingTerms('two', [condition('start', ON_START, []), condition('restart', ON_START, [])]),
+      option('o', { vesting_terms_id: 'two' }),
+      vestingStart('v', 'o'),
+      vestingStart('w', 'o', { vesting_condition_id: 'restart', date: D }),
+    ],
+    ['several_vesting_start_conditions']
+  ),
+  vesting_off_path: book(forkedGrant('left', 'leaf'), forkedGrant('right', 'leaf')),
+  vesting_not_started: book(
+    [option('o', { vesting_terms_id: 'terms' }), vestingStart('v', 'o')],
+    [option('o', { vesting_terms_id: 'terms' })]
+  ),
+  vesting_start_after_event: book(
+    [
+      vestingTerms('free', [
+        condition('start', ON_START, [], half),
+        condition('listing', ON_EVENT, ['end'], half),
+        condition('end', ON_EVENT, [], half),
+      ]),
+      option('o', { vesting_terms_id: 'free' }),
+      vestingStart('v', 'o', on(D)),
+      vestingEvent('e', 'o', 'listing'),
+    ],
+    [
+      vestingTerms('free', [
+        condition('start', ON_START, [], half),
+        condition('listing', ON_EVENT, ['end'], half),
+        condition('end', ON_EVENT, [], half),
+      ]),
+      option('o', { vesting_terms_id: 'free' }),
+      vestingStart('v', 'o', on('2021-01-02')),
+      vestingEvent('e', 'o', 'listing'),
+    ]
+  ),
+
+  vestings_exceed_quantity: book([stock('s', vesting('50', '50'))], [stock('s', vesting('50', '51'))]),
+  vestings_exceed_uncertain: book(
+    [option('o', { ...vesting('100'), ...unit })],
+    [option('o', { ...vesting('150'), ...unit })]
+  ),
+  vestings_below_quantity: book([stock('s', vesting('50', '50'))], [stock('s', vesting('50', '49'))]),
+  vestings_rounding: book([stock('s', vesting('33.5', '66.5'))], [stock('s', vesting('33.33', '66.66'))]),
+  zero_vesting_amount: book([stock('s', vesting('50', '50'))], [stock('s', vesting('0', '100'))]),
+  vestings_and_terms_differ: book(
+    [
+      vestingTerms('fixed', [condition('start', ON_START, [], { portion: undefined, quantity: '100' })]),
+      option('o', { ...vesting('100'), vesting_terms_id: 'fixed' }),
+      vestingStart('v', 'o'),
+    ],
+    [
+      vestingTerms('fixed', [condition('start', ON_START, [], { portion: undefined, quantity: '80' })]),
+      option('o', { ...vesting('100'), vesting_terms_id: 'fixed' }),
+      vestingStart('v', 'o'),
+    ]
+  ),
+  vesting_terms_exceed_quantity: book(
+    [
+      vestingTerms('fixed', [condition('start', ON_START, [], { portion: undefined, quantity: '100' })]),
+      option('o', { vesting_terms_id: 'fixed' }),
+      vestingStart('v', 'o'),
+    ],
+    [
+      vestingTerms('fixed', [condition('start', ON_START, [], { portion: undefined, quantity: '101' })]),
+      option('o', { vesting_terms_id: 'fixed' }),
+      vestingStart('v', 'o'),
+    ]
+  ),
+  acceleration_exceeds_quantity: book(
+    [option('o', unvested), acceleration('a', 'o', '100')],
+    [option('o', unvested), acceleration('a', 'o', '101')]
+  ),
+  acceleration_exceeds_unvested: book(
+    [option('o', halfVested), acceleration('a', 'o', '50')],
+    [option('o', halfVested), acceleration('a', 'o', '51')]
+  ),
+  acceleration_on_fully_vested: book(
+    [option('o', unvested), acceleration('a', 'o', '100')],
+    [option('o'), acceleration('a', 'o', '100')]
+  ),
+  exercise_unvested: book(
+    [option('o', halfVested), optionExercise('x', 'o', '50', ['s']), stock('s', half50)],
+    [option('o', halfVested), optionExercise('x', 'o', '51', ['s']), stock('s', { date: D, quantity: '51' })]
   ),
 
   expiration_before_issuance: book(

@@ -19,6 +19,9 @@ import { checkSplits } from './splits';
 import { checkSuccessors } from './successors';
 import { checkSuccessorTerms } from './successorTerms';
 import { checkTriggers } from './triggers';
+import { checkVestingAmounts } from './vestingAmounts';
+import { checkVestingEvents } from './vestingEvents';
+import { checkVestingTerms } from './vestingTerms';
 import { checkWarrants } from './warrants';
 
 /** One family of rules. It reads the book, reports what it finds and changes nothing. */
@@ -43,6 +46,9 @@ export const RULE_GROUPS: readonly RuleGroup[] = [
   checkSplits,
   checkCeilings,
   checkPools,
+  checkVestingTerms,
+  checkVestingEvents,
+  checkVestingAmounts,
   checkExpirations,
   checkShareNumbers,
   checkCurrencies,

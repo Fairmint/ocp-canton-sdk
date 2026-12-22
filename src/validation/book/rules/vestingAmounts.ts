@@ -1,0 +1,185 @@
+import type { Book } from '../book';
+import { objectsOf, textOf, unitsOf } from '../records';
+import type { Reporter } from '../report';
+import { hasFraction } from '../splits';
+import type { SecurityStep, SecurityTimeline } from '../timeline';
+import { absolute, formatUnits, ONE, type Units } from '../units';
+import {
+  accelerationsOf,
+  hasVesting,
+  roundingTolerance,
+  statedVestings,
+  vestedAtMost,
+  type StatedVestings,
+} from '../vesting';
+
+/**
+ * How much vests: explicit vestings against the quantity, accelerations against what is unvested, and exercises against
+ * what has vested. The schedule of vesting terms is not evaluated, so only explicit vestings tell when shares vest.
+ */
+export function checkVestingAmounts(book: Book, report: Reporter): void {
+  for (const security of book.securities.values()) {
+    if (security.family === 'convertible') continue;
+    const vestings = statedVestings(security.issuance);
+    if (vestings !== undefined) checkVestings(security, vestings, book, report);
+    else checkTermsQuantity(security, book, report);
+    checkAccelerations(security, vestings, report);
+    if (vestings?.isReadable === true) checkUnvestedExercises(security, vestings, report);
+  }
+}
+
+/** Whether no more than the quantity can vest. A warrant's may be an estimate, and performance units have a target. */
+function hasFixedQuantity({ family, issuance }: SecurityTimeline): boolean {
+  if (family === 'equity_compensation') return textOf(issuance.data, 'compensation_type') !== 'RSU';
+  const source = textOf(issuance.data, 'quantity_source');
+  return family !== 'warrant' || source === 'INSTRUMENT_FIXED' || source === 'INSTRUMENT_MAX';
+}
+
+function checkVestings(security: SecurityTimeline, vestings: StatedVestings, book: Book, report: Reporter): void {
+  const { issuance: record, securityId, issued } = security;
+  const securityIds = [securityId];
+  const amounts = objectsOf(record.data, 'vestings').map((vesting) => unitsOf(vesting, 'amount'));
+  const indexesOf = (matches: (units: Units) => boolean): number[] =>
+    amounts.flatMap((units, index) => (units !== undefined && matches(units) ? [index] : []));
+  const negative = indexesOf((units) => units < 0n);
+  if (negative.length > 0) {
+    report.add('negative_quantity', {
+      record,
+      message: `${record.subject} has ${negative.length} vesting(s) with a negative amount`,
+      securityIds,
+      details: { field: 'vestings', indexes: negative },
+    });
+  }
+  const zero = indexesOf((units) => units === 0n);
+  if (zero.length > 0) {
+    report.add('zero_vesting_amount', {
+      record,
+      message: `${record.subject} has ${zero.length} vesting(s) with an amount of zero`,
+      securityIds,
+      details: { indexes: zero },
+    });
+  }
+
+  if (!vestings.isReadable || issued === undefined || issued.units < 0n) return;
+  const { total } = vestings;
+  const difference = total - issued.units;
+  const details = { quantity: formatUnits(issued.units), vestings: formatUnits(total) };
+  const message = `The vestings of ${record.subject} add up to ${details.vestings}, but its quantity is ${details.quantity}`;
+  if (absolute(difference) >= ONE) {
+    const exceeds = hasFixedQuantity(security) ? 'vestings_exceed_quantity' : 'vestings_exceed_uncertain';
+    report.add(difference > 0n ? exceeds : 'vestings_below_quantity', { record, message, securityIds, details });
+  } else if (difference !== 0n) {
+    report.add('vestings_rounding', { record, message, securityIds, details });
+  }
+
+  const best = book.vestingGraphOf(textOf(record.data, 'vesting_terms_id'))?.best;
+  const share = best === undefined ? Number.NaN : best.portion * Number(issued.units);
+  if (best === undefined || !Number.isFinite(share)) return;
+  const byTerms = BigInt(Math.round(share)) + best.quantity;
+  if (absolute(byTerms - total) < ONE) return;
+  report.add('vestings_and_terms_differ', {
+    record,
+    message: `The vestings of ${record.subject} add up to ${details.vestings}, but its vesting terms vest ${formatUnits(byTerms)}`,
+    securityIds,
+    details: { ...details, terms: formatUnits(byTerms) },
+  });
+}
+
+function checkTermsQuantity(security: SecurityTimeline, book: Book, report: Reporter): void {
+  const { issuance: record, securityId, issued } = security;
+  const best = book.vestingGraphOf(textOf(record.data, 'vesting_terms_id'))?.best;
+  // A balance keeps the terms of a larger security.
+  if (best === undefined || issued === undefined || book.claims.has(securityId) || !hasFixedQuantity(security)) return;
+  if (best.quantity <= issued.units) return;
+  report.add('vesting_terms_exceed_quantity', {
+    record,
+    message: `The vesting terms of ${record.subject} vest ${formatUnits(best.quantity)} shares, but its quantity is ${formatUnits(issued.units)}`,
+    securityIds: [securityId],
+    details: { quantity: formatUnits(issued.units), terms: formatUnits(best.quantity) },
+  });
+}
+
+/** What the issuance is for on a date: scaled by splits, or as issued when a grant's terms were not adjusted. */
+function quantityOn({ issued, splits, issuedOn }: SecurityTimeline, date: string): Units | undefined {
+  if (issued === undefined || issued.units < 0n || splits.hasUnreadable) return undefined;
+  const scaled = splits.scale(issued.units, splits.countBefore(issuedOn), splits.countThrough(date));
+  return scaled > issued.units ? scaled : issued.units;
+}
+
+const movedUnits = ({ event }: SecurityStep): Units => event.quantity?.units ?? 0n;
+
+function checkAccelerations(security: SecurityTimeline, vestings: StatedVestings | undefined, report: Reporter): void {
+  const { securityId, issuance, issuedOn, splits } = security;
+  const securityIds = [securityId];
+  const accelerations = accelerationsOf(security);
+  const [first] = accelerations;
+  if (first === undefined) return;
+  if (!hasVesting(issuance)) {
+    for (const { event } of accelerations) {
+      report.add('acceleration_on_fully_vested', {
+        record: event.record,
+        message: `${event.record.subject} accelerates ${securityId}, which has no vesting and so was fully vested when issued`,
+        securityIds,
+      });
+    }
+    return;
+  }
+
+  const isCertain = hasFixedQuantity(security);
+  let accelerated = 0n;
+  let sameDay = { date: '', units: 0n };
+  for (const step of accelerations) {
+    const { date, event } = step;
+    const quantity = quantityOn(security, date);
+    if (quantity === undefined) return;
+    const units = movedUnits(step);
+    const tolerance = roundingTolerance(security, quantity, units, vestings?.total ?? 0n);
+    if (sameDay.date !== date) sameDay = { date, units: 0n };
+
+    // Some sources write the vestings as they stand after the acceleration, so those of its own day do not count
+    // against it, and earlier accelerations count once, whether or not the vestings show them.
+    const before = (day: string): Units =>
+      vestings?.isReadable === true ? splits.scaleBetween(vestings.before(day), issuedOn, date) : 0n;
+    const [byVestings, byEvents] = [before(date) + sameDay.units, before(first.date) + accelerated];
+    const vested = byVestings > byEvents ? byVestings : byEvents;
+    const exceeds = accelerated + units > quantity + tolerance;
+    if (exceeds || units > quantity - vested + tolerance) {
+      const unvested = quantity > vested ? quantity - vested : 0n;
+      report.add(exceeds && isCertain ? 'acceleration_exceeds_quantity' : 'acceleration_exceeds_unvested', {
+        record: event.record,
+        message: `${event.record.subject} accelerates ${formatUnits(units)} shares of ${securityId}, but at most ${formatUnits(unvested)} were unvested`,
+        securityIds,
+        details: { quantity: formatUnits(quantity), unvested: formatUnits(unvested), accelerated: formatUnits(units) },
+      });
+    }
+    accelerated += units;
+    sameDay = { date, units: sameDay.units + units };
+  }
+}
+
+function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVestings, report: Reporter): void {
+  const { family, issuance, steps, splits, securityId } = security;
+  if (family !== 'equity_compensation' || issuance.data.early_exercisable === true || splits.hasUnreadable) return;
+  const accelerations = accelerationsOf(security);
+  let taken = 0n;
+  let day = '';
+  for (const step of steps) {
+    const { action, record } = step.event;
+    if ((action !== 'exercise' && action !== 'release') || step.endedBy !== undefined) continue;
+    const units = movedUnits(step);
+    if (units <= 0n) continue;
+    taken = splits.scaleBetween(taken, day, step.date) + units;
+    day = step.date;
+    const scaled = vestedAtMost(security, vestings, accelerations, day);
+    const unscaled = vestings.through(day);
+    const vested = scaled > unscaled ? scaled : unscaled;
+    if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;
+    report.add('exercise_unvested', {
+      record,
+      message: `${record.subject} brings the shares taken from ${securityId} to ${formatUnits(taken)}, but only ${formatUnits(vested)} had vested`,
+      securityIds: [securityId],
+      details: { taken: formatUnits(taken), vested: formatUnits(vested) },
+    });
+    return;
+  }
+}
