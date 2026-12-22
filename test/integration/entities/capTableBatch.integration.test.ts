@@ -1,19 +1,4 @@
-/**
- * Integration tests for CapTableBatch operations.
- *
- * Tests the batch API for atomic cap table updates:
- *
- * - Create multiple entities in a single transaction
- * - Edit existing entities
- * - Delete entities
- * - Mixed operations (create + edit + delete)
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Atomic create, edit, and delete operations through the batch API. */
 
 import { createIntegrationTestSuite } from '../setup';
 import {
@@ -31,24 +16,15 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
-  /**
-   * Test: Create multiple entities in a single batch transaction.
-   *
-   * Note: stockClass creation via batch API is currently blocked due to DAML JSON API v2 numeric encoding issues. The
-   * JSON API expects Numeric fields as objects but receives strings. This is tracked as a known limitation. For now, we
-   * test with stakeholders and documents which don't have numeric fields.
-   */
   test('creates multiple entities in a single batch transaction', async () => {
     const ctx = getContext();
 
-    // First create an issuer to get a CapTable
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create batch with multiple entities (stakeholders and documents - no stockClass due to numeric encoding issue)
     const stakeholder1Data = createTestStakeholderData({
       id: generateTestId('batch-stakeholder-1'),
     });
@@ -72,7 +48,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       .create('document', documentData)
       .execute();
 
-    // Verify entities were created (result contains contract IDs of created entities)
     expect(result.createdCids).toHaveLength(3);
     expect(result.updatedCapTableCid).toBeTruthy();
   });
@@ -80,7 +55,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
   test('edits an existing entity', async () => {
     const ctx = getContext();
 
-    // Create issuer and stakeholder
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -98,7 +72,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       },
     });
 
-    // Edit the stakeholder using batch API
     const updatedStakeholderData = {
       ...stakeholderSetup.stakeholderData,
       name: { legal_name: 'Updated Name' },
@@ -112,14 +85,12 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
 
     const result = await batch.edit('stakeholder', updatedStakeholderData).execute();
 
-    // Verify the edit was successful
     expect(result.editedCids).toHaveLength(1);
   });
 
   test('deletes an entity', async () => {
     const ctx = getContext();
 
-    // Create issuer and document
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -128,7 +99,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
 
     const documentId = generateTestId('delete-document');
 
-    // Create a document using the batch API first
     const createBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: issuerSetup.issuerContractId,
       capTableContractDetails: issuerSetup.capTableContractDetails,
@@ -140,7 +110,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
     expect(createResult.createdCids).toHaveLength(1);
     const newCapTableContractId = createResult.updatedCapTableCid;
 
-    // Get updated CapTable contract details
     const capTableEvents = await ctx.ocp.ledger.getEventsByContractId({
       contractId: newCapTableContractId,
     });
@@ -154,31 +123,19 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
     };
 
-    // Now delete the document
     const deleteBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: newCapTableContractId,
       capTableContractDetails: newCapTableContractDetails,
       actAs: [ctx.issuerParty],
     });
 
-    // Note: The UpdateCapTableResult doesn't include deleted IDs in the current DAML contract
-    // The delete operation is successful if no error is thrown
+    // UpdateCapTableResult does not report deleted IDs: success means no error.
     await deleteBatch.delete('document', documentId).execute();
-
-    // Verify the document is no longer accessible
-    // (This would throw an error if the document still exists)
   });
 
-  /**
-   * Test: Perform mixed operations (create + edit) atomically.
-   *
-   * Note: Uses stockLegendTemplate instead of stockClass due to DAML JSON API v2 numeric encoding issues. StockClass
-   * has numeric fields (initial_shares_authorized, etc.) that fail with the current JSON encoding.
-   */
   test('performs mixed operations (create + edit) atomically', async () => {
     const ctx = getContext();
 
-    // Setup: Create issuer with a stakeholder
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -187,7 +144,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
 
     const existingStakeholderId = generateTestId('existing-stakeholder');
 
-    // Create initial stakeholder
     const setupBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: issuerSetup.issuerContractId,
       capTableContractDetails: issuerSetup.capTableContractDetails,
@@ -212,8 +168,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
     };
 
-    // Now perform mixed operations: create new legend template, edit stakeholder
-    // Note: Using stockLegendTemplate instead of stockClass (stockClass has numeric fields that fail)
     const mixedBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: newCapTableContractId,
       capTableContractDetails: newCapTableContractDetails,
@@ -226,19 +180,11 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       .edit('stakeholder', createTestStakeholderData({ id: existingStakeholderId, name: { legal_name: 'Updated' } }))
       .execute();
 
-    // Verify all operations succeeded
     expect(result.createdCids).toHaveLength(1);
     expect(result.editedCids).toHaveLength(1);
   });
 
-  /**
-   * Test: Create stock plan via batch API.
-   *
-   * Stock plans are used to manage equity compensation programs like option pools, RSU pools, etc.
-   *
-   * DAML validates that every id in stock_class_ids resolves to an existing StockClass, so a real stock class is
-   * created first.
-   */
+  // DAML requires every stock_class_ids entry to resolve to an existing StockClass, so one is created first.
   test('creates stock plan entity', async () => {
     const ctx = getContext();
 
@@ -279,11 +225,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create vesting terms via batch API.
-   *
-   * Vesting terms define how securities vest over time.
-   */
   test('creates vesting terms entity', async () => {
     const ctx = getContext();
 
@@ -310,11 +251,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Empty batch throws error.
-   *
-   * Attempting to execute an empty batch should fail with a clear error message.
-   */
   test('throws error when executing empty batch', async () => {
     const ctx = getContext();
 
@@ -330,15 +266,9 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       actAs: [ctx.issuerParty],
     });
 
-    // Should throw when executing empty batch
     await expect(batch.execute()).rejects.toThrow('Cannot build empty batch');
   });
 
-  /**
-   * Test: Batch with missing required field throws error.
-   *
-   * Creating an entity with a missing required field should result in an error.
-   */
   test('throws error when creating stakeholder without id', async () => {
     const ctx = getContext();
 
@@ -354,24 +284,16 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       actAs: [ctx.issuerParty],
     });
 
-    // Create stakeholder data without an id
     const invalidStakeholderData = {
-      id: '', // Empty ID should fail validation
+      id: '',
       name: { legal_name: 'Test' },
       stakeholder_type: 'INDIVIDUAL' as const,
       object_type: 'STAKEHOLDER' as const,
     };
 
-    // Should throw during create() due to validation (validation happens synchronously)
-    // The error message now uses structured error format with field path
     expect(() => batch.create('stakeholder', invalidStakeholderData)).toThrow("'stakeholder.id'");
   });
 
-  /**
-   * Test: Large batch with many entities.
-   *
-   * Tests that the batch API can handle a larger number of entities in a single transaction.
-   */
   test('handles batch with many entities', async () => {
     const ctx = getContext();
 
@@ -387,7 +309,6 @@ createIntegrationTestSuite('CapTableBatch operations', (getContext) => {
       actAs: [ctx.issuerParty],
     });
 
-    // Add 10 stakeholders to the batch
     for (let i = 0; i < 10; i++) {
       batch.create(
         'stakeholder',

@@ -1,6 +1,5 @@
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 
-/** OCF object types covered by the legacy template-metadata registry. */
 export type OcfMetadataObjectType =
   | 'STOCK_CLASS'
   | 'STAKEHOLDER'
@@ -21,15 +20,12 @@ export type OcfMetadataObjectType =
   | 'TX_EQUITY_COMPENSATION_ISSUANCE'
   | 'TX_EQUITY_COMPENSATION_EXERCISE';
 
-/** Metadata about each OCF object type including template IDs and data paths */
 interface OcfTypeMetadata {
-  /** DAML template ID */
   templateId: string;
-  /** Path to extract the OCF ID from a created contract's arguments */
+  /** Path to the OCF ID in a created contract's arguments */
   ocfIdPath: readonly [dataFieldName: string, ...remainingPath: string[]];
 }
 
-/** Central registry of OCF type metadata Maps each OCF object type to its DAML template ID and OCF ID extraction path */
 export const OCF_METADATA: Record<OcfMetadataObjectType, OcfTypeMetadata> = {
   STOCK_CLASS: {
     templateId: Fairmint.OpenCapTable.OCF.StockClass.StockClass.templateId,
@@ -106,17 +102,14 @@ export const OCF_METADATA: Record<OcfMetadataObjectType, OcfTypeMetadata> = {
   },
 };
 
-/** Get metadata for a specific OCF object type */
 export function getOcfMetadata(type: OcfMetadataObjectType): OcfTypeMetadata {
   return OCF_METADATA[type];
 }
 
-/** Get all supported OCF object types */
 export function getAllOcfTypes(): OcfMetadataObjectType[] {
   return Object.keys(OCF_METADATA) as OcfMetadataObjectType[];
 }
 
-/** Check if a given string is a valid OCF object type */
 export function isValidOcfType(type: string): type is OcfMetadataObjectType {
   return type in OCF_METADATA;
 }

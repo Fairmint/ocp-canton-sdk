@@ -1,13 +1,3 @@
-/**
- * Unit tests for Transfer Type converters.
- *
- * Tests OCF→DAML conversions for:
- * - StockTransfer
- * - ConvertibleTransfer
- * - EquityCompensationTransfer
- * - WarrantTransfer
- */
-
 import { OcpValidationError } from '../../src/errors';
 import { convertToDaml } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import type {
@@ -42,8 +32,7 @@ describe('Transfer Type Converters', () => {
         expect(result.balance_security_id).toBe('balance-001');
         expect(result.consideration_text).toBe('Transfer consideration');
         expect(result.comments).toEqual(['Comment 1']);
-        // Date is converted to DAML time format
-        expect(result.date).toContain('2025-08-05');
+        expect(result.date).toBe('2025-08-05T00:00:00.000Z');
       });
 
       it('converts stock transfer with minimal fields', () => {
@@ -73,7 +62,7 @@ describe('Transfer Type Converters', () => {
           date: '2025-08-05',
           security_id: 'sec-001',
           quantity: '1000',
-          resulting_security_ids: [], // Empty array should throw
+          resulting_security_ids: [],
         };
 
         expect(() => convertToDaml('stockTransfer', input)).toThrow(OcpValidationError);
@@ -155,7 +144,7 @@ describe('Transfer Type Converters', () => {
           date: '2025-08-10',
           security_id: 'conv-sec-001',
           amount: { amount: '50000', currency: 'USD' },
-          resulting_security_ids: [], // Empty array should throw
+          resulting_security_ids: [],
         };
 
         expect(() => convertToDaml('convertibleTransfer', input)).toThrow(OcpValidationError);
@@ -237,7 +226,7 @@ describe('Transfer Type Converters', () => {
           date: '2025-08-15',
           security_id: 'eq-sec-001',
           quantity: '10000',
-          resulting_security_ids: [], // Empty array should throw
+          resulting_security_ids: [],
         };
 
         expect(() => convertToDaml('equityCompensationTransfer', input)).toThrow(OcpValidationError);
@@ -319,7 +308,7 @@ describe('Transfer Type Converters', () => {
           date: '2025-08-20',
           security_id: 'warrant-sec-001',
           quantity: '2500',
-          resulting_security_ids: [], // Empty array should throw
+          resulting_security_ids: [],
         };
 
         expect(() => convertToDaml('warrantTransfer', input)).toThrow(OcpValidationError);
@@ -335,7 +324,7 @@ describe('Transfer Type Converters', () => {
   });
 
   describe('Numeric quantity handling', () => {
-    it('handles string quantity', () => {
+    it('preserves a decimal quantity', () => {
       const input: OcfStockTransfer = {
         object_type: 'TX_STOCK_TRANSFER',
         id: 'st-num-1',
@@ -348,41 +337,10 @@ describe('Transfer Type Converters', () => {
       const result = convertToDaml('stockTransfer', input);
       expect(result.quantity).toBe('1000.5');
     });
-
-    it('handles string quantity', () => {
-      const input: OcfStockTransfer = {
-        object_type: 'TX_STOCK_TRANSFER',
-        id: 'st-num-2',
-        date: '2025-08-05',
-        security_id: 'sec-001',
-        quantity: '1000',
-        resulting_security_ids: ['result-001'],
-      };
-
-      const result = convertToDaml('stockTransfer', input);
-      expect(result.quantity).toBe('1000');
-    });
-  });
-
-  describe('Date conversion', () => {
-    it('converts date string to DAML time format', () => {
-      const input: OcfStockTransfer = {
-        object_type: 'TX_STOCK_TRANSFER',
-        id: 'st-date-1',
-        date: '2025-08-05',
-        security_id: 'sec-001',
-        quantity: '1000',
-        resulting_security_ids: ['result-001'],
-      };
-
-      const result = convertToDaml('stockTransfer', input);
-      expect(result.date).toContain('2025-08-05');
-      expect(result.date).toContain('T');
-    });
   });
 
   describe('Comments handling', () => {
-    it('filters empty comments array', () => {
+    it('keeps an empty comments array', () => {
       const input: OcfStockTransfer = {
         object_type: 'TX_STOCK_TRANSFER',
         id: 'st-comments-1',
@@ -395,21 +353,6 @@ describe('Transfer Type Converters', () => {
 
       const result = convertToDaml('stockTransfer', input);
       expect(result.comments).toEqual([]);
-    });
-
-    it('preserves non-empty comments', () => {
-      const input: OcfStockTransfer = {
-        object_type: 'TX_STOCK_TRANSFER',
-        id: 'st-comments-2',
-        date: '2025-08-05',
-        security_id: 'sec-001',
-        quantity: '1000',
-        resulting_security_ids: ['result-001'],
-        comments: ['Comment 1', 'Comment 2'],
-      };
-
-      const result = convertToDaml('stockTransfer', input);
-      expect(result.comments).toEqual(['Comment 1', 'Comment 2']);
     });
   });
 });

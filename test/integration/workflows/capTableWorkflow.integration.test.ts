@@ -1,18 +1,4 @@
-/**
- * Integration tests for comprehensive cap table workflows.
- *
- * These tests demonstrate realistic cap table scenarios using the batch API, including:
- *
- * - Setting up a complete cap table (issuer → stakeholders → stock classes → stock plan → issuances)
- * - Testing complex entity relationships
- * - Validating OCF compliance for all created entities
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Multi-step cap table scenarios through the batch API. */
 
 import { requireDefined, requireFirst } from '../../../src/utils/requireDefined';
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
@@ -28,34 +14,14 @@ import {
   setupTestIssuer,
 } from '../utils';
 
-/**
- * Extract the contract ID string from an OcfContractId.
- *
- * OcfContractId is a tagged union where each variant has a `value` property containing the actual ContractId.
- */
 function extractContractIdString(cid: { value: unknown }): string {
-  // OcfContractId is a tagged union like { tag: "CidStakeholder", value: ContractId<Stakeholder> }
-  // ContractId<T> is just a string in the JSON representation
   return cid.value as string;
 }
 
 createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
-  /**
-   * Test: Complete founding scenario.
-   *
-   * This test simulates a typical company founding workflow:
-   *
-   * 1. Create issuer (CapTable) - done in setup
-   * 2. Create founders (stakeholders)
-   * 3. Create stock legend template
-   * 4. Create vesting terms
-   *
-   * This demonstrates batching multiple entity types together.
-   */
   test('creates founding entities in batches', async () => {
     const ctx = getContext();
 
-    // Step 1: Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -67,7 +33,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       },
     });
 
-    // Step 2: Create founders and legend template in a single batch
     const founder1Data = createTestStakeholderData({
       id: generateTestId('founder-1'),
       name: { legal_name: 'Alice Founder', first_name: 'Alice', last_name: 'Founder' },
@@ -103,7 +68,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     expect(result1.createdCids).toHaveLength(3);
     expect(result1.updatedCapTableCid).toBeTruthy();
 
-    // Step 3: Create vesting terms using the new CapTable
     const newCapTableContractDetails = await getCapTableDetails(
       ctx.ocp,
       result1.updatedCapTableCid,
@@ -125,7 +89,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
 
     expect(result2.createdCids).toHaveLength(1);
 
-    // Verify all stakeholders can be read back as valid OCF
     const founder1Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: extractContractIdString(requireDefined(result1.createdCids[0], 'first founder contract')),
     });
@@ -139,11 +102,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     await validateOcfObject(founder2Ocf.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Add multiple stakeholders and documents atomically.
-   *
-   * Demonstrates creating a mixed batch of different entity types.
-   */
   test('creates mixed entity types in single batch', async () => {
     const ctx = getContext();
 
@@ -153,7 +111,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create stakeholders, documents, and legend template in one batch
     const employeeData = createTestStakeholderData({
       id: generateTestId('employee'),
       stakeholder_type: 'INDIVIDUAL',
@@ -177,12 +134,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     expect(result.createdCids).toHaveLength(2);
   });
 
-  /**
-   * Test: Sequential batch operations maintain state correctly.
-   *
-   * Demonstrates a sequence of batch operations where each subsequent batch uses the updated CapTable from the previous
-   * batch.
-   */
   test('sequential batches maintain cap table state', async () => {
     const ctx = getContext();
 
@@ -196,7 +147,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     let currentCapTableDetails = issuerSetup.capTableContractDetails;
     const createdStakeholderIds: string[] = [];
 
-    // Create 5 stakeholders in separate batches to test state management
     for (let i = 1; i <= 5; i++) {
       const stakeholderData = createTestStakeholderData({
         id: generateTestId(`seq-stakeholder-${i}`),
@@ -216,7 +166,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
         extractContractIdString(requireFirst(result.createdCids, 'created sequential stakeholder contract'))
       );
 
-      // Update for next iteration
       currentCapTableCid = result.updatedCapTableCid;
       currentCapTableDetails = await getCapTableDetails(
         ctx.ocp,
@@ -225,7 +174,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       );
     }
 
-    // Verify all stakeholders exist and are readable
     for (const [i, contractId] of createdStakeholderIds.entries()) {
       const ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
         contractId,
@@ -234,13 +182,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     }
   });
 
-  /**
-   * Test: Create valuation for a stock class.
-   *
-   * Demonstrates creating a 409A valuation which is required for equity compensation pricing.
-   *
-   * Creates a real stock security first so the valuation references an existing stock class.
-   */
   test('creates valuation entity', async () => {
     const ctx = getContext();
 
@@ -250,7 +191,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create a real stock class first; DAML validates stock_class_id references.
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -282,11 +222,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create vesting terms entity.
-   *
-   * Vesting terms define how equity vests over time and are referenced by equity compensation issuances.
-   */
   test('creates vesting terms with complex conditions', async () => {
     const ctx = getContext();
 
@@ -296,7 +231,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create vesting terms with a 4-year schedule with 1-year cliff
     const vestingTermsData = createTestVestingTermsData({
       id: generateTestId('vesting'),
       name: '4-Year with 1-Year Cliff',
@@ -314,11 +248,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     expect(result.createdCids).toHaveLength(1);
   });
 
-  /**
-   * Test: Edit and delete operations in a single batch.
-   *
-   * Demonstrates combining edit and delete operations atomically.
-   */
   test('performs edit and delete in single batch', async () => {
     const ctx = getContext();
 
@@ -328,7 +257,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // First, create two entities
     const stakeholder1Id = generateTestId('edit-stakeholder');
     const stakeholder2Id = generateTestId('delete-stakeholder');
 
@@ -357,14 +285,12 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
 
     expect(createResult.createdCids).toHaveLength(2);
 
-    // Get updated CapTable details
     const newCapTableDetails = await getCapTableDetails(
       ctx.ocp,
       createResult.updatedCapTableCid,
       issuerSetup.capTableContractDetails.synchronizerId
     );
 
-    // Now edit one and delete the other in a single batch
     const editDeleteBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: createResult.updatedCapTableCid,
       capTableContractDetails: newCapTableDetails,
@@ -383,10 +309,8 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       .execute();
 
     expect(editDeleteResult.editedCids).toHaveLength(1);
-    // Note: deletedCids is not currently returned by the DAML contract
 
-    // Verify the edit worked - use editDeleteResult.editedCids[0] since DAML archives the original
-    // contract and creates a new one with a new contract ID after an edit
+    // An edit archives the original contract, so read the new contract ID.
     const editedOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: extractContractIdString(requireFirst(editDeleteResult.editedCids, 'edited stakeholder contract')),
     });

@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for StakeholderStatusChangeEvent entities.
- */
-
 import type { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfStakeholderStatusChangeEvent } from '../../../types';
 import { damlStakeholderStatusToNative } from '../../../utils/enumConversions';
@@ -14,20 +10,9 @@ import {
 } from '../../../utils/generatedDamlValidation';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML StakeholderStatusChangeEvent data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export type DamlStakeholderStatusChangeData =
   Fairmint.OpenCapTable.OCF.StakeholderStatusChangeEvent.StakeholderStatusChangeEventOcfData;
 
-/**
- * Convert DAML StakeholderStatusChangeEvent data to native OCF format.
- *
- * @param d - The DAML stakeholder status change event data object
- * @returns The native OCF StakeholderStatusChangeEvent object
- * @throws OcpParseError if the status is unknown
- */
 export function damlStakeholderStatusChangeEventToNative(
   d: DamlStakeholderStatusChangeData,
   source = 'stakeholderStatusChangeEvent'

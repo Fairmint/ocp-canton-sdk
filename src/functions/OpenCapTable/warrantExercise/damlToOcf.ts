@@ -1,18 +1,7 @@
-/**
- * DAML to OCF converters for WarrantExercise entities.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { OcfWarrantExercise } from '../../../types';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 
-/**
- * Convert DAML WarrantExercise data to native OCF format.
- * Used by both getWarrantExerciseAsOcf and the damlToOcf dispatcher.
- *
- * @param d - The DAML warrant exercise data object (untyped for flexibility)
- * @returns The native OCF WarrantExercise object
- */
 export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarrantExercise {
   const quantity =
     d.quantity === undefined || d.quantity === null
@@ -28,7 +17,6 @@ export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarr
     });
   }
 
-  // Validate resulting_security_ids
   if (!Array.isArray(d.resulting_security_ids) || d.resulting_security_ids.length === 0) {
     throw new OcpValidationError('warrantExercise.resulting_security_ids', 'Required field must be a non-empty array', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -36,7 +24,6 @@ export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarr
     });
   }
 
-  // Validate trigger_id
   if (!d.trigger_id || typeof d.trigger_id !== 'string') {
     throw new OcpValidationError('warrantExercise.trigger_id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,

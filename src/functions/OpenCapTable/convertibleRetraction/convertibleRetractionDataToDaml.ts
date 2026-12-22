@@ -1,18 +1,7 @@
-/**
- * OCF to DAML converter for ConvertibleRetraction entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfConvertibleRetraction } from '../../../types';
 import { cleanComments, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Convert native OCF ConvertibleRetraction data to DAML format.
- *
- * @param d - The native OCF convertible retraction data object
- * @returns The DAML-formatted convertible retraction data
- * @throws OcpValidationError if required fields are missing
- */
 export function convertibleRetractionDataToDaml(d: OcfConvertibleRetraction): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('convertibleRetraction.id', 'Required field is missing or empty', {

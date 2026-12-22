@@ -1,23 +1,3 @@
-/**
- * Centralized enum conversion utilities for OCF to DAML transformations.
- *
- * This module provides bidirectional converters between native OCF enum values
- * and their DAML equivalents. All enum converters follow the pattern:
- * - `*ToDaml()` - Native OCF → DAML
- * - `daml*ToNative()` - DAML → Native OCF
- *
- * @example
- *   ```typescript
- *   import { emailTypeToDaml, damlEmailTypeToNative } from '../utils/enumConversions';
- *
- *   // Native → DAML
- *   const damlEmailType = emailTypeToDaml('BUSINESS'); // 'OcfEmailTypeBusiness'
- *
- *   // DAML → Native
- *   const nativeEmailType = damlEmailTypeToNative('OcfEmailTypeBusiness'); // 'BUSINESS'
- *   ```
- */
-
 import { OcpErrorCodes, OcpParseError } from '../errors';
 import type {
   EmailType,
@@ -34,15 +14,6 @@ type DamlEmailType = 'OcfEmailTypeBusiness' | 'OcfEmailTypePersonal' | 'OcfEmail
 type DamlPhoneType = 'OcfPhoneHome' | 'OcfPhoneMobile' | 'OcfPhoneBusiness' | 'OcfPhoneOther';
 type DamlStakeholderType = 'OcfStakeholderTypeIndividual' | 'OcfStakeholderTypeInstitution';
 
-// ===== Email Type Conversions =====
-
-/**
- * Convert native OCF EmailType to DAML OcfEmailType.
- *
- * @param emailType - Native email type ('PERSONAL' | 'BUSINESS' | 'OTHER')
- * @returns DAML email type enum value
- * @throws Error if emailType is not a valid value
- */
 export function emailTypeToDaml(emailType: EmailType): DamlEmailType {
   switch (emailType) {
     case 'PERSONAL':
@@ -61,13 +32,6 @@ export function emailTypeToDaml(emailType: EmailType): DamlEmailType {
   }
 }
 
-/**
- * Convert DAML OcfEmailType to native OCF EmailType.
- *
- * @param damlType - DAML email type enum value
- * @returns Native email type
- * @throws Error if damlType is not a valid value
- */
 export function damlEmailTypeToNative(damlType: DamlEmailType): EmailType {
   switch (damlType) {
     case 'OcfEmailTypePersonal':
@@ -86,15 +50,6 @@ export function damlEmailTypeToNative(damlType: DamlEmailType): EmailType {
   }
 }
 
-// ===== Phone Type Conversions =====
-
-/**
- * Convert native OCF PhoneType to DAML OcfPhoneType.
- *
- * @param phoneType - Native phone type ('HOME' | 'MOBILE' | 'BUSINESS' | 'OTHER')
- * @returns DAML phone type enum value
- * @throws Error if phoneType is not a valid value
- */
 export function phoneTypeToDaml(phoneType: PhoneType): DamlPhoneType {
   switch (phoneType) {
     case 'HOME':
@@ -115,13 +70,6 @@ export function phoneTypeToDaml(phoneType: PhoneType): DamlPhoneType {
   }
 }
 
-/**
- * Convert DAML OcfPhoneType to native OCF PhoneType.
- *
- * @param damlType - DAML phone type enum value
- * @returns Native phone type
- * @throws Error if damlType is not a valid value
- */
 export function damlPhoneTypeToNative(damlType: DamlPhoneType): PhoneType {
   switch (damlType) {
     case 'OcfPhoneHome':
@@ -142,15 +90,6 @@ export function damlPhoneTypeToNative(damlType: DamlPhoneType): PhoneType {
   }
 }
 
-// ===== Stakeholder Type Conversions =====
-
-/**
- * Convert native OCF StakeholderType to DAML OcfStakeholderType.
- *
- * @param stakeholderType - Native stakeholder type ('INDIVIDUAL' | 'INSTITUTION')
- * @returns DAML stakeholder type enum value
- * @throws Error if stakeholderType is not a valid value
- */
 export function stakeholderTypeToDaml(stakeholderType: StakeholderType): DamlStakeholderType {
   switch (stakeholderType) {
     case 'INDIVIDUAL':
@@ -167,13 +106,6 @@ export function stakeholderTypeToDaml(stakeholderType: StakeholderType): DamlSta
   }
 }
 
-/**
- * Convert DAML OcfStakeholderType to native OCF StakeholderType.
- *
- * @param damlType - DAML stakeholder type enum value
- * @returns Native stakeholder type
- * @throws Error if damlType is not a valid value
- */
 export function damlStakeholderTypeToNative(damlType: DamlStakeholderType): StakeholderType {
   switch (damlType) {
     case 'OcfStakeholderTypeIndividual':
@@ -190,15 +122,6 @@ export function damlStakeholderTypeToNative(damlType: DamlStakeholderType): Stak
   }
 }
 
-// ===== Stock Class Type Conversions =====
-
-/**
- * Convert native OCF StockClassType to DAML stock class type.
- *
- * @param stockClassType - Native stock class type ('COMMON' | 'PREFERRED')
- * @returns DAML stock class type string literal
- * @throws Error if stockClassType is not a valid value
- */
 export function stockClassTypeToDaml(
   stockClassType: StockClassType
 ): 'OcfStockClassTypePreferred' | 'OcfStockClassTypeCommon' {
@@ -217,13 +140,6 @@ export function stockClassTypeToDaml(
   }
 }
 
-/**
- * Convert DAML stock class type to native OCF StockClassType.
- *
- * @param damlType - DAML stock class type string
- * @returns Native stock class type
- * @throws Error if damlType is not a valid value
- */
 export function damlStockClassTypeToNative(damlType: string): StockClassType {
   switch (damlType) {
     case 'OcfStockClassTypePreferred':
@@ -238,11 +154,6 @@ export function damlStockClassTypeToNative(damlType: string): StockClassType {
   }
 }
 
-// ===== Stakeholder Relationship Type Conversions =====
-
-/**
- * DAML stakeholder relationship type enum values.
- */
 export type DamlStakeholderRelationshipType =
   | 'OcfRelAdvisor'
   | 'OcfRelBoardMember'
@@ -258,13 +169,7 @@ export type DamlStakeholderRelationshipType =
   | 'OcfRelOfficer'
   | 'OcfRelOther';
 
-/**
- * Exhaustive canonical relationship mapping shared by validation and encoding.
- *
- * `satisfies Record<...>` makes adding a public relationship value a compile-time
- * error here until its DAML representation is defined, preventing validator and
- * converter support from drifting apart.
- */
+/** Single source for relationship validation and encoding; `satisfies` forces every OCF value to have a DAML tag. */
 export const STAKEHOLDER_RELATIONSHIP_TYPE_TO_DAML = {
   ADVISOR: 'OcfRelAdvisor',
   BOARD_MEMBER: 'OcfRelBoardMember',
@@ -281,25 +186,16 @@ export const STAKEHOLDER_RELATIONSHIP_TYPE_TO_DAML = {
   OTHER: 'OcfRelOther',
 } as const satisfies Record<StakeholderRelationshipType, DamlStakeholderRelationshipType>;
 
-/** All canonical native relationship values, derived from the exhaustive mapping. */
 export const STAKEHOLDER_RELATIONSHIP_TYPES = Object.freeze(
   Object.keys(STAKEHOLDER_RELATIONSHIP_TYPE_TO_DAML) as StakeholderRelationshipType[]
 );
 
 const STAKEHOLDER_RELATIONSHIP_TYPE_SET: ReadonlySet<string> = new Set(STAKEHOLDER_RELATIONSHIP_TYPES);
 
-/** Runtime guard backed by the same exhaustive relationship source used for DAML encoding. */
 export function isStakeholderRelationshipType(value: unknown): value is StakeholderRelationshipType {
   return typeof value === 'string' && STAKEHOLDER_RELATIONSHIP_TYPE_SET.has(value);
 }
 
-/**
- * Convert a native OCF stakeholder relationship type to DAML enum.
- *
- * @param relationship - Native relationship type
- * @returns DAML stakeholder relationship type enum value
- * @throws Error if relationship is not a valid value
- */
 export function stakeholderRelationshipTypeToDaml(
   relationship: StakeholderRelationshipType
 ): DamlStakeholderRelationshipType {
@@ -313,12 +209,6 @@ export function stakeholderRelationshipTypeToDaml(
   });
 }
 
-/**
- * Convert a DAML stakeholder relationship type to native OCF string.
- *
- * @param damlType - DAML stakeholder relationship type enum value
- * @returns Native relationship string
- */
 export function damlStakeholderRelationshipToNative(
   damlType: DamlStakeholderRelationshipType
 ): StakeholderRelationshipType {
@@ -350,7 +240,6 @@ export function damlStakeholderRelationshipToNative(
     case 'OcfRelOther':
       return 'OTHER';
     default: {
-      // Exhaustive check - should never reach here
       const exhaustiveCheck: never = damlType;
       throw new OcpParseError(`Unknown DAML stakeholder relationship type: ${exhaustiveCheck as string}`, {
         source: 'damlStakeholderRelationshipType',
@@ -360,11 +249,6 @@ export function damlStakeholderRelationshipToNative(
   }
 }
 
-// ===== Stakeholder Status Conversions =====
-
-/**
- * DAML stakeholder status type.
- */
 export type DamlStakeholderStatus =
   | 'OcfStakeholderStatusActive'
   | 'OcfStakeholderStatusLeaveOfAbsence'
@@ -376,13 +260,6 @@ export type DamlStakeholderStatus =
   | 'OcfStakeholderStatusTerminationInvoluntaryDisability'
   | 'OcfStakeholderStatusTerminationInvoluntaryWithCause';
 
-/**
- * Convert a native OCF stakeholder status to DAML enum.
- *
- * @param status - Native stakeholder status
- * @returns DAML stakeholder status enum value
- * @throws Error if status is not a valid value
- */
 export function stakeholderStatusToDaml(status: StakeholderStatus): DamlStakeholderStatus {
   switch (status) {
     case 'ACTIVE':
@@ -413,13 +290,6 @@ export function stakeholderStatusToDaml(status: StakeholderStatus): DamlStakehol
   }
 }
 
-/**
- * Convert a DAML stakeholder status to native OCF string.
- *
- * @param damlStatus - DAML stakeholder status enum value
- * @returns Native status string
- * @throws OcpParseError if damlStatus is not a valid value
- */
 export function damlStakeholderStatusToNative(
   damlStatus: DamlStakeholderStatus,
   source = 'damlStakeholderStatus'

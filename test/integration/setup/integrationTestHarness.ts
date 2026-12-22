@@ -1,18 +1,3 @@
-/**
- * Shared test harness for integration tests.
- *
- * This module provides a comprehensive setup for all integration tests, including:
- *
- * - DAML contract deployment (uploads DAR files to LocalNet)
- * - OcpFactory contract creation (the entry point for all OCP operations)
- * - Party discovery
- * - FeaturedAppRight contract detection
- * - Issuer authorization
- *
- * The harness ensures tests run against a fully configured environment with all necessary contracts deployed and
- * factory created. Use createIntegrationTestSuite() to wrap your test describe block.
- */
-
 import { buildIntegrationTestClientConfig } from '@fairmint/canton-dev-tools/testing';
 import type { DisclosedContract } from '@fairmint/canton-node-sdk';
 import { OcpClient } from '../../../src/OcpClient';
@@ -20,23 +5,15 @@ import { requireFirst } from '../../../src/utils/requireDefined';
 import { createLedgerAndValidatorClients } from '../../utils/cantonNodeSdkCompat';
 import { createFeaturedAppRight, deployAndCreateFactory, type DeploymentResult } from './contractDeployment';
 
-/** Shared context available to all integration tests. */
 export interface IntegrationTestContext {
-  /** The OCP client instance for interacting with Canton. */
   ocp: OcpClient;
-  /** The party ID to use as the issuer in tests. */
   issuerParty: string;
-  /** The system operator party (owns the OcpFactory). */
   systemOperatorParty: string;
-  /** The FeaturedAppRight disclosed contract, required for most operations. */
   featuredAppRight: DisclosedContract;
-  /** The OcpFactory contract ID. */
   ocpFactoryContractId: string;
-  /** Deployment result with package IDs and factory info. */
   deployment: DeploymentResult;
 }
 
-/** Internal state managed by the harness. */
 interface HarnessState {
   ocp: OcpClient | null;
   issuerParty: string | null;
@@ -49,8 +26,7 @@ interface HarnessState {
   initError: Error | null;
 }
 
-// Use global object to persist state across Jest's module isolation
-// This ensures the harness only initializes once even when running multiple test suites
+// Held on the global object because Jest isolates modules per suite: the harness must initialize only once.
 declare global {
   var __integrationTestHarnessState: HarnessState | undefined;
 }
@@ -67,21 +43,8 @@ const state: HarnessState = global.__integrationTestHarnessState ?? {
   initError: null,
 };
 
-// Store reference in global for persistence across module reloads
 global.__integrationTestHarnessState = state;
 
-/**
- * Initialize the test harness. Called once before all tests.
- *
- * This performs the full setup:
- *
- * 1. Creates OCP client
- * 2. Discovers parties
- * 3. Gets DSO party ID from Validator API
- * 4. Creates FeaturedAppRight for the system operator (self-grant on DevNet)
- * 5. Deploys DAML contracts (if needed)
- * 6. Creates OcpFactory contract (if needed)
- */
 async function initializeHarness(): Promise<void> {
   if (state.initialized) {
     if (state.initError) throw state.initError;
@@ -99,12 +62,8 @@ async function initializeHarness(): Promise<void> {
       validator: validatorClient,
     });
 
-    // Discover the party we're authenticated as from the ledger
-    // In cn-quickstart LocalNet with OAuth2, we're authenticated as the app_provider party
     console.log('👥 Discovering authenticated party...');
 
-    // Use listParties to find which parties we have access to
-    // The first party returned should be the one we're authenticated as
     const partiesResponse = await state.ocp.ledger.listParties({});
     const partyDetails = (partiesResponse as { partyDetails?: typeof partiesResponse.partyDetails }).partyDetails ?? [];
 
@@ -112,7 +71,7 @@ async function initializeHarness(): Promise<void> {
       throw new Error('No parties found. Make sure cn-quickstart is running and parties are allocated.');
     }
 
-    // Find the app_provider party (what we're authenticated as in cn-quickstart)
+    // On cn-quickstart LocalNet the authenticated party is app_provider.
     const appProviderParty = partyDetails.find(
       (p) => p.party.toLowerCase().includes('app_provider') || p.party.toLowerCase().includes('provider')
     );
@@ -121,24 +80,19 @@ async function initializeHarness(): Promise<void> {
     console.log(`   Available parties: ${partyDetails.map((p) => p.party.split('::')[0]).join(', ')}`);
     console.log(`   Using party: ${authenticatedParty}`);
 
-    // In LocalNet, we use the same party for both issuer and system operator
-    // because we can only act as the party we're authenticated as
+    // Issuer and system operator are the same party: we can only act as the authenticated one.
     state.issuerParty = authenticatedParty;
     state.systemOperatorParty = authenticatedParty;
 
-    // Set the party ID on the client for operations that need it
-    // (e.g., getEventsByContractId uses partyId for visibility filtering)
+    // getEventsByContractId uses the client's party ID for visibility filtering.
     state.ocp.ledger.setPartyId(authenticatedParty);
 
-    // In shared-secret mode, we need to ensure the ledger-api-user has CanActAs rights
-    // for the app_provider party. This is done automatically in OAuth2 mode but not
-    // in shared-secret mode where we use ParticipantAdmin privileges.
+    // Shared-secret mode does not grant the ledger-api-user CanActAs for the app_provider party; OAuth2 mode does.
     const authMode = process.env.OCP_TEST_AUTH_MODE;
     if (authMode === 'shared-secret') {
       console.log('🔑 Ensuring user rights for shared-secret mode...');
       const userId = 'ledger-api-user';
 
-      // Check current rights
       const rightsResponse = await state.ocp.ledger.listUserRights({ userId });
       const currentRights = rightsResponse.rights ?? [];
       const hasActAs = currentRights.some(
@@ -157,8 +111,6 @@ async function initializeHarness(): Promise<void> {
       }
     }
 
-    // Get DSO party ID and synchronizer ID from Validator API
-    // Pass the same config to ensure auth mode consistency
     console.log('🔍 Getting DSO party ID and synchronizer ID...');
     const dsoResponse = await validatorClient.getDsoPartyId();
     const dsoPartyId = dsoResponse.dso_party_id;
@@ -167,15 +119,13 @@ async function initializeHarness(): Promise<void> {
     console.log(`   DSO party: ${dsoPartyId}`);
     console.log(`   Synchronizer: ${synchronizerId}`);
 
-    // Always create a fresh FeaturedAppRight to ensure we have the latest package IDs
-    // (After DAML recompilations, existing contracts may have stale template IDs)
+    // Always create a fresh one: an existing contract may carry a stale template ID after a DAML rebuild.
     console.log(`📋 Creating fresh FeaturedAppRight for ${state.issuerParty}...`);
     let featuredAppRightResult: Awaited<ReturnType<typeof createFeaturedAppRight>>;
     try {
       featuredAppRightResult = await createFeaturedAppRight(state.ocp.ledger, state.issuerParty, validatorClient);
       console.log(`   Created FeaturedAppRight: ${featuredAppRightResult.contractId}`);
     } catch (createErr) {
-      // FeaturedAppRight creation failed
       const errorMessage = createErr instanceof Error ? createErr.message : String(createErr);
       throw new Error(
         `FeaturedAppRight creation failed.\n\n` +
@@ -193,7 +143,6 @@ async function initializeHarness(): Promise<void> {
     state.validatorApiAvailable = true;
     console.log(`   FeaturedAppRight contract: ${featuredAppRightResult.contractId}`);
 
-    // Deploy contracts and create factory
     console.log('📦 Deploying contracts and creating OcpFactory...');
     state.deployment = await deployAndCreateFactory(state.ocp.ledger, state.issuerParty);
     state.ocpFactoryContractId = state.deployment.ocpFactoryContractId;
@@ -210,11 +159,7 @@ async function initializeHarness(): Promise<void> {
   }
 }
 
-/**
- * Get the current test context.
- *
- * @throws Error if the harness has not been initialized or failed to initialize.
- */
+/** @throws Error if the harness has not been initialized or failed to initialize */
 export function getTestContext(): IntegrationTestContext {
   if (!state.initialized) {
     throw new Error('Test harness not initialized. Call initializeHarness() first.');
@@ -239,42 +184,26 @@ export function getTestContext(): IntegrationTestContext {
 }
 
 /**
- * Create an integration test suite with shared setup.
+ * Define an integration suite that shares one harness. A suite fails, rather than skips, when LocalNet is not running.
  *
- * This is the main entry point for creating integration tests. It handles:
- *
- * - Skipping the entire suite if integration is not configured (env vars not set)
- * - Initializing the test harness before all tests (includes contract deployment)
- * - Setting a longer timeout for integration tests
- *
- * Note: If LocalNet is not running, tests will fail (not skip). This is intentional - integration tests should fail
- * clearly when infrastructure is unavailable.
- *
- * @param name - The name of the test suite
- * @param testFn - A function that defines the tests, receives the test context getter
+ * @param testFn - Defines the tests; call the getter it receives inside a test, after setup has run
  */
 export function createIntegrationTestSuite(
   name: string,
   testFn: (getContext: () => IntegrationTestContext) => void
 ): void {
   describe(name, () => {
-    // Set longer timeout for integration tests (5 minutes for deployment)
     jest.setTimeout(300_000);
 
     beforeAll(async () => {
       await initializeHarness();
     });
 
-    // Provide a function to get context (deferred to allow beforeAll to run first)
     testFn(() => getTestContext());
   });
 }
 
-/**
- * Reset the harness state. Useful for testing the harness itself.
- *
- * @internal
- */
+/** @internal */
 export function resetHarnessState(): void {
   state.ocp = null;
   state.issuerParty = null;

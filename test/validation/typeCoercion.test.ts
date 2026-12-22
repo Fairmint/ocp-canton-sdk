@@ -1,10 +1,3 @@
-/**
- * Tests for type coercion and conversion functions.
- *
- * These tests verify that type conversion functions handle edge cases correctly and fail with clear error messages for
- * invalid inputs.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../src/errors';
 import {
   damlTimeToDateString,

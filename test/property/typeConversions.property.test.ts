@@ -1,10 +1,3 @@
-/**
- * Property-based tests for type conversion functions.
- *
- * These tests use fast-check to generate random inputs and verify that conversion functions
- * maintain their invariants across a wide range of inputs.
- */
-
 import fc from 'fast-check';
 
 import {
@@ -20,18 +13,11 @@ import {
 
 describe('Property-based tests: Type Conversions', () => {
   describe('normalizeNumericString properties', () => {
-    /**
-     * Idempotency: Normalizing a valid numeric string twice should produce the same result
-     * as normalizing it once.
-     */
     test('idempotent: normalizing twice equals normalizing once', () => {
       fc.assert(
         fc.property(
-          // Generate valid numeric strings (integers and decimals)
           fc.oneof(
-            // Integers
             fc.integer({ min: -1e12, max: 1e12 }).map((n) => n.toString()),
-            // Decimals with various precision
             fc
               .tuple(
                 fc.integer({ min: -1e10, max: 1e10 }),
@@ -53,14 +39,10 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * Value preservation: Normalizing a numeric string should preserve its numeric value.
-     */
     test('preserves numeric value', () => {
       fc.assert(
         fc.property(
           fc.tuple(fc.integer({ min: -1e9, max: 1e9 }), fc.integer({ min: 0, max: 999999 })).map(([integer, frac]) => {
-            // Create a valid decimal string
             const fracStr = frac.toString().padStart(6, '0');
             return `${integer}.${fracStr}`;
           }),
@@ -68,7 +50,6 @@ describe('Property-based tests: Type Conversions', () => {
             const normalized = normalizeNumericString(numStr);
             const original = parseFloat(numStr);
             const normalizedVal = parseFloat(normalized);
-            // Values should be equal within floating point precision
             expect(Math.abs(normalizedVal - original)).toBeLessThan(1e-9);
           }
         ),
@@ -76,10 +57,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * No trailing zeros: Normalized strings should not have unnecessary trailing zeros
-     * after the decimal point.
-     */
     test('removes trailing zeros after decimal', () => {
       fc.assert(
         fc.property(
@@ -88,7 +65,6 @@ describe('Property-based tests: Type Conversions', () => {
             .map(([n, zeros]) => `${n}.${'0'.repeat(zeros)}`),
           (numStr) => {
             const normalized = normalizeNumericString(numStr);
-            // Should not end with .0+ or have trailing zeros after decimal
             expect(normalized).not.toMatch(/\.0+$/);
             expect(normalized).not.toMatch(/\d+\.\d*0$/);
           }
@@ -97,10 +73,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * Integers remain integers: If input has no significant decimal part,
-     * output should be an integer string.
-     */
     test('integers remain integers', () => {
       fc.assert(
         fc.property(fc.integer({ min: -1e12, max: 1e12 }), (n) => {
@@ -113,9 +85,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * Rejects scientific notation: Should throw on scientific notation inputs.
-     */
     test('rejects scientific notation', () => {
       fc.assert(
         fc.property(fc.tuple(fc.float({ min: 1, max: 100 }), fc.integer({ min: 1, max: 15 })), ([base, exp]) => {
@@ -128,17 +97,6 @@ describe('Property-based tests: Type Conversions', () => {
   });
 
   describe('optionalNumberToString properties', () => {
-    /**
-     * Null and undefined return undefined.
-     */
-    test('null and undefined return null', () => {
-      expect(optionalNumberToString(null)).toBeNull();
-      expect(optionalNumberToString(undefined)).toBeNull();
-    });
-
-    /**
-     * Strings pass through unchanged.
-     */
     test('strings pass through unchanged', () => {
       fc.assert(
         fc.property(fc.stringMatching(/^[0-9.\-]{1,20}$/), (s) => {
@@ -150,18 +108,6 @@ describe('Property-based tests: Type Conversions', () => {
   });
 
   describe('optionalString properties', () => {
-    /**
-     * Empty, null, undefined all become null.
-     */
-    test('empty values become null', () => {
-      expect(optionalString('')).toBeNull();
-      expect(optionalString(null)).toBeNull();
-      expect(optionalString(undefined)).toBeNull();
-    });
-
-    /**
-     * Non-empty strings pass through unchanged.
-     */
     test('non-empty strings pass through', () => {
       fc.assert(
         fc.property(fc.string({ minLength: 1, maxLength: 100 }), (s) => {
@@ -173,15 +119,11 @@ describe('Property-based tests: Type Conversions', () => {
   });
 
   describe('date conversion properties', () => {
-    /**
-     * Date round-trip: Converting to DAML time and back preserves the date portion.
-     */
     test('date round-trip preserves date portion', () => {
       fc.assert(
         fc.property(
           fc.date({ min: new Date('1900-01-01'), max: new Date('2100-12-31'), noInvalidDate: true }),
           (date) => {
-            // Format as YYYY-MM-DD
             const year = date.getFullYear();
             const month = String(date.getMonth() + 1).padStart(2, '0');
             const day = String(date.getDate()).padStart(2, '0');
@@ -197,9 +139,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * dateStringToDAMLTime adds time portion to date-only strings.
-     */
     test('adds time portion to date strings', () => {
       fc.assert(
         fc.property(
@@ -207,7 +146,7 @@ describe('Property-based tests: Type Conversions', () => {
             .tuple(
               fc.integer({ min: 1900, max: 2100 }),
               fc.integer({ min: 1, max: 12 }),
-              fc.integer({ min: 1, max: 28 }) // Use 28 to avoid month-day edge cases
+              fc.integer({ min: 1, max: 28 })
             )
             .map(([year, month, day]) => {
               const monthStr = String(month).padStart(2, '0');
@@ -223,9 +162,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * dateStringToDAMLTime canonicalizes strings with a time portion.
-     */
     test('canonicalizes datetime strings to lexical-date UTC midnight', () => {
       fc.assert(
         fc.property(
@@ -328,17 +264,12 @@ describe('Property-based tests: Type Conversions', () => {
   });
 
   describe('monetary conversion properties', () => {
-    /**
-     * Monetary round-trip: Converting to DAML and back preserves the normalized value.
-     */
     test('monetary round-trip preserves value', () => {
       fc.assert(
         fc.property(
           fc.record({
             amount: fc.oneof(
-              // Integer amounts
               fc.integer({ min: 0, max: 1e12 }).map((n) => n.toString()),
-              // Decimal amounts with various precision
               fc.tuple(fc.integer({ min: 0, max: 1e10 }), fc.integer({ min: 0, max: 999999 })).map(([whole, frac]) => {
                 const fracStr = frac.toString().padStart(6, '0');
                 return `${whole}.${fracStr}`;
@@ -350,7 +281,6 @@ describe('Property-based tests: Type Conversions', () => {
             const daml = monetaryToDaml(monetary);
             const native = damlMonetaryToNative(daml);
 
-            // Normalized amounts should be equal
             const originalNormalized = normalizeNumericString(monetary.amount);
             expect(native.amount).toBe(originalNormalized);
             expect(native.currency).toBe(monetary.currency);
@@ -360,9 +290,6 @@ describe('Property-based tests: Type Conversions', () => {
       );
     });
 
-    /**
-     * Monetary with string amounts: Should normalize string amounts (strip trailing zeros).
-     */
     test('normalizes string amounts', () => {
       fc.assert(
         fc.property(
@@ -377,26 +304,6 @@ describe('Property-based tests: Type Conversions', () => {
           }
         ),
         { numRuns: 200 }
-      );
-    });
-
-    /**
-     * Currency codes preserved: Currency codes should pass through unchanged.
-     */
-    test('preserves currency codes', () => {
-      fc.assert(
-        fc.property(
-          fc.record({
-            amount: fc.constant('100'),
-            currency: fc.stringMatching(/^[A-Z]{3}$/),
-          }),
-          (monetary) => {
-            const daml = monetaryToDaml(monetary);
-            const native = damlMonetaryToNative(daml);
-            expect(native.currency).toBe(monetary.currency);
-          }
-        ),
-        { numRuns: 100 }
       );
     });
   });

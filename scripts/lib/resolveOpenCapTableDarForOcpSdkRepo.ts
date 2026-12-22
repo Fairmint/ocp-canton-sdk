@@ -1,7 +1,4 @@
-/**
- * OCP SDK repo root → OpenCapTable DAR via daml-js (packaged DAR or sibling `open-captable-protocol-daml`).
- * Keeps `siblingSearchFrom` in one place for quickstart + integration tests.
- */
+/** Finds the OpenCapTable DAR packaged in daml-js or built in a sibling `open-captable-protocol-daml` checkout. */
 import * as path from 'path';
 
 import { resolveOpenCapTableDarPath } from '@fairmint/open-captable-protocol-daml-js/openCapTableDarPath';

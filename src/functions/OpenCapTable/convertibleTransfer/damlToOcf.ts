@@ -1,14 +1,6 @@
-/**
- * DAML to OCF converters for ConvertibleTransfer entities.
- */
-
 import type { OcfConvertibleTransfer } from '../../../types';
 import { damlMonetaryToNative, damlTimeToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML ConvertibleTransfer data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlConvertibleTransferData {
   id: string;
   date: string;
@@ -20,12 +12,6 @@ export interface DamlConvertibleTransferData {
   comments?: string[];
 }
 
-/**
- * Convert DAML ConvertibleTransfer data to native OCF format.
- *
- * @param d - The DAML convertible transfer data object
- * @returns The native OCF ConvertibleTransfer object
- */
 export function damlConvertibleTransferToNative(d: DamlConvertibleTransferData): OcfConvertibleTransfer {
   return {
     object_type: 'TX_CONVERTIBLE_TRANSFER',

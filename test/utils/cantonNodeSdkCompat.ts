@@ -1,8 +1,7 @@
 /**
- * Compatibility for @fairmint/canton-node-sdk API changes: Ledger/Validator clients historically accepted
- * {@link ClientConfig} directly; newer releases require a shared {@link CantonRuntime}.
- *
- * This module resolves the active SDK shape at runtime so the same sources typecheck and run against both.
+ * Builds Ledger/Validator clients across the supported @fairmint/canton-node-sdk range: older versions take a
+ * {@link ClientConfig}, newer ones a shared {@link CantonRuntime}. The shape is resolved at runtime so the same sources
+ * typecheck and run against both.
  */
 import type { ClientConfig } from '@fairmint/canton-node-sdk';
 import { LedgerJsonApiClient, ValidatorApiClient } from '@fairmint/canton-node-sdk';
@@ -16,8 +15,8 @@ function loadActualCantonSdkModule(): typeof import('@fairmint/canton-node-sdk')
 }
 
 /**
- * Returns a {@link CantonRuntime} when the installed SDK provides it; otherwise returns `config` for legacy ctor args.
- * When using runtimes, reuse one instance for all clients that should share auth state.
+ * A {@link CantonRuntime} when the installed SDK provides it, otherwise `config` itself.
+ * Reuse one instance for all clients that should share auth state.
  */
 export function createCantonRuntimeOrConfig(config: ClientConfig): unknown {
   const sdk = loadActualCantonSdkModule();

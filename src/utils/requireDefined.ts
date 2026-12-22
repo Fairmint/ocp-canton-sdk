@@ -1,10 +1,4 @@
-/**
- * Return a value after proving that it is neither `null` nor `undefined`.
- *
- * This is intentionally small and internal. It is useful at script and test
- * boundaries where an earlier assertion (for example, an array length check)
- * cannot be carried through an indexed access by TypeScript.
- */
+/** Return `value`, or throw if it is `null` or `undefined`. For invariants TypeScript cannot carry, e.g. indexed access. */
 export function requireDefined<T>(value: T | null | undefined, context: string): T {
   if (value === null || value === undefined) {
     throw new Error(`Expected ${context} to be defined`);
@@ -13,7 +7,6 @@ export function requireDefined<T>(value: T | null | undefined, context: string):
   return value;
 }
 
-/** Return the first array element or fail with a contextual invariant message. */
 export function requireFirst<T>(values: readonly T[], context: string): T {
   return requireDefined(values[0], context);
 }

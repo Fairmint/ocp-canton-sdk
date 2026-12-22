@@ -25,7 +25,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          # Trusted publishing requires Node >= 22.14.0 (npm docs)
+          # Trusted publishing requires Node >= 22.14.0
           node-version: '22.14'
           registry-url: 'https://registry.npmjs.org'
 
@@ -48,9 +48,8 @@ jobs:
       - name: Test declarations
         run: npm run test:declarations
 
-      # prepare-release only moves up from npm's `latest`. When package.json names a version that is not on npm yet
-      # and has no tag, publish it as written: that is how this line went back to 0.8.x (v34, the contracts on
-      # DevNet) after the 0.9.x v35 releases. Otherwise prepare-release picks the next patch as usual.
+      # prepare-release only moves up from npm's `latest`. To release on a lower line, set a package.json version that
+      # is not on npm and has no tag: it is published as written. Otherwise prepare-release picks the next patch.
       - name: Prepare release
         run: |
           VERSION=$(node -p "require('./package.json').version")
@@ -65,16 +64,14 @@ jobs:
         run: npm run check:package-artifacts
 
       # Publishes via npm Trusted Publisher (OIDC); do not set NODE_AUTH_TOKEN here. The explicit tag lets a
-      # release below the current `latest` (0.8.24 after 0.9.8) take over `latest`.
+      # release below the current `latest` take over `latest`.
       - name: Publish to NPM
         run: npm publish --tag latest
 
       - name: Create and push git tag
         run: |
-          # Get the new version from package.json
           NEW_VERSION=$(node -p "require('./package.json').version")
 
-          # Create git tag
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"

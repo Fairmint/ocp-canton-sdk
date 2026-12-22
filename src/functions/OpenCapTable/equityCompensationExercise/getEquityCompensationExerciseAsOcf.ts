@@ -5,12 +5,7 @@ import type { OcfEquityCompensationExercise } from '../../../types/native';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * Converts DAML EquityCompensationExercise data to native OCF format.
- * Used by the dispatcher pattern in damlToOcf.ts
- */
 export function damlEquityCompensationExerciseDataToNative(d: Record<string, unknown>): OcfEquityCompensationExercise {
-  // Validate required fields
   if (d.id === undefined || d.id === null || typeof d.id !== 'string') {
     throw new OcpValidationError('equityCompensationExercise.id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -23,7 +18,6 @@ export function damlEquityCompensationExerciseDataToNative(d: Record<string, unk
       receivedValue: d.security_id,
     });
   }
-  // Validate quantity
   if (d.quantity === undefined || d.quantity === null) {
     throw new OcpValidationError('equityCompensationExercise.quantity', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -60,10 +54,7 @@ export interface GetEquityCompensationExerciseAsOcfResult {
   contractId: string;
 }
 
-/**
- * Read a PlanSecurityExerciseEvent and return a generic OCF EquityCompensationExercise object. Schema:
- * https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/exercise/EquityCompensationExercise.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/exercise/EquityCompensationExercise.schema.json */
 export async function getEquityCompensationExerciseAsOcf(
   client: LedgerJsonApiClient,
   params: GetEquityCompensationExerciseAsOcfParams

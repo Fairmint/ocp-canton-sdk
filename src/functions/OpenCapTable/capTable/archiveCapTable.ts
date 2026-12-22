@@ -1,43 +1,24 @@
-/**
- * Archive a CapTable contract.
- *
- * Exercises the ArchiveCapTable choice which is controlled by system_operator.
- * Requires all entity maps to be empty (caller must delete entities first via UpdateCapTable).
- * The choice archives the issuer contract and then the CapTable self-archives (consuming choice).
- *
- * @module archiveCapTable
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import { submitObservedTransaction, type CommandObservabilityOptions } from '../../../observability';
 import type { CommandWithDisclosedContracts } from '../../../types/common';
 import { buildCapTableCommand } from './buildCapTableCommand';
 
-/** Parameters for archiving a CapTable contract. */
 export interface ArchiveCapTableParams extends CommandObservabilityOptions {
-  /** The contract ID of the CapTable to archive */
   capTableContractId: string;
-  /** Optional contract details for the CapTable (used to get correct templateId from ledger) */
+  /** Supplies the CapTable's on-ledger templateId; defaults to the SDK's pinned template. */
   capTableContractDetails?: { templateId: string };
-  /** Party IDs to act as — must include the system_operator party */
+  /** Must include the system_operator party */
   actAs: string[];
-  /** Optional additional party IDs for read access */
   readAs?: string[];
 }
 
-/** Result of archiving a CapTable contract. */
 export interface ArchiveCapTableResult {
-  /** The transaction ID from the Canton ledger */
+  /** Ledger transaction ID */
   updateId: string;
 }
 
-/**
- * Build an ExerciseCommand for the ArchiveCapTable choice.
- *
- * Use this when you need to include the archive command in a manual transaction batch.
- * For direct execution, use {@link archiveCapTable} instead.
- */
+/** Build an ArchiveCapTable command for a manual transaction batch; use {@link archiveCapTable} to submit directly. */
 export function buildArchiveCapTableCommand(params: ArchiveCapTableParams): CommandWithDisclosedContracts {
   return buildCapTableCommand({
     capTableContractId: params.capTableContractId,
@@ -48,27 +29,13 @@ export function buildArchiveCapTableCommand(params: ArchiveCapTableParams): Comm
 }
 
 /**
- * Archive a CapTable contract by exercising the ArchiveCapTable choice.
+ * Archive a CapTable and its issuer contract by exercising ArchiveCapTable.
  *
- * This is a consuming choice controlled by `context.system_operator`. It:
- * 1. Asserts all entity maps are empty (fails if any entities remain)
- * 2. Archives the issuer contract
- * 3. Self-archives the CapTable contract
+ * The choice is controlled by `context.system_operator` and fails while any entity map is non-empty, so delete all
+ * entities through UpdateCapTable first.
  *
- * @param client - LedgerJsonApiClient instance (must have system_operator credentials)
- * @param params - Archive parameters including contract ID and actAs parties
- * @returns The transaction ID
- * @throws OcpValidationError if `capTableContractId` is missing
- * @throws OcpContractError when the ledger rejects the archive choice (non-empty maps, wrong actor, etc.)
- *
- * @example
- * ```typescript
- * // Archive after deleting all entities
- * const result = await archiveCapTable(client, {
- *   capTableContractId: '00...',
- *   actAs: [systemOperatorPartyId],
- * });
- * ```
+ * @throws OcpValidationError if `capTableContractId` or `actAs` is missing or empty
+ * @throws the ledger client's error, unchanged, when the ledger rejects the choice
  */
 export async function archiveCapTable(
   client: LedgerJsonApiClient,

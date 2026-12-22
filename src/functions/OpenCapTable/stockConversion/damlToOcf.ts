@@ -1,14 +1,6 @@
-/**
- * DAML to OCF converters for StockConversion entities.
- */
-
 import type { OcfStockConversion } from '../../../types';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 
-/**
- * DAML StockConversion data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlStockConversionData {
   id: string;
   date: string;
@@ -19,12 +11,6 @@ export interface DamlStockConversionData {
   comments: string[];
 }
 
-/**
- * Convert DAML StockConversion data to native OCF format.
- *
- * @param d - The DAML stock conversion data object
- * @returns The native OCF StockConversion object
- */
 export function damlStockConversionToNative(d: DamlStockConversionData): OcfStockConversion {
   return {
     object_type: 'TX_STOCK_CONVERSION',
