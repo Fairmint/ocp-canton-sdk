@@ -20,6 +20,7 @@ import {
   diffOcfObjects,
   ENTITY_OBJECT_TYPE_MAP,
   extractCantonOcfManifest,
+  extractCantonOcfManifestWithReport,
   FIELD_TO_ENTITY_TYPE,
   getCapTableState,
   getEntityTypeLabel,
@@ -52,6 +53,7 @@ import {
   type ExtractCantonOcfOptions,
   type OcfComparisonOptions,
   type OcfComparisonResult,
+  type OcfExtractionReport,
   type OcfManifest,
   type OcfMismatchError,
   type ReplicationDiff,
@@ -82,6 +84,9 @@ void DEFAULT_INTERNAL_FIELDS;
 void diffOcfObjects;
 void ENTITY_OBJECT_TYPE_MAP;
 void extractCantonOcfManifest;
+const extractWithReport: (...args: Parameters<typeof extractCantonOcfManifest>) => Promise<OcfExtractionReport> =
+  extractCantonOcfManifestWithReport;
+void extractWithReport;
 void FIELD_TO_ENTITY_TYPE;
 void getCapTableState;
 void getEntityTypeLabel;
@@ -138,7 +143,11 @@ const ocfDataMap: CantonOcfDataMap = buildCantonOcfDataMap(manifest);
 void ocfDataMap;
 
 // extractCantonOcfManifest options are typed
-const extractOpts: ExtractCantonOcfOptions = {};
+const extractOpts: ExtractCantonOcfOptions = {
+  concurrency: 4,
+  signal: new AbortController().signal,
+  onProgress: ({ completed, total: objects }) => void (completed / objects),
+};
 void extractOpts;
 
 // ocfCompare returns OcfComparisonResult

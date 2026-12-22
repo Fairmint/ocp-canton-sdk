@@ -63,9 +63,13 @@ export {
 export {
   countManifestObjects,
   extractCantonOcfManifest,
+  extractCantonOcfManifestWithReport,
   sortTransactions,
   type ExtractCantonOcfOptions,
+  type ExtractionProgress,
+  type OcfExtractionReport,
   type OcfManifest,
+  type SkippedCantonObject,
 } from './utils/cantonOcfExtractor';
 
 // ── OCF comparison and diff ─────────────────────────────────────────────────

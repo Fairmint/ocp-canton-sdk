@@ -1,16 +1,17 @@
 /**
- * Tests for extractCantonOcfManifest — specifically the issuer fetch behavior
- * when getCapTableState returns a stale issuerContractId that is not in contractIds.
- *
- * Regression test for: https://linear.app/fairmint — Cipher Security replication failure
- * where a stale issuer contract reference caused extraction to hard-fail even though
- * getCapTableState had already detected the stale reference and excluded it from contractIds.
+ * Tests for extractCantonOcfManifest: what happens to objects that cannot be read, including an issuer contract that
+ * getCapTableState already found stale and excluded from contractIds, and how a large book is read.
  */
 
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpErrorCodes } from '../../src/errors';
+import type { OcfEntityType } from '../../src/functions/OpenCapTable/capTable/entityTypes';
 import type { CapTableState } from '../../src/functions/OpenCapTable/capTable/getCapTableState';
-import { extractCantonOcfManifest } from '../../src/utils/cantonOcfExtractor';
+import {
+  extractCantonOcfManifest,
+  extractCantonOcfManifestWithReport,
+  type ExtractCantonOcfOptions,
+} from '../../src/utils/cantonOcfExtractor';
 
 // Mock all entity-specific getAsOcf functions used by extractCantonOcfManifest
 jest.mock('../../src/functions/OpenCapTable/issuer', () => ({
@@ -83,6 +84,20 @@ function buildCapTableState(overrides: Partial<CapTableState> = {}): CapTableSta
     ...overrides,
   };
 }
+
+/** Object IDs `cid-00`, `cid-01` and so on, which are also the contract IDs. */
+const stakeholderIds = (count: number): string[] =>
+  Array.from({ length: count }, (_, index) => `cid-${String(index).padStart(2, '0')}`);
+
+const stateWithStakeholders = (count: number): CapTableState => {
+  const ids = stakeholderIds(count);
+  return buildCapTableState({
+    entities: new Map([['stakeholder', new Set(ids)]]),
+    contractIds: new Map([['stakeholder', new Map(ids.map((id) => [id, id]))]]),
+  });
+};
+
+const readStakeholder = (id: string) => ({ stakeholder: { id, object_type: 'STAKEHOLDER' }, contractId: id });
 
 describe('extractCantonOcfManifest', () => {
   beforeEach(() => {
@@ -220,7 +235,7 @@ describe('extractCantonOcfManifest', () => {
       });
     });
 
-    it('should keep issuer 404 graceful and should not retry it', async () => {
+    it('should skip an issuer 404 in partial mode without a retry', async () => {
       const state = buildCapTableState({
         issuerContractId: 'issuer-cid-456',
         contractIds: new Map([['issuer', new Map([['iss_fail', 'issuer-cid-456']])]]),
@@ -233,6 +248,7 @@ describe('extractCantonOcfManifest', () => {
 
       const logs: string[] = [];
       const manifest = await extractCantonOcfManifest(mockClient, state, {
+        failOnReadErrors: false,
         logger: (msg: string) => logs.push(msg),
       });
 
@@ -298,7 +314,7 @@ describe('extractCantonOcfManifest', () => {
       );
     });
 
-    it('should keep issuer not-found graceful', async () => {
+    it('should fail when an issuer that the state could read is gone', async () => {
       const state = buildCapTableState({
         issuerContractId: 'issuer-cid-789',
         contractIds: new Map([['issuer', new Map([['iss_dead', 'issuer-cid-789']])]]),
@@ -307,8 +323,10 @@ describe('extractCantonOcfManifest', () => {
 
       getIssuerAsOcf.mockRejectedValue(new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND'));
 
-      await expect(extractCantonOcfManifest(mockClient, state)).resolves.toMatchObject({
-        issuer: null,
+      await expect(extractCantonOcfManifest(mockClient, state)).rejects.toMatchObject({
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        contractId: 'cap-table-cid',
+        message: expect.stringContaining('1 of the 1 objects that the cap table lists: issuer/iss_dead.'),
       });
     });
   });
@@ -452,6 +470,240 @@ describe('extractCantonOcfManifest', () => {
         true
       );
       expect(getEntityAsOcf).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('objects the ledger does not return', () => {
+    const NOT_FOUND = new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND');
+    const getEventsByContractId = jest.fn();
+    const client = { getEventsByContractId } as unknown as LedgerJsonApiClient;
+    const state = stateWithStakeholders(12);
+
+    beforeEach(() => {
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) =>
+        contractId < 'cid-04' ? Promise.resolve(readStakeholder(contractId)) : Promise.reject(NOT_FOUND)
+      );
+    });
+
+    it.each([
+      [
+        'was updated since',
+        { archived: { archivedEvent: {} } },
+        'stale_cap_table_state',
+        'Read the state again and retry.',
+      ],
+      ['is still active', { created: {} }, 'missing_cap_table_objects', 'They may be pruned, or not visible'],
+    ])('names them in one error when the cap table %s', async (_case, anchorEvents, classification, hint) => {
+      getEventsByContractId.mockReset().mockResolvedValue(anchorEvents);
+
+      await expect(extractCantonOcfManifest(client, state, { readAs: ['reader'] })).rejects.toMatchObject({
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        contractId: 'cap-table-cid',
+        classification,
+        message:
+          'The ledger does not return 8 of the 12 objects that the cap table lists: stakeholder/cid-04, ' +
+          `stakeholder/cid-05, stakeholder/cid-06, stakeholder/cid-07, stakeholder/cid-08 and 3 more. ${
+            classification === 'stale_cap_table_state' ? 'The cap table was updated after its state was read. ' : ''
+          }${hint}${classification === 'stale_cap_table_state' ? '' : ' to the reading parties.'}`,
+      });
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(12);
+      expect(getEventsByContractId).toHaveBeenCalledTimes(1);
+      expect(getEventsByContractId).toHaveBeenCalledWith({ contractId: 'cap-table-cid', readAs: ['reader'] });
+    });
+
+    it('still names them when the cap table cannot be read either', async () => {
+      getEventsByContractId.mockReset().mockRejectedValue(new Error('HTTP 503'));
+
+      await expect(extractCantonOcfManifest(client, state)).rejects.toMatchObject({
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        classification: 'missing_cap_table_objects',
+        context: expect.objectContaining({ missingCount: 8, totalCount: 12, capTableActive: 'unknown' }),
+      });
+    });
+
+    it('lists them, and any other object skipped, in a partial report', async () => {
+      getEventsByContractId.mockReset();
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        if (contractId === 'cid-02') throw NOT_FOUND;
+        if (contractId === 'cid-07') throw new Error('Schema mismatch in stakeholder create argument');
+        return readStakeholder(contractId);
+      });
+
+      const { manifest, skipped } = await extractCantonOcfManifestWithReport(client, state, {
+        failOnReadErrors: false,
+      });
+
+      expect(manifest.stakeholders).toHaveLength(10);
+      expect(skipped).toEqual([
+        {
+          entityType: 'stakeholder',
+          objectId: 'cid-02',
+          contractId: 'cid-02',
+          reason: 'not_found',
+          message: NOT_FOUND.message,
+        },
+        expect.objectContaining({ objectId: 'cid-07', reason: 'schema' }),
+      ]);
+      expect(getEventsByContractId).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reading a large book', () => {
+    /** A read that ends when the test says so. */
+    function holdReads() {
+      const pending = new Map<string, () => void>();
+      getStakeholderAsOcf.mockImplementation(
+        async (_client: unknown, { contractId }: { contractId: string }) =>
+          new Promise((resolve) => {
+            pending.set(contractId, () => {
+              pending.delete(contractId);
+              resolve(readStakeholder(contractId));
+            });
+          })
+      );
+      return pending;
+    }
+    const nextTurn = async () => new Promise((resolve) => setImmediate(resolve));
+
+    it('reads a bounded number at a time and keeps the cap table order, whichever read ends first', async () => {
+      const pending = holdReads();
+      const progress: Array<{ completed: number; total: number }> = [];
+      const extraction = extractCantonOcfManifest(mockClient, stateWithStakeholders(12), {
+        concurrency: 4,
+        onProgress: (value) => progress.push(value),
+      });
+
+      let mostPending = 0;
+      while (progress.length < 12) {
+        mostPending = Math.max(mostPending, pending.size);
+        [...pending.values()].pop()?.();
+        await nextTurn();
+      }
+
+      expect(mostPending).toBe(4);
+      expect((await extraction).stakeholders.map(({ id }) => id)).toEqual(stakeholderIds(12));
+      expect(progress).toEqual(stakeholderIds(12).map((_id, index) => ({ completed: index + 1, total: 12 })));
+    });
+
+    it('reads 10 at a time by default', async () => {
+      const pending = holdReads();
+      const extraction = extractCantonOcfManifest(mockClient, stateWithStakeholders(12));
+
+      expect(pending.size).toBe(10);
+      while (pending.size > 0) {
+        [...pending.values()].forEach((finish) => finish());
+        await nextTurn();
+      }
+      await extraction;
+    });
+
+    it('starts no further read after a failure', async () => {
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        if (contractId === 'cid-02') throw new Error('HTTP 403: permission denied');
+        return readStakeholder(contractId);
+      });
+
+      await expect(
+        extractCantonOcfManifest(mockClient, stateWithStakeholders(12), { concurrency: 1 })
+      ).rejects.toMatchObject({ message: 'Failed to fetch stakeholder/cid-02 (auth)' });
+      await nextTurn();
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(3);
+    });
+
+    it('rejects with the reason of an aborted signal without waiting for the reads', async () => {
+      const pending = holdReads();
+      const controller = new AbortController();
+      const onProgress = jest.fn();
+      const extraction = extractCantonOcfManifest(mockClient, stateWithStakeholders(12), {
+        concurrency: 2,
+        signal: controller.signal,
+        onProgress,
+      });
+      const reason = new Error('Shutting down');
+      controller.abort(reason);
+
+      await expect(extraction).rejects.toBe(reason);
+      [...pending.values()].forEach((finish) => finish());
+      await nextTurn();
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(2);
+      expect(onProgress).not.toHaveBeenCalled();
+
+      await expect(
+        extractCantonOcfManifest(mockClient, stateWithStakeholders(1), { signal: controller.signal })
+      ).rejects.toBe(reason);
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(2);
+    });
+
+    it('ends the wait before a retry when aborted', async () => {
+      getStakeholderAsOcf.mockRejectedValue(new Error('HTTP 503: upstream unavailable'));
+      const controller = new AbortController();
+      const reason = new Error('Shutting down');
+
+      await expect(
+        extractCantonOcfManifest(mockClient, stateWithStakeholders(1), {
+          signal: controller.signal,
+          logger: (message) => {
+            if (message.includes('retrying')) setImmediate(() => controller.abort(reason));
+          },
+        })
+      ).rejects.toBe(reason);
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops a partial extraction when reads keep failing for a network reason', async () => {
+      getStakeholderAsOcf.mockRejectedValue(new Error('connect ECONNREFUSED 127.0.0.1:3975'));
+
+      await expect(
+        extractCantonOcfManifestWithReport(mockClient, stateWithStakeholders(12), {
+          failOnReadErrors: false,
+          concurrency: 3,
+          maxConsecutiveNetworkFailures: 3,
+        })
+      ).rejects.toMatchObject({
+        code: OcpErrorCodes.CONNECTION_FAILED,
+        classification: 'network',
+        message: expect.stringMatching(/^Stopped after 3 reads in a row failed\. Failed to fetch stakeholder\/cid-0\d/),
+      });
+      // Three objects with one retry each, and the two that the workers took up before the third failure
+      expect(getStakeholderAsOcf).toHaveBeenCalledTimes(8);
+    });
+
+    it('starts the count of network failures again after any other answer', async () => {
+      getStakeholderAsOcf.mockImplementation((_client: unknown, { contractId }: { contractId: string }) => {
+        if (contractId === 'cid-01') throw new Error('HTTP 404: CONTRACT_EVENTS_NOT_FOUND');
+        throw new Error('connect ECONNREFUSED 127.0.0.1:3975');
+      });
+
+      const { skipped } = await extractCantonOcfManifestWithReport(mockClient, stateWithStakeholders(3), {
+        failOnReadErrors: false,
+        concurrency: 1,
+        maxConsecutiveNetworkFailures: 2,
+      });
+
+      expect(skipped.map(({ reason }) => reason)).toEqual(['network', 'not_found', 'network']);
+    });
+
+    it.each<ExtractCantonOcfOptions>([
+      { concurrency: 0 },
+      { concurrency: 1.5 },
+      { maxConsecutiveNetworkFailures: Number.NaN },
+    ])('refuses %j', async (options) => {
+      await expect(extractCantonOcfManifest(mockClient, stateWithStakeholders(1), options)).rejects.toMatchObject({
+        code: OcpErrorCodes.OUT_OF_RANGE,
+        fieldPath: Object.keys(options)[0],
+      });
+      expect(getStakeholderAsOcf).not.toHaveBeenCalled();
+    });
+  });
+
+  it('refuses an entity type that it cannot place in the manifest', async () => {
+    const state = buildCapTableState({
+      contractIds: new Map([['newThing' as OcfEntityType, new Map([['thing-1', 'thing-cid-1']])]]),
+    });
+
+    await expect(extractCantonOcfManifest(mockClient, state)).rejects.toMatchObject({
+      code: OcpErrorCodes.SCHEMA_MISMATCH,
+      message: 'Failed to fetch newThing/thing-1 (schema)',
     });
   });
 
