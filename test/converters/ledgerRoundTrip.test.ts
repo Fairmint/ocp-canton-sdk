@@ -1,5 +1,6 @@
 /** Schema-valid OCF spellings must survive write, read back, and the replication comparison. */
 
+import type { OcfEntityType } from '../../src/functions/OpenCapTable/capTable/entityTypes';
 import { ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
 import {
   expectConvergentRoundTrip,
@@ -44,6 +45,21 @@ const warrantWithRight = (conversion_right: Record<string, unknown>) => ({
   ...warrantIssuance,
   exercise_triggers: [{ type: 'ELECTIVE_AT_WILL', trigger_id: 'trigger-1', conversion_right }],
 });
+
+const equityCompensationIssuance = {
+  object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+  id: 'grant-1',
+  date: '2024-01-15',
+  security_id: 'security-1',
+  custom_id: 'O-1',
+  stakeholder_id: 'stakeholder-1',
+  security_law_exemptions: [],
+  compensation_type: 'OPTION',
+  quantity: '100',
+  exercise_price: { amount: '1', currency: 'USD' },
+  expiration_date: null,
+  termination_exercise_windows: [],
+};
 
 const convertibleIssuance = {
   object_type: 'TX_CONVERTIBLE_ISSUANCE',
@@ -385,31 +401,40 @@ describe('ledger round trip', () => {
     expect(replicationEdits('stakeholder', source, { ...stakeholder, current_relationships: ['INVESTOR'] })).toBe(1);
   });
 
-  test('a contradicting option_grant_type is refused, and INTL is stored as a plain option', () => {
-    const grant = {
-      object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
-      id: 'grant-1',
-      date: '2024-01-15',
-      security_id: 'security-1',
-      custom_id: 'O-1',
-      stakeholder_id: 'stakeholder-1',
-      security_law_exemptions: [],
-      quantity: '100',
-      exercise_price: { amount: '1', currency: 'USD' },
-      expiration_date: null,
-      termination_exercise_windows: [],
-    };
+  test.each<[OcfEntityType, Record<string, unknown>]>([
+    ['stockIssuance', stockIssuance],
+    ['warrantIssuance', { ...warrantIssuance, exercise_triggers: [], quantity: '100' }],
+    ['equityCompensationIssuance', equityCompensationIssuance],
+  ])('vestings of a %s survive in any order, and only a changed one is an edit', (entityType, issuance) => {
+    const first = { date: '2024-02-01', amount: '40.50' };
+    const second = { date: '2024-03-01', amount: '9.5' };
+    const withVestings = (vestings: unknown) => ({ ...issuance, vestings });
 
+    const ledgerObject = expectConvergentRoundTrip(
+      entityType,
+      withVestings([second, { date: '2024-04-01', amount: '0' }, first])
+    );
+    expect(ledgerObject.vestings).toEqual([second, { ...first, amount: '40.5' }]);
+
+    expect(replicationEdits(entityType, withVestings([first, second]), ledgerObject)).toBe(0);
+    expect(replicationEdits(entityType, withVestings([first]), ledgerObject)).toBe(1);
+    expect(replicationEdits(entityType, withVestings([{ ...first, date: '2025-02-01' }, second]), ledgerObject)).toBe(
+      1
+    );
+    expect(replicationEdits(entityType, issuance, ledgerObject)).toBe(1);
+  });
+
+  test('a contradicting option_grant_type is refused, and INTL is stored as a plain option', () => {
     expect(() =>
       writeToLedgerData('equityCompensationIssuance', {
-        ...grant,
+        ...equityCompensationIssuance,
         compensation_type: 'OPTION_ISO',
         option_grant_type: 'NSO',
       })
     ).toThrow('conflicts with compensation_type');
 
     const readBack = expectConvergentRoundTrip('equityCompensationIssuance', {
-      ...grant,
+      ...equityCompensationIssuance,
       compensation_type: 'OPTION',
       option_grant_type: 'INTL',
     });
