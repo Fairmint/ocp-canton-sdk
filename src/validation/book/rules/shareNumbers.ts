@@ -241,11 +241,11 @@ function heldBySources(
   numbered: ReadonlyMap<string, readonly NumberRange[]>,
   book: Book
 ): NumberRange[] | undefined {
+  if (claims.some(({ event }) => event.action !== 'transfer')) return undefined;
   const held: NumberRange[] = [];
-  for (const { event } of claims) {
-    const source = book.securities.get(event.sourceIds[0] ?? '');
-    const ranges = source === undefined ? undefined : numbered.get(source.securityId);
-    if (event.action !== 'transfer' || source === undefined || ranges === undefined) return undefined;
+  for (const sourceId of new Set(claims.map(({ event }) => event.sourceIds[0] ?? ''))) {
+    const [source, ranges] = [book.securities.get(sourceId), numbered.get(sourceId)];
+    if (source === undefined || ranges === undefined) return undefined;
     if (source.classId !== security.classId || isRenumbered(source, security)) return undefined;
     for (const range of ranges) held.push(range);
   }
