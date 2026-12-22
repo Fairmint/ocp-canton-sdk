@@ -97,8 +97,22 @@ describe('what exercises deliver', () => {
         optionExercise('y', 'p', '100', ['s'], { date: '2020-12-31' }),
         stock('s', { date: D, quantity }),
       ]);
-    expect(together('200')).toEqual(['output_after_event?', 'successor_shared?']);
-    expect(together('201')).toEqual(['exercise_output_exceeds', 'output_after_event?', 'successor_shared?']);
+    expect(together('200')).toEqual([]);
+    expect(together('199')).toEqual(['successor_shared?', 'exercise_output_less?']);
+    expect(together('201')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+  });
+
+  it('is not known for one of several certificates that an event results in', () => {
+    expect(
+      findings([
+        option('o'),
+        option('p'),
+        optionExercise('x', 'o', '100', ['s', 't']),
+        optionExercise('y', 'p', '100', ['s']),
+        stock('s', { date: D, quantity: '200' }),
+        stock('t', { date: D, quantity: '10' }),
+      ])
+    ).toEqual(['exercise_output_exceeds', 'successor_shared?']);
   });
 
   describe('with fractions', () => {

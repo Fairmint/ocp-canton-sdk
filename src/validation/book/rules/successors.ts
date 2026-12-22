@@ -34,6 +34,7 @@ export function checkSuccessors(book: Book, report: Reporter): void {
     if (claims.length < 2) continue;
     const shared = isSharedOutput(securityId, claims, book);
     if (!shared) claimedTwice.add(securityId);
+    else if (isExplainedByHolder(securityId, claims, book)) continue;
     report.add(shared ? 'successor_shared' : 'successor_claimed_twice', {
       subject: `SECURITY:${securityId}`,
       message: `${claims.length} events ${shared ? 'result in the same security' : 'each claim to create'} ${securityId}${shared ? '' : ', which can only be created once'}: ${nameSome(claims.map(({ event }) => event.record.subject))}`,
@@ -69,6 +70,23 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
   if (range === undefined) return true;
   const { units } = security.issued;
   return range.least <= units && (transfers.length < claims.length || range.most >= units);
+}
+
+/** Whether one holder took it all, as with several exercises on one certificate that holds exactly their sum. */
+function isExplainedByHolder(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
+  const security = book.securities.get(securityId);
+  if (security?.issued === undefined || security.stakeholderId === undefined) return false;
+  let taken = 0n;
+  for (const { event } of claims) {
+    const { quantity, resultIds } = event;
+    const holder = book.effectsOf(event)[0]?.security.stakeholderId;
+    // An event with several results may have brought any part of its quantity to this one.
+    if (quantity === undefined || quantity.currency !== security.issued.currency || resultIds.length !== 1)
+      return false;
+    if (holder !== security.stakeholderId) return false;
+    taken += quantity.units;
+  }
+  return taken === security.issued.units;
 }
 
 /**

@@ -9,7 +9,7 @@ import {
 } from './events';
 import { objectOf, objectsOf, textOf, type BookRecord } from './records';
 import { exactly, type ClassSplits, type RoundedUnits } from './splits';
-import { absolute, largest, smallest, type Units } from './units';
+import { absolute, largest, ONE, smallest, type Units } from './units';
 
 /**
  * What one security holds over time.
@@ -295,9 +295,13 @@ function orderEvents(input: TimelineInput, issuedOn: string): DatedEvent[] {
 function usableQuantity(event: BookEvent, issued: StatedQuantity | undefined): Units | undefined {
   const { quantity } = event;
   if (quantity === undefined || quantity.units < 0n) return undefined;
-  // A converted quantity of a convertible is in security units, not money. It is compared all the same, because the
-  // finding is only ever a warning.
-  if (event.action === 'conversion') return quantity.units;
+  if (event.action === 'conversion') {
+    // A converted quantity of a convertible is in security units, not money. One unit with no balance is the whole note.
+    // Any other number is compared all the same, because the finding is only ever a warning.
+    const isWholeNote =
+      event.families.includes('convertible') && quantity.units === ONE && event.balanceId === undefined;
+    return isWholeNote ? undefined : quantity.units;
+  }
   return quantity.currency === issued?.currency ? quantity.units : undefined;
 }
 

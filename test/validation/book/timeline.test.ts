@@ -453,17 +453,46 @@ describe('convertibles', () => {
     expect(converted('alice', D)).toEqual(['successor_shared?']);
     // Affiliates may hold through one of them.
     expect(converted('bob', D)).toEqual(['successor_shared?', 'output_other_holder?']);
-    expect(converted('alice', '2020-12-31')).toEqual(['output_after_event?', 'successor_shared?']);
+    expect(converted('alice', '2020-12-31')).toEqual(['successor_shared?']);
+    expect(converted('alice', '2020-12-01')).toEqual(['output_after_event?', 'successor_shared?']);
   });
 
   it('may state a converted quantity that is no amount of principal', () => {
+    const converted = (quantity: string, more: OcfJson[] = [], fields: OcfJson = {}) =>
+      findings([
+        safe('c'),
+        conversion('x', 'c', ['s'], { quantity_converted: quantity, ...fields }),
+        stock('s', { date: D }),
+        ...more,
+      ]);
+    expect(converted('2')).toEqual(['quantity_mismatch_uncertain?']);
+    // One unit is the whole note, unless some of it is left.
+    expect(converted('1')).toEqual([]);
+    const rest = safe('b', { date: D, investment_amount: usd('50') });
+    expect(converted('1', [rest], { balance_security_id: 'b' })).toEqual(['quantity_mismatch_uncertain?']);
+    expect(converted('1', [conversion('y', 'c', ['t'], { date: LATER }), stock('t', { date: LATER })])).toEqual([
+      'two_terminal_events',
+    ]);
+    // One share of stock is one share.
     expect(
-      findings([safe('c'), conversion('x', 'c', ['s'], { quantity_converted: '1' }), stock('s', { date: D })])
-    ).toEqual(['quantity_mismatch_uncertain?']);
+      findings([
+        stock('p'),
+        tx('TX_STOCK_CONVERSION', 'x', { security_id: 'p', quantity_converted: '1', resulting_security_ids: ['s'] }),
+        stock('s', { date: D, quantity: '1' }),
+      ])
+    ).toEqual(['partial_without_balance']);
   });
 });
 
 describe('events of zero', () => {
+  it('are not suspicious in a convertible that says what was given instead of money', () => {
+    const nothing = { investment_amount: usd('0') };
+    expect(findings([safe('c', { ...nothing, consideration_text: 'Services' })])).toEqual([]);
+    expect(findings([safe('c', nothing)])).toEqual(['zero_quantity?']);
+    expect(findings([safe('c', { ...nothing, consideration_text: ' ' })])).toContain('zero_quantity?');
+    expect(findings([warrant('w', { quantity: '0', consideration_text: 'Services' })])).toEqual(['zero_quantity?']);
+  });
+
   it('change nothing and are suspicious only as such', () => {
     const nothing = stockCancellation('x', 's', '0');
     expect(findings([stock('s'), nothing])).toEqual(['zero_quantity?', 'not_writable?']);
