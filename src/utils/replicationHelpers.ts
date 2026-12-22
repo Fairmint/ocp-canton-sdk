@@ -446,8 +446,8 @@ export interface SourceReplicationItem {
  *
  * Whether the v34 contract refuses the write depends on the types. It refuses a security_id that two issuances of one
  * type share (`heldBy.entityType === entityType`). It accepts one shared between types, but refuses a vesting
- * transaction on a security_id that stock, warrant and equity compensation issuances share, because it cannot tell which
- * one vests. When the holder is unknown, the clash is within one type if the `securityIds` option lists `securityId` for
+ * transaction on a security_id that two of a stock, a warrant and an equity compensation issuance share, because it
+ * cannot tell which one vests. When the holder is unknown, the clash is within one type if the `securityIds` option lists `securityId` for
  * `entityType`.
  */
 export interface SecurityIdConflict {
@@ -459,7 +459,7 @@ export interface SecurityIdConflict {
   securityId: string;
   /** Where the other claim is: another source item, or only on Canton */
   origin: 'source' | 'canton';
-  /** The object that holds the security_id; one of the same type as this item if there is any. Absent when unknown. */
+  /** The object that holds the security_id, when known. A holder of this item's own type comes before any other. */
   heldBy?: { entityType: OcfEntityType; id: string };
   /** Human-readable description of the conflict */
   message: string;
@@ -490,9 +490,10 @@ export interface ReplicationDiff {
   /**
    * Security IDs claimed twice, across all four issuance types. A claim by two source items is always reported; a
    * create whose security_id is taken on Canton is reported when the `securityIds` option is given, unless this diff
-   * also deletes or renames the holder. The v34 contract refuses a clash within one type and accepts
-   * most between types; see {@link SecurityIdConflict} to tell them apart. The conflicting items are still included in the operations (they
-   * represent real source-vs-Canton diffs), but callers should handle conflicts before submitting to DAML.
+   * also deletes or renames the holder. The v34 contract refuses a clash within one type and accepts most
+   * between types; see {@link SecurityIdConflict} to tell them apart. The conflicting items are still included in the
+   * operations (they represent real source-vs-Canton diffs), but callers should handle conflicts before submitting to
+   * DAML.
    */
   conflicts: SecurityIdConflict[];
   /** Source items skipped because an earlier item has the same entity type and object ID; the first one wins. */
