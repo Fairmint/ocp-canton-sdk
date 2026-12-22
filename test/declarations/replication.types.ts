@@ -10,7 +10,6 @@
 import {
   buildCantonOcfDataMap,
   buildOcfManifest,
-  checkTeardownReady,
   computeReplicationDiff,
   countManifestObjects,
   createOcfMismatchError,
@@ -18,7 +17,6 @@ import {
   DEFAULT_INTERNAL_FIELDS,
   diffOcfObjects,
   ENTITY_OBJECT_TYPE_MAP,
-  executeReplication,
   extractCantonOcfManifest,
   getEntityTypeLabel,
   getOcfSchema,
@@ -35,51 +33,32 @@ import {
   ocfDeepEqual,
   parseOcfEntityInput,
   parseOcfObject,
-  planPurge,
-  planReplication,
-  planStopReplacement,
-  readTeardownBook,
-  reconcileStops,
   replicationComparison,
   SCHEMA_DEFAULT_EQUIVALENCE_RULES,
   sortTransactions,
-  stopPlacementWrite,
   stripInternalFields,
   TRANSACTION_SUBTYPE_MAP,
   type BuildOcfManifestOptions,
   type CantonOcfDataMap,
   type CantonRecordIndex,
   type ComputeReplicationDiffOptions,
-  type ExecuteReplicationOptions,
+  type DuplicateSourceItem,
   type ExtractCantonOcfOptions,
   type IssuerMismatch,
   type OcfComparisonOptions,
   type OcfComparisonResult,
   type OcfManifest,
   type OcfMismatchError,
-  type PlanReplicationOptions,
-  type PurgePlan,
   type ReplicationDiff,
-  type ReplicationError,
   type ReplicationItem,
-  type ReplicationPlan,
-  type ReplicationRefusal,
-  type ReplicationRestateBasis,
-  type ReplicationResult,
-  type ReplicationStep,
   type SchemaDefaultEquivalencePathMatcher,
   type SchemaDefaultEquivalenceRule,
   type SecurityIdConflict,
   type SourceReplicationItem,
-  type StopPlacement,
-  type StopReconciliation,
-  type StopReplacementPlan,
-  type TeardownReadiness,
-  type UnmappedStopReason,
 } from '../../dist/replication';
 
 // Root barrel types used in replication consumer signatures — imported from root, not from this subpath.
-import type { BookWrite, LedgerJsonApiClient, OcfEntityType, register } from '../../dist';
+import type { LedgerJsonApiClient, OcfEntityType, register } from '../../dist';
 
 type Assert<T extends true> = T;
 type IsAssignableTo<A, B> = A extends B ? true : false;
@@ -139,8 +118,6 @@ void total;
 void duplicates;
 const issuerMismatch: IssuerMismatch | undefined = diff.issuerMismatch;
 void issuerMismatch;
-const plannedBatches: PlannedCreateBatch[] = planCapTableCreateBatches([]);
-void plannedBatches;
 
 // computeReplicationDiff accepts ComputeReplicationDiffOptions
 const opts: ComputeReplicationDiffOptions = { cantonOcfData: cantonDataMap, reportDifferences: true };
@@ -220,7 +197,7 @@ void normalizedData;
 const recordIndex: CantonRecordIndex = {
   entities: new Map<OcfEntityType, Set<string>>(),
   contractIds: new Map<OcfEntityType, Map<string, string>>(),
-  securityIds: new Set<string>(),
+  securityIds: new Map([['S-1', { entityType: 'stockIssuance', id: 'ISS-1' }]]),
 };
 void recordIndex;
 
@@ -255,54 +232,3 @@ void _issuerCount;
 // Assert<true> usage to keep unused-import linter happy for type-only verifications
 type _Assert = Assert<true>;
 void (undefined as unknown as _Assert);
-
-// planReplication plans from a source and a book's key index; executeReplication writes the plan through its writer
-declare const writer: register.RegisterWriter;
-const planOptions: PlanReplicationOptions = { ledger, readAs: 'transfer-agent::1220', hashesPerShard: 32 };
-const planned: Promise<ReplicationPlan> = planReplication({ source: manifest, index: bookIndex, options: planOptions });
-const fromItems: Promise<ReplicationPlan> = planReplication({ source: [sourceItem], index: bookIndex });
-declare const plan: ReplicationPlan;
-const status: 'current' | 'ready' | 'blocked' | 'refused' = plan.status;
-const steps: ReplicationStep[] = plan.steps;
-const refusals: ReplicationRefusal[] = plan.refusals;
-// A restatement carries the contracts it was planned from, which the run checks under the writer's locks
-const restatedFrom: ReplicationRestateBasis[] = steps.flatMap((step) => (step.kind === 'restate' ? step.basis : []));
-const executeOptions: ExecuteReplicationOptions = { maxReplans: 2, onProgress: ({ plan: n, step }) => void [n, step] };
-const executed: Promise<ReplicationResult> = executeReplication(writer, plan, executeOptions);
-declare const replicationError: ReplicationError;
-const committedBefore: number | undefined = replicationError.replication?.transactions;
-void planned;
-void fromItems;
-void status;
-void steps;
-void refusals;
-void restatedFrom;
-void executed;
-void committedBefore;
-
-// The switch to a rebuilt book: readiness, stops carried over and reconciled, and the old book's purge
-declare const oldBook: register.RegisterIndex;
-declare const newBook: register.RegisterIndex;
-const readiness: TeardownReadiness = checkTeardownReady({ oldIndex: oldBook, newIndex: newBook, drainOffset: 42 });
-const readyToTearDown: boolean = readiness.ready;
-const issueCondition: string | undefined = readiness.issues[0]?.condition;
-const stopPlan: StopReplacementPlan = planStopReplacement({ oldIndexAtTeardown: oldBook, newIndex: newBook });
-const firstPlacement: StopPlacement | undefined = stopPlan.placements[0];
-const unmappedReason: UnmappedStopReason | undefined = stopPlan.unmapped[0]?.reason;
-if (firstPlacement !== undefined) {
-  const placeHolds: BookWrite = stopPlacementWrite(firstPlacement, '2026-10-23');
-  void placeHolds;
-}
-const reconciliation: StopReconciliation = reconcileStops(oldBook, newBook);
-const purge: PurgePlan = planPurge(oldBook, { byteBudget: 4_000_000 });
-const purgeTargets: number = purge.batches.reduce((total, batch) => total + batch.targets.length, 0);
-const readBook: Promise<register.RegisterIndex> = readTeardownBook(ledger, {
-  capTableId: 'test-2',
-  readAs: 'issuer::1220',
-});
-void readyToTearDown;
-void issueCondition;
-void unmappedReason;
-void reconciliation.reconciled;
-void purgeTargets;
-void readBook;

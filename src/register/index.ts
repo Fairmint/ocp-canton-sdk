@@ -8,12 +8,16 @@
  */
 
 export { admitContract, type AdmissionResult, type AdmitContractOptions } from './admission';
+export { OcpBookUpdateError, checkUpdate, findUpdateViolations, type CheckUpdateOptions } from './checks';
 export * from './draw';
 export * from './ids';
 export * from './inputs';
 export * from './limits';
+export * from './locks';
 export * from './numeric';
+export * from './plan';
 export * from './reader';
 export * from './registerIndex';
 export * from './splits';
 export * from './vesting';
+export * from './writer';

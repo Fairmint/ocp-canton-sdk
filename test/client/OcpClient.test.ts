@@ -10,6 +10,7 @@ import {
   type OcfReadableObjectType,
 } from '../../src/functions/OpenCapTable/capTable';
 import { OcpClient } from '../../src/OcpClient';
+import { RegisterIndex, RegisterWriter } from '../../src/register';
 import type { ContractResult, OcfOutputForObjectType, OcpFactoryIdentity } from '../../src/types';
 import { deliverMessages, queueWebSocketScript, resetWebSocketMock } from '../mocks/canton-deep';
 import { acsItem, anchorEvent, anchorItems, bookEvents, CONTEXT } from '../register/registerLedgerFixtures';
@@ -810,6 +811,19 @@ describe('OcpClient OpenCapTable.register', () => {
 
   beforeEach(() => {
     resetWebSocketMock();
+  });
+
+  it('builds a writer of a book, except on MainNet', () => {
+    const index = new RegisterIndex({ context: CONTEXT, offset: 1 });
+    const writerOn = (network: string) =>
+      new OcpClient({ ledger: { getNetwork: () => network } as never }).OpenCapTable.register.writer({
+        index,
+        userId: 'ledger-user',
+      });
+    const writer = writerOn('devnet');
+    expect(writer).toBeInstanceOf(RegisterWriter);
+    expect(writer.index).toBe(index);
+    expect(() => writerOn('mainnet')).toThrow('MainNet');
   });
 
   it('reads books and lists cap tables with the injected ledger client', async () => {

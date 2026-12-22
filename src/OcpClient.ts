@@ -4,7 +4,7 @@
  * The OcpClient provides a clean, organized API for OCP operations, grouped by domain:
  *
  * - **OpenCapTable**: Core cap table reads (issuer, stakeholders, stock classes, issuances, etc.), whole-book
- *   reads of the OpenCapTable-v36 register (`OpenCapTable.register`), the three-step cap table setup
+ *   reads and writes of the OpenCapTable-v36 register (`OpenCapTable.register`), the three-step cap table setup
  *   (`OpenCapTable.setup`) and the anchor's choices (`OpenCapTable.capTable`)
  *
  * Payment-stream, coupon-minter, and related validator-backed helpers were removed in v0.4.0. Consumers that need those flows must implement them against the injected ledger and validator clients (or other integration of their choice).
@@ -120,6 +120,7 @@ import {
   type ReadRegisterOptions,
   type RegisterSnapshot,
 } from './register/reader';
+import { RegisterWriter, type RegisterWriterOptions } from './register/writer';
 import type { ContractResult, GetByContractIdParams, SubmitAndWaitForTransactionResponse } from './types/common';
 import type {
   OcfConvertibleAcceptanceOutput,
@@ -869,6 +870,10 @@ export class OcpClient {
       register: {
         read: async (options) => readRegister(client, options),
         findCapTables: async (options) => findCapTables(client, options),
+        writer: (options) => {
+          assertOpenCapTableV36Network(this.network());
+          return new RegisterWriter({ ...this.withObservability(options), ledger: client });
+        },
       },
       setup,
       capTable,
@@ -962,6 +967,11 @@ interface RegisterReaderMethods {
   read: (options: ReadRegisterOptions) => Promise<RegisterSnapshot>;
   /** List the cap tables a party can read (`register.findCapTables`). */
   findCapTables: (options: FindCapTablesOptions) => Promise<FoundCapTables>;
+  /**
+   * The writer of one book, as its transfer agent: one write at a time, checked before it is submitted, never submitted
+   * twice (`register.RegisterWriter`). Use one writer per book.
+   */
+  writer: (options: Omit<RegisterWriterOptions, 'ledger'>) => RegisterWriter;
 }
 
 /**
@@ -1055,7 +1065,7 @@ interface CapTableMethods {
  * an `object_type` discriminant for type-safe pattern matching.
  */
 interface OpenCapTableMethods {
-  /** Whole-book reads: the register reader and its key index */
+  /** Whole books: the register reader, its key index and the writer */
   register: RegisterReaderMethods;
 
   /** The three-step cap table setup and the factory identity behind it */

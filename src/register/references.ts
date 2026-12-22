@@ -6,6 +6,8 @@
  */
 
 import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
+import type { OcfStockIssuance } from '../types/native';
+import type { UpdateOperation } from '../types/register';
 
 /** The issuance kinds, of every instrument, whose `security_id` names a security. */
 export const ISSUANCE_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
@@ -137,4 +139,59 @@ export function outputSecurities(entityType: OcfEntityType, record: object): str
 /** Whether a stock event may name another instrument's security among its results, without writing it. */
 export function namesAnyInstrument(entityType: OcfEntityType): boolean {
   return entityType === 'stockConversion' || entityType === 'stockReissuance';
+}
+
+/** A record's entity kind and native data. */
+export interface NamedRecord {
+  entityType: OcfEntityType;
+  data: object;
+}
+
+/** The records an operation creates, in the order the ledger writes them. */
+export function createdRecords(operation: UpdateOperation): NamedRecord[] {
+  const issuances = (list: readonly OcfStockIssuance[], balance?: OcfStockIssuance | null): NamedRecord[] =>
+    [...list, ...(balance === undefined || balance === null ? [] : [balance])].map((data) => ({
+      entityType: 'stockIssuance',
+      data,
+    }));
+  switch (operation.kind) {
+    case 'record':
+      return [{ entityType: operation.type, data: operation.data }];
+    case 'stockTransfer':
+      return [
+        { entityType: 'stockTransfer', data: operation.transfer },
+        ...issuances(operation.resulting, operation.balance),
+      ];
+    case 'stockCancellation':
+      return [{ entityType: 'stockCancellation', data: operation.cancellation }, ...issuances([], operation.balance)];
+    case 'stockRepurchase':
+      return [{ entityType: 'stockRepurchase', data: operation.repurchase }, ...issuances([], operation.balance)];
+    case 'stockConversion':
+      return [
+        { entityType: 'stockConversion', data: operation.conversion },
+        ...issuances(operation.resulting, operation.balance),
+      ];
+    case 'stockReissuance':
+      return [{ entityType: 'stockReissuance', data: operation.reissuance }, ...issuances(operation.resulting)];
+    case 'stockConsolidation':
+      return [
+        { entityType: 'stockConsolidation', data: operation.consolidation },
+        ...issuances([operation.resultingIssuance]),
+      ];
+    case 'vestingSnapshot':
+    case 'preSplitShard':
+    case 'edit':
+    case 'delete':
+    case 'setState':
+    case 'endState':
+    case 'splitUnitsIssuance':
+    case 'splitUnitsEvent':
+    case 'splitUnitsHold':
+    case 'splitUnitsState':
+    case 'freezeClass':
+    case 'unfreezeClass':
+    case 'withdrawSplit':
+    default:
+      return [];
+  }
 }

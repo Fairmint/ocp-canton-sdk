@@ -145,18 +145,6 @@ export class FakeLedger {
     return Promise.resolve({ update: { Transaction: { value: transaction } } });
   });
 
-  readonly getUpdateByOffset = jest.fn(async (params: { offset: number }) => {
-    const transaction = [...this.ledgerEffects.values()].find((candidate) => candidate.offset === params.offset);
-    if (transaction === undefined) throw new ApiError(`HTTP 404: no update at offset ${params.offset}`, 404);
-    return Promise.resolve({ update: { Transaction: { value: transaction } } });
-  });
-
-  readonly getEventsByContractId = jest.fn(async (params: { contractId: string }) => {
-    const createdEvent = this.contracts.get(params.contractId);
-    if (createdEvent === undefined) throw new ApiError(`HTTP 404: contract ${params.contractId} not found`, 404);
-    return Promise.resolve({ created: { createdEvent, synchronizerId: 'synchronizer-1' } });
-  });
-
   readonly makePostRequest = jest.fn(
     async (
       url: string,
@@ -318,16 +306,4 @@ export class FakeLedger {
       this.inFlight -= 1;
     }
   }
-}
-
-/** A clock that moves only when the writer waits, so outcome polls run at once. */
-export function steppingClock(start = 1_000_000): { now: () => number; sleep: (ms: number) => Promise<void> } {
-  let now = start;
-  return {
-    now: () => now,
-    async sleep(ms: number): Promise<void> {
-      now += ms;
-      await Promise.resolve();
-    },
-  };
 }

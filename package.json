@@ -1,7 +1,7 @@
 {
   "name": "@open-captable-protocol/canton",
   "version": "0.11.0",
-  "description": "A TypeScript SDK for the OpenCapTable-v36 register of the Open Cap Table Protocol (OCP) on Canton: OCF converters, cap table setup, an update builder, and a reader and key index",
+  "description": "A TypeScript SDK for the OpenCapTable-v36 register of the Open Cap Table Protocol (OCP) on Canton: OCF converters, cap table setup, a reader and key index, and a writer",
   "repository": {
     "type": "git",
     "url": "https://github.com/Fairmint/ocp-canton-sdk.git"

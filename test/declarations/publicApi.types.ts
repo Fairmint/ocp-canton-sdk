@@ -2,35 +2,30 @@
 /** Compile-time smoke tests for declarations exported by the built SDK. */
 
 import {
-  CapTableApply,
-  CapTableRestate,
+  CapTableUpdate,
   OcpClient,
   OcpContextManager,
   OcpErrorCodes,
   OcpValidationError,
-  assertOpenCapTableV35Network,
-  buildApplyCommand,
+  assertOpenCapTableV36Network,
   buildCancelHoldsCommand,
   buildPlaceHoldsCommand,
   buildPurgeCommand,
   buildSettleCommand,
+  buildUpdateCommand,
   findSettleResults,
-  readApplyResult,
   readPlaceHoldsResult,
   readSettleResult,
+  readUpdateResult,
   register,
   resolveFactoryIdentity,
   type AcceptIssuerAuthorizationResult,
   type AdmittedRegisterContract,
-  type ApplyOperation,
   type AuthorizeIssuerResult,
-  type BatchPlan,
   type BookInputs,
-  type BookWrite,
   type BookWriteResult,
   type BundledOcpFactoryIdentities,
   type CapTableCommand,
-  type ClaimedShards,
   type ConversionTriggerFor,
   type ConversionTriggerRight,
   type ConvertibleConversionRight,
@@ -39,7 +34,6 @@ import {
   type CreateCapTableResult,
   type CreateFactoryResult,
   type DeliveredTerms,
-  type InstrumentState,
   type IssuerAuthorizationRef,
   type IssuerDataInput,
   type LedgerJsonApiClient,
@@ -50,45 +44,24 @@ import {
   type OcfObject,
   type OcfStockAcceptance,
   type OcpFactoryIdentity,
-  type OutputVesting,
-  type PlaceHoldResult,
+  type PlaceHoldsResult,
   type PlannedDraw,
   type RatioConversionMechanism,
-  type ReconcileResult,
-  type RecordSplitError,
-  type RecordSplitResult,
   type RecordedSplit,
-  type RegisterCheckError,
-  type RegisterCheckResult,
-  type RegisterCheckRule,
-  type RegisterCheckViolation,
   type RegisterIndexFlag,
   type RegisterOpenHold,
   type RegisterRecord,
   type RegisterRejectedContract,
-  type RegisterRequirement,
   type RegisterResult,
   type RegisterTransactionResult,
-  type RegisterWriteError,
-  type RegisterWriteSummary,
-  type ReplayResult,
-  type ReplayRule,
-  type ReplayStep,
-  type ReplayedStockState,
-  type ResolvedInputs,
-  type RestateOperation,
-  type ScopedLock,
   type SettlementInTransaction,
-  type ShardStep,
-  type SplitOffender,
   type StateRestatement,
   type StockClassConversionRight,
   type StockSecurityState,
   type SubmitAndWaitForTransactionResponse,
-  type UnresolvedCommand,
+  type UpdateOperation,
   type WarrantExerciseTrigger,
   type WithdrawAuthorizationResult,
-  type WriterLockProvider,
 } from '../../dist';
 import {
   damlDateToDateString,
@@ -202,7 +175,7 @@ function verifyPublishedUtilsApi(candidateEntityType: string): void {
 void verifyPublishedEntityTypes;
 void verifyPublishedUtilsApi;
 
-type PublishedCanonicalConvertibleTrigger = ConversionTriggerFor<ConvertibleConversionRight>;
+type PublishedCanonicalConvertibleTrigger = ConversionTriggerFor<ConversionTriggerRight>;
 type PublishedCanonicalWarrantTrigger = ConversionTriggerFor<ConversionTriggerRight>;
 
 const publishedConvertibleTriggerIsCanonical: Assert<
@@ -319,8 +292,6 @@ void publishedInvalidScalarTrigger;
 
 declare const publishedState: StockSecurityState;
 declare const publishedSplits: RecordedSplit[];
-declare const publishedShards: ClaimedShards;
-declare const publishedOutputs: OutputVesting[];
 
 const publishedDerivedId: string = register.deriveId({
   capTableId: 'test-1',
@@ -331,21 +302,14 @@ const publishedDerivedId: string = register.deriveId({
 });
 // @ts-expect-error derived-ID roles are a fixed vocabulary
 register.deriveId({ capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'issuance', index: 0 });
-const publishedClaimStep: ShardStep = register.simulateClaim(publishedShards, register.claimHash('object', 'ID-1'));
 const publishedApplied: RegisterResult<StockSecurityState> = register.applySplits(
   publishedSplits,
   '2025-01-10',
   publishedState
 );
-const publishedOutputsCheck: RegisterCheckResult = register.checkOutputsVesting(
-  '2025-01-10',
-  'TR-1',
-  [publishedState],
-  publishedOutputs
-);
 const publishedFloor: string = register.floorMulDiv('1000', '250', '1000');
 const publishedUnits: bigint = register.floorMulDivUnits(1n, 1n, 3n);
-const publishedCap: number = register.MAX_HASHES_PER_SHARD;
+const publishedCap: number = register.MAX_CONTRACTS_PER_PURGE;
 const publishedVestingIsTagged: StockSecurityState['vesting'] = { kind: 'on_terms', vesting_terms_id: 'VT-1' };
 // @ts-expect-error vesting on terms names its vesting terms
 const publishedVestingMissingTerms: StockSecurityState['vesting'] = { kind: 'on_terms' };
@@ -358,8 +322,6 @@ if (publishedApplied.ok) {
 }
 
 void publishedDerivedId;
-void publishedClaimStep;
-void publishedOutputsCheck;
 void publishedFloor;
 void publishedUnits;
 void publishedCap;
@@ -392,11 +354,11 @@ const publishedViaClient: Promise<register.RegisterSnapshot> = new OcpClient({
 const publishedCapTables: Promise<register.FoundCapTables> = register.findCapTables(publishedLedger, {
   party: 'issuer::1220',
 });
-const publishedIndexRecord: RegisterRecord | null = publishedIndex.record('ID-1');
-if (publishedIndexRecord?.entityType === 'stakeholder' && publishedIndexRecord.data !== null) {
-  const stakeholderType: string = publishedIndexRecord.data.stakeholder_type;
-  void stakeholderType;
-}
+// An ID is one object's of its type, so a record is found by both, and its data has the type's shape
+const publishedStakeholderType: string | undefined = publishedIndex.record('stakeholder', 'ID-1')?.data
+  ?.stakeholder_type;
+// @ts-expect-error an ID alone names no record
+publishedIndex.record('ID-1');
 const publishedFlags: RegisterIndexFlag[] = publishedIndex.flags();
 const publishedHolds: RegisterOpenHold[] = publishedIndex.openHolds('S-A1', '2025-01-10');
 const publishedQuantity: string = publishedIndex.currentQuantity('S-A1', '2025-01-10');
@@ -408,6 +370,7 @@ const publishedFormat: register.RegisterEventFormat = register.registerEventForm
 void publishedSnapshot;
 void publishedViaClient;
 void publishedCapTables;
+void publishedStakeholderType;
 void publishedFlags;
 void publishedHolds;
 void publishedQuantity;
@@ -426,7 +389,7 @@ const publishedSetupClient = new OcpClient({ ledger: publishedLedger, factory: p
 const publishedResolvedFactory: OcpFactoryIdentity = resolveFactoryIdentity('devnet', publishedFactoryIdentity);
 const publishedBundledIdentities: BundledOcpFactoryIdentities = {};
 void resolveFactoryIdentity('devnet', undefined, publishedBundledIdentities);
-assertOpenCapTableV35Network('devnet');
+assertOpenCapTableV36Network('devnet');
 
 const publishedCreateFactory: Promise<CreateFactoryResult> = publishedSetupClient.OpenCapTable.setup.createFactory();
 const publishedFindFactory: Promise<LiveOcpFactory> = publishedSetupClient.OpenCapTable.setup.findFactory();
@@ -502,29 +465,31 @@ const publishedInputs: BookInputs = {
   records: [{ entityType: 'stakeholder', contractId: 'cid-1' }],
 };
 const publishedAnchor = { capTableContractId: 'anchor-1', transferAgent: 'ta::1220', inputs: publishedInputs };
-const publishedApply: CapTableCommand = new CapTableApply(publishedAnchor)
+const publishedUpdate: CapTableCommand = new CapTableUpdate(publishedAnchor)
   .create('stakeholder', publishedStakeholder)
   .stockTransfer({ transfer: publishedTransfer, resulting: [publishedIssuance], balance: null })
   .vestingSnapshot({ securityId: 'S-1', asOf: '2025-01-01', vested: '10' })
-  .preSplitShard('00000000')
-  .build();
-// @ts-expect-error the issuer is written with the cap table and edited by CapTable_Restate
-new CapTableApply(publishedAnchor).create('issuer', publishedIssuer);
-// @ts-expect-error a bundled stock event is written with its output issuances, never as a plain record
-const publishedPlainTransfer: ApplyOperation = { kind: 'record', type: 'stockTransfer', data: publishedTransfer };
-const publishedOperations: ApplyOperation[] = [{ kind: 'preSplitShard', prefix: '00000001' }];
-const publishedBuilt: CapTableCommand = buildApplyCommand(publishedAnchor, publishedOperations);
-const publishedApplyCreated: BookWriteResult = readApplyResult(publishedResponse, { capTableContractId: 'anchor-1' });
-const publishedRecordRef: string | undefined = publishedApplyCreated.records.get('SH-1')?.entityType;
-const publishedRestate: CapTableCommand = new CapTableRestate(publishedAnchor)
   .edit('issuer', publishedIssuer)
+  .delete('stakeholder', 'SH-1')
   .setState(publishedRestated)
   .build();
-// @ts-expect-error the builders only build: writes go through the register writer, under its locks and checks
-void new CapTableRestate(publishedAnchor).delete('SH-1').execute();
-// @ts-expect-error a builder takes no ledger client
-void new CapTableApply(publishedAnchor, publishedLedger);
-const publishedRestateOperation: RestateOperation = { kind: 'setState', state: { ...publishedRestated, seq: 3 } };
+// @ts-expect-error the issuer is written with the cap table, and only edited
+new CapTableUpdate(publishedAnchor).create('issuer', publishedIssuer);
+// @ts-expect-error a bundled stock event is written with its output issuances, never as a plain record
+const publishedPlainTransfer: UpdateOperation = { kind: 'record', type: 'stockTransfer', data: publishedTransfer };
+const publishedOperations: UpdateOperation[] = [
+  { kind: 'freezeClass', stockClassId: 'CLS-A' },
+  { kind: 'splitUnitsIssuance', splitId: 'SPLIT-1', issuanceId: 'ISS-1', mode: 'stated' },
+  { kind: 'unfreezeClass', stockClassId: 'CLS-A' },
+];
+const publishedBuilt: CapTableCommand = buildUpdateCommand(
+  { ...publishedAnchor, batchId: 'batch-1' },
+  publishedOperations
+);
+const publishedWritten: BookWriteResult = readUpdateResult(publishedResponse, { capTableContractId: 'anchor-1' });
+const publishedRecordRef: string | undefined = publishedWritten.records[0]?.entityType;
+// @ts-expect-error a builder only builds: the register writer submits, under its lock and checks
+void new CapTableUpdate(publishedAnchor).preSplitShard('00000000').execute();
 // @ts-expect-error a restated state always states accelerated_since_snapshot
 const publishedUnstated: StateRestatement = { ...publishedRestated, accelerated_since_snapshot: undefined };
 const publishedPlaceHolds: CapTableCommand = buildPlaceHoldsCommand({
@@ -535,7 +500,7 @@ const publishedPlaceHolds: CapTableCommand = buildPlaceHoldsCommand({
   reasonText: 'Trade T-1',
   lots: [{ security_id: 'S-1', quantity: '100', origin_issuance: 'cid-ISS' }],
 });
-const publishedHoldResults: PlaceHoldResult[] = readPlaceHoldsResult(publishedResponse);
+const publishedHoldResults: PlaceHoldsResult = readPlaceHoldsResult(publishedResponse);
 const publishedCancel: CapTableCommand = buildCancelHoldsCommand({
   ...publishedAnchor,
   date: '2025-06-02',
@@ -582,16 +547,14 @@ if (publishedFirstLot?.kind === 'draw') {
   void buyerState;
   void balanceState;
 }
-const publishedViaClientApply: CapTableApply = new OcpClient({ ledger: publishedLedger }).OpenCapTable.capTable.apply(
-  publishedAnchor
-);
+const publishedViaClientUpdate: CapTableUpdate = new OcpClient({
+  ledger: publishedLedger,
+}).OpenCapTable.capTable.update(publishedAnchor);
 
-void publishedApply;
+void publishedUpdate;
 void publishedPlainTransfer;
 void publishedBuilt;
 void publishedRecordRef;
-void publishedRestate;
-void publishedRestateOperation;
 void publishedUnstated;
 void publishedPlaceHolds;
 void publishedHoldResults;
@@ -599,203 +562,62 @@ void publishedCancel;
 void publishedPurge;
 void publishedSettle;
 void publishedFound;
-void publishedViaClientApply;
+void publishedViaClientUpdate;
 
-// ── Book inputs resolution and batch sizing ───────────────────────────────────────────────────────────────────────
+// ── Inputs, the writer, its check and the plan of a whole book ───────────────────────────────────────────────────
 
-const publishedWrite: BookWrite = {
-  kind: 'settle',
-  settlementId: 'T-1',
-  date: '2025-06-02',
-  buyer: { kind: 'existingStakeholder', stakeholderId: 'SH-B' },
-  lots: [{ kind: 'cancel', hold: { security_id: 'S-2', hold_id: 'H-2', reason_text: 'undrawn' } }],
-};
-const publishedResolved: ResolvedInputs = register.resolveInputs(publishedIndex, publishedWrite, { byteBudget: 1024 });
+const publishedOperation: UpdateOperation = { kind: 'record', type: 'stakeholder', data: publishedStakeholder };
+const publishedResolved: register.ResolvedInputs = register.resolveUpdateInputs(publishedIndex, [publishedOperation]);
 const publishedResolvedInputs: BookInputs = publishedResolved.inputs;
-const publishedOrigin: string | undefined = publishedResolved.originIssuances.get('S-1');
-const publishedPlan: BatchPlan = register.planBatches(publishedIndex, [
-  {
-    kind: 'record',
-    type: 'stakeholder',
-    data: { object_type: 'STAKEHOLDER', id: 'SH-1', name: { legal_name: 'One' }, stakeholder_type: 'INDIVIDUAL' },
-  },
-]);
-const publishedFirstBatch = publishedPlan.batches[0];
-if (publishedFirstBatch?.kind === 'restate') {
-  const restated: RestateOperation[] = publishedFirstBatch.operations;
-  void restated;
-}
-const publishedOverLimits: string[] = register.exceededLimits('apply', publishedResolved.usage);
-const publishedRequirements: RegisterRequirement[] = register.requirementsOf('stockClassSplit', {
-  object_type: 'TX_STOCK_CLASS_SPLIT',
-  id: 'SPLIT-1',
-  date: '2025-01-01',
-  stock_class_id: 'CLS-A',
-  split_ratio: { numerator: '2', denominator: '1' },
-});
-// @ts-expect-error an index resolves the inputs of a batch, never of an unknown write
-void register.resolveInputs(publishedIndex, { kind: 'purge', targets: [] });
-const publishedResolvingApply: CapTableCommand = new CapTableApply({
-  capTableContractId: 'anchor-1',
-  transferAgent: 'ta::1220',
-  index: publishedIndex,
-})
-  .create('stakeholder', {
-    object_type: 'STAKEHOLDER',
-    id: 'SH-2',
-    name: { legal_name: 'Two' },
-    stakeholder_type: 'INDIVIDUAL',
-  })
-  .build();
+const publishedMissing: register.MissingInput[] = publishedResolved.missing;
 
-void publishedResolvedInputs;
-void publishedOrigin;
-void publishedOverLimits;
-void publishedRequirements;
-void publishedResolvingApply;
-
-// ── One writer per issuer: scoped locks and command outcomes ────────────────────────────────────────────────────
-
-const publishedLocks: WriterLockProvider = new register.InProcessLockProvider();
+const publishedLocks: register.WriterLockProvider = new register.InProcessLockProvider();
 const publishedWriter = new register.RegisterWriter({
   ledger: publishedLedger,
-  context: publishedIndex.context,
-  transferAgent: publishedIndex.context.transfer_agent,
   index: publishedIndex,
   locks: publishedLocks,
   outcome: { timeoutMs: 60_000, pollMs: 500 },
 });
 const publishedViaClientWriter: register.RegisterWriter = new OcpClient({
   ledger: publishedLedger,
-}).OpenCapTable.register.writer({
-  context: publishedIndex.context,
-  transferAgent: publishedIndex.context.transfer_agent,
-  index: publishedIndex,
-});
-const publishedScopes: ScopedLock[] = register.writeScopes(publishedIndex, publishedWrite);
-const publishedSummary: Promise<RegisterWriteSummary> = publishedWriter.apply([
-  {
-    kind: 'record',
-    type: 'stakeholder',
-    data: { object_type: 'STAKEHOLDER', id: 'SH-3', name: { legal_name: 'Three' }, stakeholder_type: 'INDIVIDUAL' },
-  },
-]);
-const publishedSubmitted: Promise<number> = publishedWriter
-  .submit({
-    scopes: [register.classScope('CLS-A'), { scope: 'issuer', mode: 'shared' }],
-    check: (index) => {
-      void index.currentQuantity('S-A1', '2025-01-10');
-    },
-    build: () => publishedResolvingApply,
-    decode: (response) => response.transaction.offset,
-  })
-  .then((committed) => committed.result);
-const publishedUnresolved: UnresolvedCommand[] = publishedWriter.unresolved();
-const publishedReconciled: Promise<ReconcileResult> = publishedWriter.reconcile('ocp-CapTable_Apply-0', {
-  assume: 'absent',
-});
-const publishedCommandId: string = register.registerCommandId(publishedIndex.context, publishedResolvingApply);
-declare const publishedWriteFailure: RegisterWriteError;
-const publishedCommittedBefore: number | undefined = publishedWriteFailure.committed?.length;
-// An unknown outcome is the writer's to settle (reconcile), never a raw resubmission
-const publishedUnknownOutcome: boolean =
-  'code' in publishedWriteFailure && publishedWriteFailure.code === OcpErrorCodes.OUTCOME_UNKNOWN;
-// @ts-expect-error a lock scope names one of the register's four scopes
-const publishedBadScope: ScopedLock = { scope: 'stakeholder:SH-1', mode: 'exclusive' };
-
-void publishedViaClientWriter;
-void publishedScopes;
-void publishedSummary;
-void publishedSubmitted;
-void publishedUnresolved;
-void publishedReconciled;
-void publishedCommandId;
-void publishedCommittedBefore;
-void publishedUnknownOutcome;
-void publishedBadScope;
-
-// ── Offline replay of a book's OCF ──────────────────────────────────────────────────────────────────────────────
-
-const publishedReplay: ReplayResult = register.replayOcf(
-  {
-    issuer: null,
-    stakeholders: [
-      { object_type: 'STAKEHOLDER', id: 'SH-1', name: { legal_name: 'One' }, stakeholder_type: 'INDIVIDUAL' },
-    ],
-    stockClasses: [],
-    stockPlans: [],
-    vestingTerms: [],
-    valuations: [],
-    documents: [],
-    financings: [],
-    stockLegendTemplates: [],
-    transactions: [],
-  },
-  { capTableId: 'test-1' }
+}).OpenCapTable.register.writer({ index: publishedIndex });
+const publishedCommitted: Promise<register.RegisterCommitted<BookWriteResult>> = publishedWriter.update(
+  [publishedOperation],
+  { checks: { scope: 'partial' } }
 );
-const publishedReplayStep: ReplayStep | undefined = publishedReplay.steps[0];
-const publishedReplayOperation: ApplyOperation | null | undefined = publishedReplayStep?.operation;
-const publishedReplayRule: ReplayRule | undefined = publishedReplay.violations[0]?.rule;
-const publishedReplayedState: ReplayedStockState | undefined = publishedReplay.states.get('S-1');
-const publishedInstrument: InstrumentState | undefined = publishedReplay.instruments.get('W-1');
-// @ts-expect-error a replayed state carries no context: the replay knows only the cap table ID
-void publishedReplayedState?.context;
+// @ts-expect-error a check is configured or turned off with `false`
+void publishedWriter.update([publishedOperation], { checks: true });
+const publishedSubmitted: Promise<number> = publishedWriter
+  .submit({ build: () => publishedPlaceHolds, decode: (response) => readPlaceHoldsResult(response).lots.length })
+  .then((committed) => committed.result);
+const publishedSession: Promise<number> = publishedWriter.session(async (session) => {
+  await session.beginBatch('batch-1');
+  await session.update([publishedOperation], { batchId: 'batch-1', checks: false });
+  return (await session.endBatch('batch-1')).offset;
+});
+const publishedUnresolved: register.UnresolvedCommand | null = publishedWriter.unresolved();
+const publishedReconciled: Promise<register.ReconcileResult> = publishedWriter.reconcile('absent');
+const publishedOutcomeCode: string = OcpErrorCodes.OUTCOME_UNKNOWN;
+declare const publishedCheckFailure: register.OcpBookUpdateError;
+const publishedCheckRule: string | undefined = publishedCheckFailure.violations[0]?.rule;
 
-void publishedReplayOperation;
-void publishedReplayRule;
-void publishedInstrument;
-
-// ── Off-ledger checks and the split procedure ───────────────────────────────────────────────────────────────────
-
-const publishedViolations: RegisterCheckViolation[] = register.writeViolations(publishedIndex, publishedWrite, {
-  today: '2026-10-23',
-  ceilings: false,
+const publishedPlan: register.BookPlan = register.planBook([publishedIssuer, publishedStakeholder], {
+  maxUpdateBytes: 250_000,
 });
-const publishedViolationRule: RegisterCheckRule | undefined = publishedViolations[0]?.rule;
-register.checkWrite(publishedIndex, publishedWrite, { today: '2026-10-23' });
-// @ts-expect-error the checks need the ledger date
-register.checkWrite(publishedIndex, publishedWrite, {});
-declare const publishedCheckFailure: RegisterCheckError;
-const publishedCheckFailures: number | undefined = publishedCheckFailure.violations?.length;
-const publishedCheckedApply: Promise<RegisterWriteSummary> = publishedWriter.apply([], {
-  checks: { ceilings: false },
-});
-const publishedUncheckedRestate: Promise<RegisterWriteSummary> = publishedWriter.restate([], { checks: false });
-const publishedSession: Promise<number> = publishedWriter.session([register.classScope('CLS-A')], async (session) => {
-  const committed = await session.submit({
-    scopes: [register.classScope('CLS-A')],
-    build: () => publishedResolvingApply,
-    decode: (response) => response.transaction.offset,
-  });
-  await session.apply([], { checks: true });
-  return committed.offset;
-});
-const publishedSplit: Promise<RecordSplitResult> = register.recordSplit(publishedWriter, {
-  object_type: 'TX_STOCK_CLASS_SPLIT',
-  id: 'SPLIT-1',
-  date: '2026-11-01',
-  stock_class_id: 'CLS-A',
-  split_ratio: { numerator: '2', denominator: '1' },
-});
-const publishedOffenders: SplitOffender[] = register.splitOffenders(publishedIndex, {
-  id: 'SPLIT-1',
-  date: '2026-11-01',
-  stock_class_id: 'CLS-A',
-});
-declare const publishedSplitFailure: RecordSplitError;
-const publishedSplitOffenders: readonly SplitOffender[] | undefined = publishedSplitFailure.offenders;
-const publishedReferrers: RegisterRecord[] = publishedIndex.referrersOf('SH-1');
+const publishedPlannedUpdates: UpdateOperation[][] = publishedPlan.updates;
 const publishedNaming: RegisterRecord[] = publishedIndex.recordsNaming('S-A1');
 const publishedClassStates: number = publishedIndex.statesOfClass('CLS-A').length;
 
-void publishedViolationRule;
-void publishedCheckFailures;
-void publishedCheckedApply;
-void publishedUncheckedRestate;
+void publishedResolvedInputs;
+void publishedMissing;
+void publishedViaClientWriter;
+void publishedCommitted;
+void publishedSubmitted;
 void publishedSession;
-void publishedSplit;
-void publishedOffenders;
-void publishedSplitOffenders;
-void publishedReferrers;
+void publishedUnresolved;
+void publishedReconciled;
+void publishedOutcomeCode;
+void publishedCheckRule;
+void publishedPlannedUpdates;
 void publishedNaming;
 void publishedClassStates;

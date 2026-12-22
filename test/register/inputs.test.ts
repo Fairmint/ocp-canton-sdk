@@ -233,6 +233,38 @@ describe('resolveUpdateInputs: corrections', () => {
     );
   });
 
+  it('settles an event for a split that the same update records', () => {
+    const transfer = stockTransfer({ balance_security_id: 'S-B2' });
+    const output = (id: string, securityId: string, quantity: string) =>
+      stockIssuance({ id, security_id: securityId, quantity });
+    const index = baseBook()
+      .record('stockTransfer', transfer)
+      .record('stockIssuance', output('ISS-B1', 'S-B1', '400'))
+      .record('stockIssuance', output('ISS-B2', 'S-B2', '600'))
+      .index();
+    const recorded = stockClassSplit('SPLIT-1', 'CLS-A', '2024-01-01');
+    const { inputs } = resolveUpdateInputs(index, [
+      { kind: 'freezeClass', stockClassId: 'CLS-A' },
+      {
+        kind: 'record',
+        type: 'stockClassSplit',
+        data: { ...recorded, split_ratio: { numerator: '2', denominator: '1000' } },
+      },
+      {
+        kind: 'splitUnitsEvent',
+        splitId: 'SPLIT-1',
+        event: { objectType: 'TX_STOCK_TRANSFER', objectId: transfer.id },
+        originIssuanceIds: ['ISS-A1'],
+        originOffsets: ['0'],
+        outputIssuanceIds: ['ISS-B1', 'ISS-B2'],
+      },
+    ]);
+    // The balance is scaled after the 400 shares of the first output
+    expect(inputs.shards).toContain(
+      initialShardOf('split_offset', encodeFields(['TX_STOCK_ISSUANCE', 'ISS-B2', 'SPLIT-1', '400.0']))
+    );
+  });
+
   it('names a shard to pre-split by its prefix', () => {
     const index = baseBook().index();
     expect(resolveUpdateInputs(index, [{ kind: 'preSplitShard', prefix: '00000000' }]).inputs.shards).toEqual([

@@ -1,0 +1,157 @@
+import { planBook } from '../../src/register/plan';
+import type { OcfStockIssuance } from '../../src/types/native';
+import type { UpdateOperation } from '../../src/types/register';
+import {
+  document,
+  financing,
+  stakeholder,
+  stockAcceptance,
+  stockClass,
+  stockClassSplit,
+  stockIssuance,
+  stockPlan,
+  stockTransfer,
+  vestingStart,
+  vestingTerms,
+  warrantIssuance,
+} from './bookFixtures';
+
+const ISSUER = {
+  object_type: 'ISSUER',
+  id: 'ISSUER-1',
+  legal_name: 'Example Corp',
+  formation_date: '2020-01-01',
+  country_of_formation: 'US',
+  tax_ids: [],
+};
+
+function lot(id: string, securityId: string, date: string): OcfStockIssuance {
+  return stockIssuance({ id, security_id: securityId, date });
+}
+
+/** The ID of the record each operation writes, or the operation's kind. */
+function shape(operation: UpdateOperation): string {
+  if (operation.kind === 'record') return operation.data.id;
+  if (operation.kind === 'stockTransfer') {
+    const written = [...operation.resulting, ...(operation.balance ? [operation.balance] : [])];
+    return `${operation.transfer.id}(${written.map(({ id }) => id).join(',')})`;
+  }
+  return operation.kind;
+}
+
+const shapes = (source: unknown[], maxUpdateBytes?: number): string[][] =>
+  planBook(source, maxUpdateBytes === undefined ? {} : { maxUpdateBytes }).updates.map((update) => update.map(shape));
+
+const DEFINITIONS = [stakeholder('SH-A'), stakeholder('SH-B'), stockClass('CLS-A')];
+
+describe('planBook', () => {
+  it('orders a book given in any order, and gives the issuer apart', () => {
+    const source = [
+      document('DOC', ['SH-A']),
+      financing('FIN', ['ISS-A1']),
+      stockAcceptance('ACC', 'S-A1', '2024-02-01'),
+      lot('ISS-A1', 'S-A1', '2024-01-15'),
+      warrantIssuance('WAR', 'S-W1'),
+      stockPlan('PLAN', ['CLS-A']),
+      stockClass('CLS-A'),
+      vestingTerms('VT'),
+      stakeholder('SH-A'),
+      ISSUER,
+    ];
+    const plan = planBook(source);
+    expect(plan.issuer?.id).toBe('ISSUER-1');
+    expect(plan.unplanned).toEqual([]);
+    expect(plan.updates.map((update) => update.map(shape))).toEqual([
+      ['SH-A', 'VT', 'CLS-A', 'PLAN', 'WAR', 'ISS-A1', 'ACC', 'DOC', 'FIN'],
+    ]);
+    expect(planBook([...source].reverse()).updates).toEqual(plan.updates);
+  });
+
+  it('writes an event with its issuances, and a record on a lot after what created the lot', () => {
+    const transfer = stockTransfer({ date: '2024-03-01', balance_security_id: 'S-B2' });
+    const updates = shapes([
+      ...DEFINITIONS,
+      vestingStart('EARLY', 'S-B1'),
+      lot('ISS-B2', 'S-B2', '2024-03-01'),
+      lot('ISS-B1', 'S-B1', '2024-03-01'),
+      transfer,
+      lot('ISS-A1', 'S-A1', '2024-01-15'),
+    ]);
+    expect(updates).toEqual([['SH-A', 'SH-B', 'CLS-A', 'ISS-A1', `${transfer.id}(ISS-B1,ISS-B2)`, 'EARLY']]);
+  });
+
+  it('writes a split between what is dated before it and what is dated on or after it', () => {
+    expect(
+      shapes([
+        ...DEFINITIONS,
+        lot('ISS-2', 'S-2', '2024-06-01'),
+        lot('ISS-1', 'S-1', '2024-05-31'),
+        stockClassSplit('SPLIT', 'CLS-A', '2024-06-01'),
+      ])
+    ).toEqual([['SH-A', 'SH-B', 'CLS-A', 'ISS-1'], ['freezeClass', 'SPLIT', 'unfreezeClass'], ['ISS-2']]);
+  });
+
+  it('keeps each update within the size given, and one larger operation on its own', () => {
+    expect(shapes(DEFINITIONS, 1)).toEqual([['SH-A'], ['SH-B'], ['CLS-A']]);
+    const size = JSON.stringify({ kind: 'record', type: 'stakeholder', data: stakeholder('SH-A') }).length;
+    expect(shapes(DEFINITIONS, 2 * size)).toEqual([['SH-A', 'SH-B'], ['CLS-A']]);
+    expect(() => shapes([], 0)).toThrow('maxUpdateBytes');
+  });
+
+  it('says what it leaves out, and why', () => {
+    const [first, second] = [
+      stockTransfer({ id: 'T-1', security_id: 'S-1', resulting_security_ids: ['S-2'] }),
+      stockTransfer({ id: 'T-2', security_id: 'S-2', resulting_security_ids: ['S-1'] }),
+    ];
+    const { updates, unplanned } = planBook([
+      'text',
+      { object_type: 'UNKNOWN', id: 'X' },
+      { object_type: 'STAKEHOLDER', id: 'BAD' },
+      ISSUER,
+      { ...ISSUER, id: 'ISSUER-2' },
+      {
+        object_type: 'TX_STOCK_CONSOLIDATION',
+        id: 'CON',
+        date: '2024-01-01',
+        security_ids: ['S-9'],
+        resulting_security_id: 'NONE',
+        reason_text: 'Tidy up',
+      },
+      first,
+      second,
+      lot('ISS-1', 'S-1', '2024-01-01'),
+      lot('ISS-2', 'S-2', '2024-01-01'),
+    ]);
+    expect(updates).toEqual([]);
+    expect(unplanned.map(({ position, objectId }) => [position, objectId])).toEqual([
+      [0, null],
+      [1, 'X'],
+      [2, 'BAD'],
+      [4, 'ISSUER-2'],
+      [5, 'CON'],
+      [6, 'T-1'],
+      [7, 'T-2'],
+      [8, 'ISS-1'],
+      [9, 'ISS-2'],
+    ]);
+  });
+
+  it('orders a long chain of transfers', () => {
+    const count = 3000;
+    const source: unknown[] = [...DEFINITIONS, lot('ISS-0', 'S-0', '2024-01-01')];
+    for (let place = count; place > 0; place -= 1) {
+      source.push(
+        lot(`ISS-${place}`, `S-${place}`, '2024-01-01'),
+        stockTransfer({
+          id: `T-${place}`,
+          date: '2024-01-01',
+          security_id: `S-${place - 1}`,
+          resulting_security_ids: [`S-${place}`],
+        })
+      );
+    }
+    const written = shapes(source).flat();
+    expect(written).toHaveLength(count + 4);
+    expect(written.slice(-2)).toEqual([`T-${count - 1}(ISS-${count - 1})`, `T-${count}(ISS-${count})`]);
+  });
+});

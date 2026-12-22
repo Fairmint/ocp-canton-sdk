@@ -19,7 +19,7 @@ import {
   type OcfEntityType,
   type OcfReadableObjectType,
 } from '../functions/OpenCapTable/capTable/entityTypes';
-import type { OcfStockIssuance } from '../types/native';
+import type { OcfStockClassSplit, OcfStockIssuance } from '../types/native';
 import type {
   BookInputs,
   IdNamespace,
@@ -28,11 +28,13 @@ import type {
   RegisterRecord,
   SettleBuyer,
   SettleLot,
+  SplitRatio,
   UpdateOperation,
 } from '../types/register';
 import { claimHash, encodeFields, isDerivedForm, objectClaimId } from './ids';
 import {
   consumedSecurities,
+  createdRecords,
   ISSUANCE_TYPES,
   namedBalance,
   namesAnyInstrument,
@@ -40,6 +42,7 @@ import {
   outputSecurities,
   referencesOf,
   resultingSecurities,
+  type NamedRecord,
 } from './references';
 import type { RegisterIndex } from './registerIndex';
 import { outputOffsets, showOffset, splitOffset } from './splitUnits';
@@ -82,10 +85,13 @@ export function describeMissingInput(missing: MissingInput): string {
   return `operation ${missing.operationIndex} needs ${what}`;
 }
 
-/** A record's entity kind and native data. */
-export interface NamedRecord {
-  entityType: OcfEntityType;
-  data: object;
+/** The stock security a non-consuming record or a correction changes the state of, which raises its `seq`. */
+function touchedSecurity(operation: UpdateOperation): string | null {
+  if (operation.kind === 'vestingSnapshot') return operation.securityId;
+  if (operation.kind === 'setState') return operation.state.security_id;
+  if (operation.kind !== 'record' || !NON_CONSUMING_TYPES.has(operation.type)) return null;
+  const { security_id: securityId } = operation.data as { security_id?: unknown };
+  return typeof securityId === 'string' ? securityId : null;
 }
 
 function objectId(data: object): string {
@@ -97,66 +103,8 @@ function objectKey(entityType: OcfEntityType, id: string): OcfObjectKey {
   return { objectType: ENTITY_REGISTRY[entityType].objectType, objectId: id };
 }
 
-/** The records an operation creates, in the order the ledger writes them. */
-function createdRecords(operation: UpdateOperation): NamedRecord[] {
-  const issuances = (list: readonly OcfStockIssuance[], balance?: OcfStockIssuance | null): NamedRecord[] =>
-    [...list, ...(balance === undefined || balance === null ? [] : [balance])].map((data) => ({
-      entityType: 'stockIssuance',
-      data,
-    }));
-  switch (operation.kind) {
-    case 'record':
-      return [{ entityType: operation.type, data: operation.data }];
-    case 'stockTransfer':
-      return [
-        { entityType: 'stockTransfer', data: operation.transfer },
-        ...issuances(operation.resulting, operation.balance),
-      ];
-    case 'stockCancellation':
-      return [{ entityType: 'stockCancellation', data: operation.cancellation }, ...issuances([], operation.balance)];
-    case 'stockRepurchase':
-      return [{ entityType: 'stockRepurchase', data: operation.repurchase }, ...issuances([], operation.balance)];
-    case 'stockConversion':
-      return [
-        { entityType: 'stockConversion', data: operation.conversion },
-        ...issuances(operation.resulting, operation.balance),
-      ];
-    case 'stockReissuance':
-      return [{ entityType: 'stockReissuance', data: operation.reissuance }, ...issuances(operation.resulting)];
-    case 'stockConsolidation':
-      return [
-        { entityType: 'stockConsolidation', data: operation.consolidation },
-        ...issuances([operation.resultingIssuance]),
-      ];
-    case 'vestingSnapshot':
-    case 'preSplitShard':
-    case 'edit':
-    case 'delete':
-    case 'setState':
-    case 'endState':
-    case 'splitUnitsIssuance':
-    case 'splitUnitsEvent':
-    case 'splitUnitsHold':
-    case 'splitUnitsState':
-    case 'freezeClass':
-    case 'unfreezeClass':
-    case 'withdrawSplit':
-    default:
-      return [];
-  }
-}
-
-/** The stock security a non-consuming record or a correction changes the state of, which raises its `seq`. */
-function touchedSecurity(operation: UpdateOperation): string | null {
-  if (operation.kind === 'vestingSnapshot') return operation.securityId;
-  if (operation.kind === 'setState') return operation.state.security_id;
-  if (operation.kind !== 'record' || !NON_CONSUMING_TYPES.has(operation.type)) return null;
-  const { security_id: securityId } = operation.data as { security_id?: unknown };
-  return typeof securityId === 'string' ? securityId : null;
-}
-
 /** Whether the register marked a security a stock event names as one the event did not write. */
-export function isNamedOnly(index: RegisterIndex, key: OcfObjectKey, event: NamedRecord, securityId: string): boolean {
+function isNamedOnly(index: RegisterIndex, key: OcfObjectKey, event: NamedRecord, securityId: string): boolean {
   const marked = (namespace: IdNamespace, id: string): boolean => {
     const hash = claimHash(namespace, id);
     return index.shardFor(hash)?.shard.claimed.includes(hash) ?? false;
@@ -179,6 +127,7 @@ class InputCollector {
   private readonly missingKeys = new Set<string>();
   private readonly createdKeys = new Set<string>();
   private readonly createdIssuances = new Map<string, NamedRecord>();
+  private readonly createdSplits = new Map<string, SplitRatio>();
   private readonly consumed = new Set<string>();
   /** How often the update raises each security's `seq` */
   private readonly raised = new Map<string, number>();
@@ -194,6 +143,10 @@ class InputCollector {
       for (const created of createdRecords(operation)) {
         this.createdKeys.add(`${created.entityType}:${objectId(created.data)}`);
         for (const securityId of consumedSecurities(created.entityType, created.data)) this.consumed.add(securityId);
+        if (created.entityType === 'stockClassSplit') {
+          const split = created.data as OcfStockClassSplit;
+          this.createdSplits.set(split.id, split.split_ratio);
+        }
         if (ISSUANCE_TYPES.has(created.entityType)) {
           const { security_id: securityId } = created.data as { security_id?: unknown };
           if (typeof securityId === 'string') this.createdIssuances.set(securityId, created);
@@ -480,14 +433,17 @@ class InputCollector {
     this.shard('split_stated', claim);
   }
 
+  /** A split's ratio: one the class's epoch has recorded, or one this update records. */
+  private splitRatio(stockClassId: string, splitId: string): SplitRatio | undefined {
+    const recorded = this.index.epochOf(stockClassId)?.epoch.splits.find((split) => split.split_id === splitId);
+    return recorded?.ratio ?? this.createdSplits.get(splitId);
+  }
+
   private splitOffsetMark(issuanceId: string, splitId: string, stockClassId: string, offset: string): void {
-    const split = this.index.epochOf(stockClassId)?.epoch.splits.find((recorded) => recorded.split_id === splitId);
-    if (split === undefined) return;
+    const ratio = this.splitRatio(stockClassId, splitId);
+    if (ratio === undefined) return;
     const { objectType } = objectKey('stockIssuance', issuanceId);
-    this.shard(
-      'split_offset',
-      encodeFields([objectType, issuanceId, splitId, showOffset(splitOffset(split.ratio, offset))])
-    );
+    this.shard('split_offset', encodeFields([objectType, issuanceId, splitId, showOffset(splitOffset(ratio, offset))]));
   }
 
   /** The origin issuance whose units a settlement reads, with its split claims and its offset mark. */
@@ -542,8 +498,7 @@ class InputCollector {
         const settled = this.settledEvent(event);
         if (settled === null || stockClassId === undefined) return;
         this.splitClaims(settled.entityType, event.objectId, splitId);
-        const { splits } = this.index.epochOf(stockClassId)?.epoch ?? { splits: [] };
-        const ratio = splits.find((recorded) => recorded.split_id === splitId)?.ratio;
+        const ratio = this.splitRatio(stockClassId, splitId);
         if (ratio === undefined) return;
         const offsets = outputOffsets(ratio, settled, originOffsets[0] ?? '0', (securityId) => {
           if (isNamedOnly(this.index, event, settled, securityId)) return null;
