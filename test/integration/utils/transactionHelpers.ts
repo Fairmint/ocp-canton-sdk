@@ -5,8 +5,7 @@
  * using `any` types.
  */
 
-import type { SubmitAndWaitForTransactionResponse } from '@fairmint/canton-node-sdk';
-import { extractEventsFromTransaction } from '@fairmint/canton-node-sdk';
+import { extractEventsFromTransaction, type SubmitAndWaitForTransactionResponse } from '@fairmint/canton-node-sdk';
 
 export function requireCreatedEventBlob(
   createdEvent: { createdEventBlob?: string },

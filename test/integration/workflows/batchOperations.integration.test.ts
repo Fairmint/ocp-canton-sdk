@@ -1,8 +1,8 @@
 /**
  * Integration tests for batch operations.
  *
- * These tests verify that multiple commands can be submitted atomically using the OcpClient's batch API, ensuring
- * all-or-nothing semantics.
+ * These tests verify that multiple operations are submitted atomically through `CapTable_Update`, with commands the
+ * caller submits, and that a change of several updates runs as one ledger batch, during which no other write runs.
  *
  * Run with:
  *
@@ -11,198 +11,123 @@
  * ```
  */
 
-import type { DisclosedContract } from '@fairmint/canton-node-sdk';
-import { buildUpdateCapTableCommand } from '../../../src/functions/OpenCapTable';
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
-import { createTestStockLegendTemplateData, generateTestId, setupTestIssuer, setupTestStakeholder } from '../utils';
-
-/** Extract a contract ID from a transaction response. */
-function extractContractIdFromResponse(
-  response: { transaction: { events?: unknown[] } },
-  templateIdContains: string
-): string | null {
-  for (const event of response.transaction.events ?? []) {
-    const eventData = event as Record<string, unknown>;
-    if (!eventData.CreatedEvent || typeof eventData.CreatedEvent !== 'object') continue;
-    const created = eventData.CreatedEvent as Record<string, unknown>;
-    const templateId = created.templateId as string;
-    const isMatch = templateId.includes(`:${templateIdContains}:`) || templateId.endsWith(`:${templateIdContains}`);
-    if (isMatch) {
-      return created.contractId as string;
-    }
-  }
-  return null;
-}
+import {
+  anchorOf,
+  applyOperations,
+  createTestStakeholderData,
+  createTestStockLegendTemplateData,
+  generateTestId,
+  readTestBook,
+  recordsById,
+  setupTestBook,
+  submitToBook,
+  updateBook,
+} from '../utils';
 
 createIntegrationTestSuite('Batch operations', (getContext) => {
   /**
-   * Test: Create multiple stakeholders in a single batch
+   * Test: Create multiple stakeholders in a single transaction, submitting the built command ourselves.
    *
-   * This test verifies that we can add multiple stakeholder create commands to a single batch and submit them
-   * atomically.
+   * The builder produces the `CapTable_Update` command with its inputs resolved from the key index; the transfer agent
+   * is the only controller, so it needs no disclosed contracts.
    */
   test('creates multiple stakeholders in single batch transaction', async () => {
     const ctx = getContext();
 
-    // Setup issuer first
-    const issuerSetup = await setupTestIssuer(ctx.ocp, {
-      systemOperatorParty: ctx.systemOperatorParty,
-      ocpFactoryContractId: ctx.ocpFactoryContractId,
-      issuerParty: ctx.issuerParty,
-      issuerData: {
-        id: generateTestId('batch-issuer'),
-        legal_name: 'Batch Test Corp',
-      },
+    const book = await setupTestBook(ctx, {
+      id: generateTestId('batch-issuer'),
+      legal_name: 'Batch Test Corp',
     });
 
-    // Create batch with first stakeholder
-    const stakeholder1 = {
+    const stakeholder1 = createTestStakeholderData({
       id: generateTestId('batch-sh-1'),
       name: { legal_name: 'Batch Stakeholder 1' },
-      stakeholder_type: 'INDIVIDUAL' as const,
-      object_type: 'STAKEHOLDER' as const,
-    };
-
-    const cmd1 = buildUpdateCapTableCommand(
-      {
-        capTableContractId: issuerSetup.issuerContractId,
-        capTableContractDetails: issuerSetup.capTableContractDetails,
-      },
-      { creates: [{ type: 'stakeholder', data: stakeholder1 }] }
-    );
-
-    // Submit single command via direct API (batch API is for advanced use cases)
-    const validDisclosedContracts = cmd1.disclosedContracts.filter(
-      (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
-    );
-
-    const result = await ctx.ocp.ledger.submitAndWaitForTransaction({
-      commands: [cmd1.command],
-      actAs: [ctx.issuerParty],
-      disclosedContracts: validDisclosedContracts,
+    });
+    const stakeholder2 = createTestStakeholderData({
+      id: generateTestId('batch-sh-2'),
+      name: { legal_name: 'Batch Stakeholder 2' },
+      stakeholder_type: 'INSTITUTION',
     });
 
-    // Verify stakeholder was created
-    const stakeholderContractId = extractContractIdFromResponse(result, 'Stakeholder');
-    expect(stakeholderContractId).toBeTruthy();
+    const cmd = ctx.ocp.OpenCapTable.capTable
+      .update({
+        ...anchorOf(book),
+        index: await readTestBook(book),
+      })
+      .create('stakeholder', stakeholder1)
+      .create('stakeholder', stakeholder2)
+      .build();
+    expect(cmd.actAs).toEqual([ctx.transferAgentParty]);
+
+    // Submit the command via the ledger client
+    const result = await ctx.ocp.ledger.submitAndWaitForTransaction({
+      commands: [cmd.command],
+      actAs: cmd.actAs,
+      disclosedContracts: cmd.disclosedContracts,
+    });
+
+    // Verify both stakeholders were created, by the choice's result
+    const created = recordsById(ctx.ocp.OpenCapTable.capTable.readUpdateResult(result));
+    expect([...created.keys()].sort()).toEqual([stakeholder1.id, stakeholder2.id].sort());
 
     const stakeholderOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: stakeholderContractId!,
+      contractId: created.get(stakeholder1.id)?.contractId ?? '',
+      readAs: [ctx.transferAgentParty],
     });
     expect(stakeholderOcf.data.name.legal_name).toBe('Batch Stakeholder 1');
     await validateOcfObject(stakeholderOcf.data as unknown as Record<string, unknown>);
   });
 
   /**
-   * Test: Create stakeholder followed by legend template in sequence using batch API
+   * Test: Create stakeholder followed by legend template in sequence.
    *
-   * This test verifies that related entities can be created in sequence, with each subsequent operation using the
-   * updated CapTable contract from the previous batch operation.
-   *
-   * Note: This test was originally designed to create a stockClass followed by a legend template. However, stockClass
-   * creation via the batch/UpdateCapTable API fails due to DAML JSON API v2 numeric encoding issues. The JSON API
-   * expects Numeric fields as objects but receives strings. This is tracked as a known limitation. The test has been
-   * modified to use stakeholder + legend template instead.
+   * This test verifies that related entities can be created in sequence, with each subsequent write made on the book
+   * the previous one left.
    */
   test('creates stakeholder followed by legend template in sequence', async () => {
     const ctx = getContext();
 
-    // Setup issuer
-    const issuerSetup = await setupTestIssuer(ctx.ocp, {
-      systemOperatorParty: ctx.systemOperatorParty,
-      ocpFactoryContractId: ctx.ocpFactoryContractId,
-      issuerParty: ctx.issuerParty,
-      issuerData: {
-        id: generateTestId('batch-seq-issuer'),
-        legal_name: 'Batch Sequence Corp',
-      },
+    const book = await setupTestBook(ctx, {
+      id: generateTestId('batch-seq-issuer'),
+      legal_name: 'Batch Sequence Corp',
     });
 
-    // Create stakeholder first using batch API
-    const stakeholderData = {
+    const stakeholderData = createTestStakeholderData({
       id: generateTestId('batch-stakeholder'),
       name: { legal_name: 'Batch Stakeholder' },
-      stakeholder_type: 'INDIVIDUAL' as const,
-      object_type: 'STAKEHOLDER' as const,
-    };
-
-    const stakeholderCmd = buildUpdateCapTableCommand(
-      {
-        capTableContractId: issuerSetup.issuerContractId,
-        capTableContractDetails: issuerSetup.capTableContractDetails,
-      },
-      { creates: [{ type: 'stakeholder', data: stakeholderData }] }
-    );
-
-    const validStakeholderDC = stakeholderCmd.disclosedContracts.filter(
-      (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
-    );
-
-    const stakeholderResult = await ctx.ocp.ledger.submitAndWaitForTransaction({
-      commands: [stakeholderCmd.command],
-      actAs: [ctx.issuerParty],
-      disclosedContracts: validStakeholderDC,
     });
+    const stakeholderCreated = await applyOperations(book, [
+      { kind: 'record', type: 'stakeholder', data: stakeholderData },
+    ]);
 
-    const stakeholderContractId = extractContractIdFromResponse(stakeholderResult, 'Stakeholder');
-    expect(stakeholderContractId).toBeTruthy();
-
-    // Get new CapTable details for next operation
-    const newCapTableContractId = extractContractIdFromResponse(stakeholderResult, 'CapTable');
-    expect(newCapTableContractId).toBeTruthy();
-
-    const newCapTableEvents = await ctx.ocp.ledger.getEventsByContractId({ contractId: newCapTableContractId! });
-    const newCapTableContractDetails = {
-      templateId: newCapTableEvents.created!.createdEvent.templateId,
-      contractId: newCapTableContractId!,
-      createdEventBlob: newCapTableEvents.created!.createdEvent.createdEventBlob,
-      synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
-    };
-
-    // Now create legend template using the batch API (uses UpdateCapTable choice)
     const legendData = createTestStockLegendTemplateData({
       id: generateTestId('batch-legend'),
       name: 'Batch Legend Template',
     });
-
-    const legendCmd = buildUpdateCapTableCommand(
-      {
-        capTableContractId: newCapTableContractId!,
-        capTableContractDetails: newCapTableContractDetails,
-      },
-      { creates: [{ type: 'stockLegendTemplate', data: legendData }] }
-    );
-
-    const validLegendDC = legendCmd.disclosedContracts.filter(
-      (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
-    );
-
-    const legendResult = await ctx.ocp.ledger.submitAndWaitForTransaction({
-      commands: [legendCmd.command],
-      actAs: [ctx.issuerParty],
-      disclosedContracts: validLegendDC,
-    });
-
-    const legendContractId = extractContractIdFromResponse(legendResult, 'StockLegendTemplate');
-    expect(legendContractId).toBeTruthy();
+    const legendCreated = await applyOperations(book, [
+      { kind: 'record', type: 'stockLegendTemplate', data: legendData },
+    ]);
 
     // Verify both entities
     const stakeholderOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: stakeholderContractId!,
+      contractId: stakeholderCreated.get(stakeholderData.id)?.contractId ?? '',
+      readAs: [ctx.transferAgentParty],
     });
     expect(stakeholderOcf.data.name.legal_name).toBe('Batch Stakeholder');
     await validateOcfObject(stakeholderOcf.data as unknown as Record<string, unknown>);
 
     const legendOcf = await ctx.ocp.OpenCapTable.stockLegendTemplate.get({
-      contractId: legendContractId!,
+      contractId: legendCreated.get(legendData.id)?.contractId ?? '',
+      readAs: [ctx.transferAgentParty],
     });
     expect(legendOcf.data.name).toBe('Batch Legend Template');
     await validateOcfObject(legendOcf.data as unknown as Record<string, unknown>);
   });
 
   /**
-   * Test: Sequential operations maintain state correctly
+   * Test: Sequential operations maintain state correctly.
    *
    * This test verifies that a chain of operations maintains proper state, with each step building on the previous one's
    * results.
@@ -210,136 +135,113 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
   test('sequential operations maintain cap table state across transactions', async () => {
     const ctx = getContext();
 
-    // Setup issuer
-    const issuerSetup = await setupTestIssuer(ctx.ocp, {
-      systemOperatorParty: ctx.systemOperatorParty,
-      ocpFactoryContractId: ctx.ocpFactoryContractId,
-      issuerParty: ctx.issuerParty,
-      issuerData: {
-        id: generateTestId('seq-state-issuer'),
-        legal_name: 'Sequential State Corp',
-      },
+    const book = await setupTestBook(ctx, {
+      id: generateTestId('seq-state-issuer'),
+      legal_name: 'Sequential State Corp',
     });
 
-    // Create first stakeholder
-    const sh1Setup = await setupTestStakeholder(ctx.ocp, {
-      issuerContractId: issuerSetup.issuerContractId,
-      issuerParty: ctx.issuerParty,
-      capTableContractDetails: issuerSetup.capTableContractDetails,
-      stakeholderData: {
+    const stakeholders = [
+      createTestStakeholderData({
         id: generateTestId('seq-sh-1'),
         name: { legal_name: 'First Stakeholder' },
         stakeholder_type: 'INDIVIDUAL',
-      },
-    });
-
-    // Create second stakeholder using the new CapTable
-    const sh2Setup = await setupTestStakeholder(ctx.ocp, {
-      issuerContractId: sh1Setup.newCapTableContractId,
-      issuerParty: ctx.issuerParty,
-      capTableContractDetails: sh1Setup.newCapTableContractDetails,
-      stakeholderData: {
+      }),
+      createTestStakeholderData({
         id: generateTestId('seq-sh-2'),
         name: { legal_name: 'Second Stakeholder' },
         stakeholder_type: 'INSTITUTION',
-      },
-    });
-
-    // Create third stakeholder using the new CapTable
-    const sh3Setup = await setupTestStakeholder(ctx.ocp, {
-      issuerContractId: sh2Setup.newCapTableContractId,
-      issuerParty: ctx.issuerParty,
-      capTableContractDetails: sh2Setup.newCapTableContractDetails,
-      stakeholderData: {
+      }),
+      createTestStakeholderData({
         id: generateTestId('seq-sh-3'),
         name: { legal_name: 'Third Stakeholder' },
         stakeholder_type: 'INDIVIDUAL',
         current_relationships: ['ADVISOR'],
-      },
-    });
+      }),
+    ];
+    for (const stakeholder of stakeholders) {
+      await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    }
 
-    // Verify all three stakeholders exist and are readable
-    const sh1Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: sh1Setup.stakeholderContractId,
-    });
-    expect(sh1Ocf.data.name.legal_name).toBe('First Stakeholder');
+    // Verify all three stakeholders exist and are readable, and valid OCF
+    const index = await readTestBook(book);
+    for (const stakeholder of stakeholders) {
+      const record = index.record('stakeholder', stakeholder.id);
+      expect(record).not.toBeNull();
+      const ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
+        contractId: record?.contractId ?? '',
+        readAs: [ctx.transferAgentParty],
+      });
+      expect(ocf.data.name.legal_name).toBe(stakeholder.name.legal_name);
+      await validateOcfObject(ocf.data as unknown as Record<string, unknown>);
+    }
+  });
 
-    const sh2Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: sh2Setup.stakeholderContractId,
-    });
-    expect(sh2Ocf.data.name.legal_name).toBe('Second Stakeholder');
+  /** Test: A change too large for one transaction runs as one batch: only updates that name it run while it is open. */
+  test('runs several updates as one batch', async () => {
+    const ctx = getContext();
+    const { capTable } = ctx.ocp.OpenCapTable;
+    const book = await setupTestBook(ctx);
+    const [batchId, otherBatchId] = [generateTestId('batch'), generateTestId('other-batch')];
+    const stakeholder = () => ({ kind: 'record', type: 'stakeholder', data: createTestStakeholderData() }) as const;
 
-    const sh3Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: sh3Setup.stakeholderContractId,
-    });
-    expect(sh3Ocf.data.name.legal_name).toBe('Third Stakeholder');
+    await submitToBook(book, capTable.buildBeginBatch({ ...anchorOf(book), batchId }));
+    expect(book.index.anchor).toMatchObject({ status: 'BATCHING', batchId });
+    await updateBook(book, [stakeholder()], batchId);
+    await updateBook(book, [stakeholder(), stakeholder()], batchId);
 
-    // Validate all stakeholders against OCF schema
-    await validateOcfObject(sh1Ocf.data as unknown as Record<string, unknown>);
-    await validateOcfObject(sh2Ocf.data as unknown as Record<string, unknown>);
-    await validateOcfObject(sh3Ocf.data as unknown as Record<string, unknown>);
+    // An update outside the batch, or in another one, is refused while it is open
+    await expect(updateBook(book, [stakeholder()])).rejects.toThrow(/batch/i);
+    await expect(updateBook(book, [stakeholder()], otherBatchId)).rejects.toThrow(/batch/i);
+
+    await submitToBook(book, capTable.buildEndBatch({ ...anchorOf(book), batchId }));
+    const index = await readTestBook(book);
+    expect(index.anchor).toMatchObject({ status: 'ACTIVE', batchId: null });
+    // The issuer and the batch's three stakeholders
+    expect(index.counts().records).toBe(4);
+    await updateBook(book, [stakeholder()]);
   });
 
   /**
-   * Test: Direct client API for command submission
+   * Test: Corrections, their command submitted directly.
    *
-   * This test demonstrates proper usage of the client API for submitting commands.
+   * `CapTable_Update` edits and deletes records among the inputs it is given, which the key index resolves.
    */
-  test('direct client API creates and submits commands correctly', async () => {
+  test('the builder edits and deletes in one transaction', async () => {
     const ctx = getContext();
 
-    // Setup issuer
-    const issuerSetup = await setupTestIssuer(ctx.ocp, {
-      systemOperatorParty: ctx.systemOperatorParty,
-      ocpFactoryContractId: ctx.ocpFactoryContractId,
-      issuerParty: ctx.issuerParty,
-      issuerData: {
-        id: generateTestId('txbatch-issuer'),
-        legal_name: 'TxBatch Test Corp',
-      },
+    const book = await setupTestBook(ctx);
+    const toEdit = createTestStakeholderData({
+      id: generateTestId('restate-edit'),
+      name: { legal_name: 'Before' },
     });
+    const toDelete = createTestStakeholderData({ id: generateTestId('restate-delete') });
+    await applyOperations(book, [
+      { kind: 'record', type: 'stakeholder', data: toEdit },
+      { kind: 'record', type: 'stakeholder', data: toDelete },
+    ]);
 
-    // Build a stakeholder command
-    const stakeholderData = {
-      id: generateTestId('txbatch-stakeholder'),
-      name: { legal_name: 'TxBatch Stakeholder' },
-      stakeholder_type: 'INDIVIDUAL' as const,
-      object_type: 'STAKEHOLDER' as const,
-    };
-
-    const cmd = buildUpdateCapTableCommand(
-      {
-        capTableContractId: issuerSetup.issuerContractId,
-        capTableContractDetails: issuerSetup.capTableContractDetails,
-      },
-      { creates: [{ type: 'stakeholder', data: stakeholderData }] }
-    );
-
-    // Filter disclosed contracts
-    const validDC = cmd.disclosedContracts.filter(
-      (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
-    );
-
-    // Submit using direct client API (TransactionBatch API is for more advanced use cases)
-    const result = await ctx.ocp.ledger.submitAndWaitForTransaction({
-      commands: [cmd.command],
-      actAs: [ctx.issuerParty],
-      disclosedContracts: validDC,
+    const built = ctx.ocp.OpenCapTable.capTable
+      .update({
+        ...anchorOf(book),
+        index: await readTestBook(book),
+      })
+      .edit('stakeholder', { ...toEdit, name: { legal_name: 'After' } })
+      .delete('stakeholder', toDelete.id)
+      .build();
+    const response = await ctx.ocp.ledger.submitAndWaitForTransaction({
+      commands: [built.command],
+      actAs: built.actAs,
+      disclosedContracts: built.disclosedContracts,
     });
+    const corrected = recordsById(ctx.ocp.OpenCapTable.capTable.readUpdateResult(response));
 
-    // Verify result structure
-    expect(result.transaction).toBeDefined();
-    expect(result.transaction.synchronizerId).toBeDefined();
-
-    // Extract and verify created stakeholder
-    const stakeholderContractId = extractContractIdFromResponse(result, 'Stakeholder');
-    expect(stakeholderContractId).toBeTruthy();
-
-    const ocfResult = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: stakeholderContractId!,
+    // The edit's new contract is the only one created
+    expect([...corrected.keys()]).toEqual([toEdit.id]);
+    const edited = await ctx.ocp.OpenCapTable.stakeholder.get({
+      contractId: corrected.get(toEdit.id)?.contractId ?? '',
+      readAs: [ctx.transferAgentParty],
     });
-
-    expect(ocfResult.data.id).toBe(stakeholderData.id);
-    expect(ocfResult.data.name.legal_name).toBe('TxBatch Stakeholder');
+    expect(edited.data.name.legal_name).toBe('After');
+    expect((await readTestBook(book)).record('stakeholder', toDelete.id)).toBeNull();
   });
 });
