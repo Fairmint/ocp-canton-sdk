@@ -486,6 +486,34 @@ describe('an acknowledgement', () => {
       issuance,
     ]);
   });
+
+  it('covers one finding even when the data has a name like that of a copy', () => {
+    const subjects = (input: unknown) =>
+      validateOcfBook(input as OcfBookInput)
+        .violations.filter(({ rule }) => rule === 'unreadable_object')
+        .map(({ subject }) => subject);
+    expect(subjects({ issuer: issuer(), transactions: [1, 2, 3], 'ENTRY#2': [] })).toEqual([
+      'ENTRY#2',
+      'ENTRY',
+      'ENTRY#3',
+      'ENTRY#4',
+    ]);
+
+    // Here the numbered name comes first.
+    const conditions = ['a', 'a', 'a#2', 'a#2'].map((id) =>
+      condition(id, ON_EVENT, [], { quantity: '-1', portion: undefined })
+    );
+    const terms = (id: string) => vestingTerms(id, conditions);
+    const report = validateOcfBook([
+      ...definitions(),
+      terms('v'),
+      terms('v/a'),
+      stock('s', { id: '#1', quantity: '-1' }),
+      stock('t', { id: undefined, quantity: '-1' }),
+    ]);
+    const names = report.violations.map(({ rule, subject }) => `${rule} ${subject}`);
+    expect(new Set(names).size).toBe(names.length);
+  });
 });
 
 describe('assertValidOcfBook', () => {

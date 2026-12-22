@@ -52,6 +52,7 @@ export class Reporter {
   private readonly violations: OcfBookViolation[] = [];
   private readonly causes = new Map<string, OcfBookViolationRef>();
   private readonly timesUsed = new Map<string, number>();
+  private readonly namesUsed = new Set<string>();
 
   add(rule: OcfBookRuleId, finding: Finding): OcfBookViolationRef {
     const { severity, basis } = OCF_BOOK_RULES[rule];
@@ -76,15 +77,22 @@ export class Reporter {
 
   /**
    * Names the finding. Rules tell their findings on one record apart by `path`. Two that still have one name, such as
-   * those on copies of an object, are numbered, so that an acknowledgement never covers more than one.
+   * those on copies of an object, are numbered, so that an acknowledgement never covers more than one. The data can
+   * have a name that looks numbered, so a number is only used when it gives a new name.
    */
   private uniqueSubject(rule: OcfBookRuleId, { subject, record, path }: Finding): string {
     const whole = subject ?? record?.subject ?? 'input';
     const name = path === undefined || path === '' ? whole : `${whole}/${path}`;
     const key = refKey({ rule, subject: name });
-    const times = (this.timesUsed.get(key) ?? 0) + 1;
+    let times = this.timesUsed.get(key) ?? 0;
+    let unique: string;
+    do {
+      times += 1;
+      unique = times === 1 ? name : `${name}#${times}`;
+    } while (this.namesUsed.has(refKey({ rule, subject: unique })));
     this.timesUsed.set(key, times);
-    return times === 1 ? name : `${name}#${times}`;
+    this.namesUsed.add(refKey({ rule, subject: unique }));
+    return unique;
   }
 
   /**
