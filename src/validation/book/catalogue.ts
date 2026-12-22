@@ -182,6 +182,37 @@ export const OCF_BOOK_RULES = {
     'A ratio in a conversion right has a negative part or a zero denominator.'
   ),
 
+  // Authorized shares
+  class_over_authorized: warning('accounting', 'More shares of a class are outstanding than are authorized.'),
+  issuer_over_authorized: warning('accounting', 'More shares are outstanding than are authorized for the issuer.'),
+  class_authorizations_exceed_issuer: warning(
+    'accounting',
+    'The authorizations of the stock classes add up to more than that of the issuer.'
+  ),
+  unbounded_class_under_bounded_issuer: warning(
+    'accounting',
+    'A stock class is authorized without limit, but the issuer is not.'
+  ),
+
+  // Stock plan pools
+  plan_over_reserved: warning('accounting', 'More shares are granted from a stock plan than it has reserved.'),
+  plan_split_ambiguous: warning(
+    'accounting',
+    'A class of a plan with several classes splits, so the pool cannot be scaled and is not checked.'
+  ),
+  cancelled_without_return: warning(
+    'prose',
+    'Cancelled plan securities have no return to pool, and the plan does not say that their shares retire.'
+  ),
+  return_exceeds_released: error('accounting', 'More shares return to a pool than their securities ever set free.'),
+  return_quantity_uncertain: warning(
+    'accounting',
+    'More shares return to a pool than were cancelled, which only withheld or unreadable quantities could explain.'
+  ),
+  return_without_cancellation: warning('prose', 'Shares return to a pool while their security is still outstanding.'),
+  return_before_event: warning('prose', 'Shares return to a pool before the cancellation that sets them free.'),
+  return_of_planless_security: warning('prose', 'Shares of a security from no stock plan return to a pool.'),
+
   // Expiration
   expiration_before_issuance: error('prose', 'A security expires before it is issued.'),
   exercise_after_expiration: warning('prose', 'A security is exercised after its expiration date.'),

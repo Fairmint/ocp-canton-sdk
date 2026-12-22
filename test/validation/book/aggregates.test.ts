@@ -1,0 +1,282 @@
+import { validateOcfBook, type OcfBookViolation } from '../../../src';
+import { findings } from './bookFindings';
+import {
+  authorize,
+  definitions,
+  issuer,
+  option,
+  optionCancellation,
+  optionExercise,
+  poolReturn,
+  stakeholder,
+  stock,
+  stockCancellation,
+  stockClass,
+  stockPlan,
+  stockRetraction,
+  stockSplit,
+  stockTransfer,
+  tx,
+  type OcfJson,
+} from './bookFixtures';
+
+const D = '2021-01-01';
+const LATER = '2022-01-01';
+
+/** The findings on a book whose issuer and definitions are part of the history. */
+const violations = (history: OcfJson[], definitionsOf = definitions()): OcfBookViolation[] => [
+  ...validateOcfBook([...definitionsOf, ...history]).violations,
+];
+
+describe('authorized shares', () => {
+  const small = (shares: string) => stockClass('b', { initial_shares_authorized: shares });
+  const lot = (id: string, fields: OcfJson = {}) => stock(id, { stock_class_id: 'b', ...fields });
+  const raise = (id: string, shares: string, date: string) => authorize(id, shares, { stock_class_id: 'b', date });
+
+  it('are compared over the whole history, with one finding for each time they were exceeded', () => {
+    const found = violations([
+      small('100'),
+      lot('s', { quantity: '150' }),
+      lot('t', { quantity: '30', date: '2020-02-01' }),
+      raise('a', '200', '2020-06-01'),
+      lot('u', { quantity: '30', date: D }),
+      stockCancellation('x', 'u', '30', { date: LATER }),
+      lot('v', { quantity: '40', date: '2023-01-01' }),
+    ]);
+    expect(found).toMatchObject([
+      {
+        rule: 'class_over_authorized',
+        subject: 'STOCK_CLASS:b/2020-01-01',
+        recordIds: ['iss-s'],
+        details: { cured: true, to: '2020-06-01', peakDate: '2020-02-01', total: '180', limit: '100', excess: '80' },
+      },
+      { subject: 'STOCK_CLASS:b/2021-01-01', details: { to: LATER, excess: '10' } },
+      { subject: 'STOCK_CLASS:b/2023-01-01', details: { cured: false, excess: '20' } },
+    ]);
+  });
+
+  it('may be raised, or freed by a cancellation, on the day of an issuance', () => {
+    expect(findings([small('100'), lot('s', { quantity: '150' }), raise('a', '150', '2020-01-01')])).toEqual([]);
+    expect(
+      findings([small('100'), lot('s'), stockCancellation('x', 's', '100'), lot('t', { quantity: '100', date: D })])
+    ).toEqual([]);
+  });
+
+  it('take the higher of two numbers of one day, whose order is unknown', () => {
+    const history = [small('100'), lot('s', { quantity: '150' })];
+    const both = [raise('up', '150', '2020-01-01'), raise('down', '120', '2020-01-01')];
+    expect(findings([...history, ...both])).toEqual([]);
+    expect(findings([...history, ...both.reverse()])).toEqual([]);
+  });
+
+  it('do not count a transferred lot twice, or a retracted one at all', () => {
+    expect(
+      findings([
+        small('100'),
+        lot('s'),
+        stockTransfer('x', 's', '100', ['t']),
+        lot('t', { stakeholder_id: 'bob', date: D }),
+        lot('u'),
+        stockRetraction('y', 'u', { date: LATER }),
+      ])
+    ).toEqual([]);
+  });
+
+  it('scale what is outstanding by a split, but not the authorization', () => {
+    const history = [small('100'), lot('s'), stockSplit('split', '2', '1', { stock_class_id: 'b' })];
+    expect(findings([...history, raise('a', '200', D)])).toEqual([]);
+    expect(findings([...history, raise('a', '200', '2021-01-02')])).toEqual(['class_over_authorized?']);
+    expect(findings([small('66'), lot('s'), stockSplit('split', '2', '3', { stock_class_id: 'b' })])).toEqual([
+      'class_over_authorized?',
+    ]);
+  });
+
+  it('have no limit when the class is unlimited, until an adjustment sets one', () => {
+    const history = [small('UNLIMITED'), lot('s', { quantity: '99999999999' })];
+    expect(findings(history)).toEqual([]);
+    expect(findings([...history, raise('a', '1000', D)])).toEqual(['class_over_authorized?']);
+  });
+
+  it('of the issuer hold for all classes together, each scaled by its own splits', () => {
+    const book = (shares: string) =>
+      violations(
+        [
+          stockSplit('split', '2', '1'),
+          tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: shares }),
+          stock('s'),
+          lot('t'),
+        ],
+        [
+          issuer({ initial_shares_authorized: '200' }),
+          stakeholder('alice'),
+          stockClass('common', { initial_shares_authorized: 'NOT APPLICABLE' }),
+          stockClass('b', { initial_shares_authorized: 'NOT APPLICABLE' }),
+        ]
+      );
+    expect(book('300')).toEqual([]);
+    expect(book('298')).toMatchObject([
+      { rule: 'issuer_over_authorized', subject: 'ISSUER:issuer/2021-01-01', details: { total: '300', excess: '2' } },
+    ]);
+  });
+
+  it('of a class count against the issuer only from the day the class is used', () => {
+    const book = (first: string) =>
+      violations(
+        [
+          tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '1500' }),
+          stock('s'),
+          lot('t', { date: first }),
+        ],
+        [
+          issuer({ initial_shares_authorized: '1000' }),
+          stakeholder('alice'),
+          stockClass('common', { initial_shares_authorized: '1000' }),
+          stockClass('b', { initial_shares_authorized: '500' }),
+        ]
+      ).map(({ rule, subject }) => [rule, subject]);
+    expect(book(D)).toEqual([]);
+    expect(book('2020-12-31')).toEqual([['class_authorizations_exceed_issuer', 'ISSUER:issuer/2020-12-31']]);
+  });
+
+  it('are not compared in part of a book', () => {
+    expect(validateOcfBook([small('1'), lot('s')], { scope: 'partial' }).violations).toEqual([]);
+  });
+});
+
+describe('stock plan pools', () => {
+  const plan = (shares: string, fields: OcfJson = {}) =>
+    stockPlan('small', { initial_shares_reserved: shares, default_cancellation_behavior: 'RETURN_TO_POOL', ...fields });
+  const grant = (id: string, fields: OcfJson = {}) => option(id, { stock_plan_id: 'small', ...fields });
+  const back = (id: string, from: string, quantity: string, fields: OcfJson = {}) =>
+    poolReturn(id, from, quantity, { stock_plan_id: 'small', ...fields });
+
+  it('keep counting what was exercised, and grant again what returned', () => {
+    const history = [
+      plan('100'),
+      grant('o'),
+      optionExercise('x', 'o', '40', ['s']),
+      stock('s', { date: D, quantity: '40' }),
+      optionCancellation('y', 'o', '60', { date: LATER }),
+      back('r', 'o', '60', { date: LATER }),
+    ];
+    expect(findings([...history, grant('p', { date: LATER, quantity: '60' })])).toEqual([]);
+    expect(findings([...history, grant('p', { date: LATER, quantity: '61' })])).toEqual(['plan_over_reserved?']);
+    expect(findings([...history, grant('p', { date: '2021-12-31', quantity: '60' })])).toEqual(['plan_over_reserved?']);
+  });
+
+  it('do not count the balance of a grant twice', () => {
+    expect(
+      findings([
+        plan('100'),
+        grant('o'),
+        optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+        back('r', 'o', '40'),
+        grant('b', { date: D, quantity: '60' }),
+        grant('p', { date: LATER, quantity: '40' }),
+      ])
+    ).toEqual([]);
+  });
+
+  it('never get back more than was granted', () => {
+    const { violations: found } = validateOcfBook([
+      ...definitions(),
+      plan('100'),
+      grant('o'),
+      optionCancellation('x', 'o', '100'),
+      back('r', 'o', '100'),
+      back('q', 'o', '100', { date: '2021-01-02' }),
+      grant('p', { date: LATER, quantity: '150' }),
+    ]);
+    expect(found).toMatchObject([
+      { rule: 'return_exceeds_released', details: { returned: '200', released: '100' } },
+      { rule: 'plan_over_reserved', details: { total: '150', limit: '100' } },
+    ]);
+  });
+
+  it('get cancelled shares back only when the plan does not retire them', () => {
+    const history = (behavior: string | undefined) =>
+      findings([
+        plan('100', { default_cancellation_behavior: behavior }),
+        grant('o'),
+        optionCancellation('x', 'o', '100'),
+        grant('p', { date: LATER }),
+      ]);
+    expect(history('RETURN_TO_POOL')).toEqual(['cancelled_without_return?']);
+    expect(history('DEFINED_PER_PLAN_SECURITY')).toEqual(['cancelled_without_return?']);
+    expect(history(undefined)).toEqual(['cancelled_without_return?']);
+    expect(history('RETIRE')).toEqual(['plan_over_reserved?']);
+    expect(history('HOLD_AS_CAPITAL_STOCK')).toEqual(['plan_over_reserved?']);
+  });
+
+  it('get expired grants back even when no event says so', () => {
+    const history = (date: string) => [plan('100'), grant('o', { expiration_date: D }), grant('p', { date })];
+    expect(findings(history('2021-01-02'))).toEqual([]);
+    expect(findings(history(D))).toEqual(['plan_over_reserved?']);
+  });
+
+  it('may receive shares from another plan', () => {
+    const history = (to: string) =>
+      findings([
+        plan('100'),
+        stockPlan('old', { initial_shares_reserved: '100' }),
+        option('o', { stock_plan_id: 'old' }),
+        optionCancellation('x', 'o', '100'),
+        poolReturn('r', 'o', '100', { stock_plan_id: to }),
+        grant('p', { date: LATER, quantity: '200' }),
+      ]);
+    expect(history('small')).toEqual([]);
+    expect(history('old')).toEqual(['plan_over_reserved?']);
+  });
+
+  it('scale with the splits of their only class', () => {
+    const history = [
+      plan('100'),
+      grant('o'),
+      stockSplit('split', '2', '1'),
+      authorize('a', '20000000'),
+      optionCancellation('x', 'o', '200', { date: LATER }),
+      back('r', 'o', '200', { date: LATER }),
+    ];
+    expect(findings([...history, grant('p', { date: LATER, quantity: '200' })])).toEqual([]);
+    expect(findings([...history, grant('p', { date: LATER, quantity: '202' })])).toEqual(['plan_over_reserved?']);
+  });
+
+  it('may be told of a cancellation in the units of either side of a split', () => {
+    const history = (returned: string) =>
+      findings([
+        option('o'),
+        stockSplit('split', '2', '1'),
+        authorize('a', '20000000'),
+        optionCancellation('x', 'o', '100'),
+        poolReturn('r', 'o', returned),
+      ]);
+    expect(history('100')).toEqual(['split_units_ambiguous?']);
+    expect(history('200')).toEqual(['split_units_ambiguous?', 'return_quantity_uncertain?']);
+    expect(history('205')).toEqual(['return_exceeds_released', 'split_units_ambiguous?']);
+  });
+
+  it('count plan stock, and its repurchase as a return', () => {
+    const repurchased = [
+      plan('100'),
+      stock('s', { stock_plan_id: 'small' }),
+      tx('TX_STOCK_REPURCHASE', 'x', { security_id: 's', quantity: '100', price: { amount: '1', currency: 'USD' } }),
+    ];
+    expect(findings([...repurchased, grant('p', { date: D })])).toEqual([]);
+    expect(findings([...repurchased, grant('p', { date: '2020-12-31' })])).toEqual(['plan_over_reserved?']);
+  });
+
+  it('take returns in any number of parts and from any security of the chain', () => {
+    const history = (last: string) =>
+      findings([
+        option('o'),
+        optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
+        option('b', { date: D, quantity: '60' }),
+        optionCancellation('y', 'b', '60', { date: LATER }),
+        poolReturn('r', 'o', '40'),
+        poolReturn('q', 'b', '20', { date: LATER }),
+        poolReturn('p', 'b', last, { date: LATER }),
+      ]);
+    expect(history('40')).toEqual([]);
+    expect(history('41')).toEqual(['return_exceeds_released']);
+  });
+});

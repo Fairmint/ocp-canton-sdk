@@ -1,0 +1,345 @@
+import type { Book } from '../book';
+import type { OcfBookRuleId } from '../catalogue';
+import { compareText, groupBy, pushTo } from '../collections';
+import { addPeriod } from '../dates';
+import { EVER, findExcesses, type LevelChange, type LimitChange } from '../levels';
+import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
+import { nameSome, type Reporter } from '../report';
+import { NO_SPLITS, type ClassSplits } from '../splits';
+import type { SecurityStep, SecurityTimeline } from '../timeline';
+import { formatUnits, ONE, sum, type Units } from '../units';
+import { reportExcesses } from './ceilings';
+
+/**
+ * Stock plan pools, counted from the events: what a plan granted, less what returned to it. OCF asks for this ('The
+ * event chain should always control'), so an exercised grant stays counted, and so does a cancelled one whose plan
+ * retires shares. Part of a book does not show all grants and cancellations, so it is not checked.
+ */
+export function checkPools(book: Book, report: Reporter): void {
+  if (!book.full) return;
+  const pools = new Map<string, Pool>();
+  const poolOf = (planId: string): Pool => {
+    const pool = pools.get(planId) ?? { granted: [], fromOthers: [] };
+    pools.set(planId, pool);
+    return pool;
+  };
+
+  const unreturned = new Map<string, Released[]>();
+  for (const lineage of readLineages(book)) {
+    checkReturns(lineage, report);
+    const missing = countLineage(lineage, poolOf, book);
+    for (const release of missing) if (lineage.planId !== undefined) pushTo(unreturned, lineage.planId, release);
+  }
+
+  const adjustments = groupBy(book.ofType('TX_STOCK_PLAN_POOL_ADJUSTMENT'), ({ data }) =>
+    textOf(data, 'stock_plan_id')
+  );
+  for (const plan of book.ofType('STOCK_PLAN')) {
+    reportUnreturned(plan, unreturned.get(plan.id) ?? [], report);
+    const pool = pools.get(plan.id);
+    if (pool !== undefined) checkReserve(plan, pool, adjustments.get(plan.id) ?? [], book, report);
+  }
+}
+
+interface Pool {
+  readonly granted: LevelChange[];
+  /** What returned to the pool from securities of other plans. */
+  readonly fromOthers: LevelChange[];
+}
+
+/** Shares that an event set free, in the units of its date. */
+interface Released {
+  readonly step: SecurityStep;
+  readonly security: SecurityTimeline;
+  readonly date: string;
+  readonly units: Units;
+}
+
+type Dated = Pick<Released, 'date' | 'units'>;
+
+interface PoolReturn {
+  readonly record: BookRecord;
+  readonly securityId: string;
+  readonly planId: string | undefined;
+  readonly date: string;
+  readonly units: Units;
+}
+
+/** All securities made of the same granted shares, as `Book.lineageOf` groups them. */
+interface Lineage {
+  readonly securities: readonly SecurityTimeline[];
+  /** The plan that granted the shares. */
+  readonly planId: string | undefined;
+  readonly splits: ClassSplits;
+  /** In date order, like the returns. */
+  readonly released: readonly Released[];
+  readonly returns: readonly PoolReturn[];
+  /** Whether shares were exercised or released, some of which may have been withheld without a record. */
+  readonly delivers: boolean;
+  /** Whether some quantity cannot be read or told. */
+  readonly isUncertain: boolean;
+}
+
+function readLineages(book: Book): Lineage[] {
+  const groups = groupBy(book.securities.values(), (security) =>
+    security.family === 'stock' || security.family === 'equity_compensation'
+      ? book.lineageOf(security.securityId)
+      : undefined
+  );
+  const lineages: Lineage[] = [];
+  for (const securities of groups.values()) {
+    const roots = securities.filter(({ securityId }) => !book.claims.has(securityId));
+    const planned = [...roots, ...securities].find(({ issuance }) => textOf(issuance.data, 'stock_plan_id'));
+    const released: Released[] = [];
+    const returns: PoolReturn[] = [];
+    let [delivers, isUncertain] = [false, false];
+    for (const security of securities) {
+      isUncertain ||= security.issued === undefined || security.splits.hasUnreadable;
+      for (const step of security.steps) {
+        const { action, record, quantity } = step.event;
+        if (action === 'exercise' || action === 'release') delivers = true;
+        if (action === 'return_to_pool') {
+          const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
+          if (units === undefined) isUncertain = true;
+          else if (units > 0n)
+            returns.push({ record, securityId: security.securityId, planId, date: step.date, units });
+          continue;
+        }
+        if (action !== 'cancellation' && action !== 'repurchase' && action !== 'retraction') continue;
+        const units = action === 'retraction' ? (step.before?.[0]?.units ?? undefined) : quantity?.units;
+        if (units === undefined) isUncertain = true;
+        else if (units > 0n) released.push({ step, security, date: step.date, units });
+      }
+    }
+    // Stock that never came from a plan and never returns to one has nothing to do with pools.
+    if (planned === undefined && returns.length === 0) continue;
+    lineages.push({
+      securities,
+      planId: textOf(planned?.issuance.data ?? {}, 'stock_plan_id'),
+      splits: securities.find(({ splits }) => splits.splits.length > 0)?.splits ?? NO_SPLITS,
+      released: released.sort((a, b) => compareText(a.date, b.date)),
+      returns: returns.sort((a, b) => compareText(a.date, b.date)),
+      delivers,
+      isUncertain,
+    });
+  }
+  return lineages;
+}
+
+/** What returned to pools, against what the same shares' cancellations and repurchases set free. */
+function checkReturns(lineage: Lineage, report: Reporter): void {
+  const { securities, returns, released, splits, delivers, isUncertain, planId } = lineage;
+  const [first] = returns;
+  const last = returns[returns.length - 1];
+  if (first === undefined || last === undefined) return;
+  const securityIds = [...new Set(returns.map(({ securityId }) => securityId))];
+  const { record } = last;
+  const recordIds = returns.map((entry) => entry.record.id);
+
+  if (planId === undefined) {
+    report.add('return_of_planless_security', {
+      record: first.record,
+      message: `${first.record.subject} returns shares of ${first.securityId}, which came from no stock plan`,
+      recordIds,
+      securityIds,
+    });
+  }
+
+  const lastRelease = released[released.length - 1]?.date ?? last.date;
+  const end = lastRelease > last.date ? lastRelease : last.date;
+  const total = (entries: readonly Dated[]): Units =>
+    sum(entries.map(({ date, units }) => splits.scaleBetween(units, date, end)));
+  const returned = total(returns);
+  const freed = total(released);
+  const tolerance = splits.splits.length > 0 ? ONE * BigInt(returns.length + released.length) : 0n;
+  if (returned <= freed + tolerance) {
+    checkReturnDates(lineage, tolerance, report);
+    return;
+  }
+
+  // The primitive ReturnToPool is itself 'a terminal transaction', so a source may record only the return.
+  const outstanding = sum(securities.map((security) => security.quantityOn(end) ?? 0n));
+  const addFinding = (rule: OcfBookRuleId, message: string): void => {
+    report.add(rule, {
+      record,
+      message: `${formatUnits(returned)} shares of ${nameSome(securityIds)} return to a pool, but only ${message}`,
+      recordIds,
+      securityIds,
+      details: { returned: formatUnits(returned), released: formatUnits(freed), outstanding: formatUnits(outstanding) },
+    });
+  };
+  // What the quantities amount to at least and at most, as sources write them on either side of a split.
+  const readings = (entries: readonly Dated[]): Units[][] =>
+    entries.map(({ date, units }) => [
+      units,
+      splits.scale(units, splits.countBefore(date), splits.countThrough(end)),
+      splits.scaleBetween(units, date, end),
+    ]);
+  const least = sum(readings(returns).map((units) => units.reduce((a, b) => (a < b ? a : b))));
+  const most = sum(readings(released).map((units) => units.reduce((a, b) => (a > b ? a : b))));
+
+  if (delivers || isUncertain || least <= most + tolerance) {
+    addFinding('return_quantity_uncertain', `${formatUnits(freed)} were cancelled`);
+  } else if (returned <= freed + outstanding + tolerance) {
+    addFinding('return_without_cancellation', `${formatUnits(freed)} were cancelled and the rest is still outstanding`);
+  } else if (least <= most + outstanding + tolerance) {
+    addFinding('return_quantity_uncertain', `${formatUnits(freed)} were cancelled`);
+  } else {
+    addFinding('return_exceeds_released', `${formatUnits(freed + outstanding)} can`);
+  }
+}
+
+function checkReturnDates({ returns, released, splits }: Lineage, tolerance: Units, report: Reporter): void {
+  let [returned, freed]: [Units, Units] = [0n, 0n];
+  let day = returns[0]?.date ?? EVER;
+  let next = 0;
+  for (const { record, securityId, date, units } of returns) {
+    returned = splits.scaleBetween(returned, day, date) + units;
+    freed = splits.scaleBetween(freed, day, date);
+    day = date;
+    for (let entry = released[next]; entry !== undefined && entry.date <= date; entry = released[next]) {
+      freed += splits.scaleBetween(entry.units, entry.date, date);
+      next += 1;
+    }
+    if (returned <= freed + tolerance) continue;
+    report.add('return_before_event', {
+      record,
+      message: `${record.subject} returns shares of ${securityId} on ${date}, before a cancellation sets them free`,
+      securityIds: [securityId],
+      details: { returned: formatUnits(returned), released: formatUnits(freed) },
+    });
+    return;
+  }
+}
+
+/**
+ * Adds a lineage to the pools: its grants, and what gives shares back. Shares never come back more than once, so a
+ * return of too many cannot hide an over-allocation. Returns the cancellations that no return answers.
+ */
+function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: Book): Released[] {
+  const { planId, securities, splits, returns } = lineage;
+  let granted = 0n;
+  let grantedOn = '';
+  for (const { securityId, issuance, issued, issuedOn, end } of securities) {
+    const ownPlan = textOf(issuance.data, 'stock_plan_id');
+    // Successors hold shares that were counted when they were granted, and a retracted grant never took effect.
+    if (book.claims.has(securityId) || ownPlan === undefined || end?.event.action === 'retraction') continue;
+    if (issued === undefined || issued.units < 0n) continue;
+    poolOf(ownPlan).granted.push({ date: issuedOn, units: issued.units, record: issuance });
+    granted = splits.scaleBetween(granted, grantedOn, issuedOn) + issued.units;
+    if (issuedOn > grantedOn) grantedOn = issuedOn;
+  }
+
+  const unreturned = unreturnedOf(lineage);
+  const back = [
+    ...returns.map(({ date, units, planId: to }) => ({ date, units, to: to ?? planId })),
+    ...(retiresShares(planId, book)
+      ? []
+      : [...unreturned, ...expired(lineage)].map(({ date, units }) => ({ date, units, to: planId }))),
+  ].sort((a, b) => compareText(a.date, b.date));
+  let [left, day] = [granted, grantedOn];
+  for (const { date, units, to } of back) {
+    if (date > day) [left, day] = [splits.scaleBetween(left, day, date), date];
+    const taken = units < left ? units : left;
+    left -= taken;
+    if (to === undefined || taken === 0n) continue;
+    if (to === planId) poolOf(to).granted.push({ date, units: -taken });
+    else poolOf(to).fromOthers.push({ date, units: taken });
+  }
+  return unreturned;
+}
+
+function retiresShares(planId: string | undefined, book: Book): boolean {
+  const plan = planId === undefined ? undefined : book.find('STOCK_PLAN', planId);
+  const behavior = textOf(plan?.data ?? {}, 'default_cancellation_behavior');
+  return behavior === 'RETIRE' || behavior === 'HOLD_AS_CAPITAL_STOCK';
+}
+
+/** The cancelled quantities that no return answers. The earliest cancellations are taken as answered first. */
+function unreturnedOf({ released, returns, splits, delivers }: Lineage): Released[] {
+  const end = [...released, ...returns].reduce((latest, { date }) => (date > latest ? date : latest), '');
+  let credit = sum(returns.map(({ date, units }) => splits.scaleBetween(units, date, end)));
+  const unreturned: Released[] = [];
+  for (const release of released) {
+    const { step, security, date, units } = release;
+    const scaled = splits.scaleBetween(units, date, end);
+    const covered = credit < scaled ? credit : scaled;
+    credit -= covered;
+    // Stock from an exercise has left the pool for good, unless a return says otherwise.
+    const isGrant = security.family === 'equity_compensation' || !delivers;
+    if (!isGrant || step.event.action === 'retraction' || scaled === 0n) continue;
+    const open = covered === 0n ? units : (units * (scaled - covered)) / scaled;
+    if (open > (splits.splits.length > 0 ? ONE : 0n)) unreturned.push({ ...release, units: open });
+  }
+  return unreturned;
+}
+
+/** Grants that lapsed with no event to say so. Nobody can hold them any more, so they count as returned. */
+function expired({ securities }: Lineage): Array<{ date: string; units: Units }> {
+  return securities.flatMap((security) => {
+    const { family, issuance, end, steps } = security;
+    const expiresOn = textOf(issuance.data, 'expiration_date');
+    if (family !== 'equity_compensation' || end !== undefined || expiresOn === undefined) return [];
+    if (steps.some(({ date }) => date > expiresOn)) return [];
+    const date = addPeriod(expiresOn, 1, 'DAYS');
+    const units = date === undefined || date < security.issuedOn ? undefined : security.quantityOn(date);
+    return date === undefined || units === undefined || units === 0n ? [] : [{ date, units }];
+  });
+}
+
+function reportUnreturned(plan: BookRecord, releases: readonly Released[], report: Reporter): void {
+  const behavior = textOf(plan.data, 'default_cancellation_behavior');
+  if (behavior === 'RETIRE' || behavior === 'HOLD_AS_CAPITAL_STOCK') return;
+  // Repurchased plan stock often retires, whatever the plan says about cancelled grants.
+  const cancellations = releases.filter(({ step }) => step.event.action === 'cancellation');
+  if (cancellations.length === 0) return;
+  report.add('cancelled_without_return', {
+    record: plan,
+    message:
+      `${cancellations.length} cancellation(s) of securities from ${plan.subject} have no return to pool; ` +
+      `they are counted as returned, because the plan ${behavior === undefined ? 'does not say what happens' : `says ${behavior}`}`,
+    recordIds: cancellations.map(({ step }) => step.event.record.id),
+    securityIds: cancellations.map(({ security }) => security.securityId),
+    details: { behavior: behavior ?? null },
+  });
+}
+
+function checkReserve(
+  plan: BookRecord,
+  { granted, fromOthers }: Pool,
+  adjustments: readonly BookRecord[],
+  book: Book,
+  report: Reporter
+): void {
+  const classIds = textsOf(plan.data, 'stock_class_ids');
+  const split = classIds.filter((classId) => {
+    const splits = book.splitsOf(classId);
+    return splits.splits.length > 0 || splits.hasUnreadable;
+  });
+  if (split.length > 0 && classIds.length > 1) {
+    report.add('plan_split_ambiguous', {
+      record: plan,
+      message: `The pool of ${plan.subject} is not checked: it has ${classIds.length} classes, and ${nameSome(split)} splits`,
+      details: { classIds, splitClassIds: split },
+    });
+    return;
+  }
+
+  const limits: LimitChange[] = [
+    { date: EVER, limit: unitsOf(plan.data, 'initial_shares_reserved') },
+    ...adjustments.flatMap((record) => {
+      const limit = unitsOf(record.data, 'shares_reserved');
+      return record.date === undefined || limit === undefined ? [] : [{ date: record.date, limit, record }];
+    }),
+  ];
+  const splits = book.splitsOf(classIds[0]);
+  const { excesses } = findExcesses({
+    changes: granted,
+    limits,
+    additions: fromOthers,
+    splits,
+    limitIsScaled: true,
+    tolerance: splits.splits.length > 0 ? ONE : 0n,
+  });
+  reportExcesses('plan_over_reserved', plan, excesses, 'shares granted, but', report);
+}

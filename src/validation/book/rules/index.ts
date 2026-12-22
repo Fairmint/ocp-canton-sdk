@@ -1,6 +1,7 @@
 import type { Book } from '../book';
 import type { Reporter } from '../report';
 import type { ValidateOcfBookOptions } from '../types';
+import { checkCeilings } from './ceilings';
 import { checkCurrencies } from './currencies';
 import { checkDateSanity } from './dateSanity';
 import { checkDefinitionReferences } from './definitionReferences';
@@ -10,6 +11,7 @@ import { checkFieldConflicts } from './fieldConflicts';
 import { checkIdentity } from './identity';
 import { checkLifecycle } from './lifecycle';
 import { checkObjectReferences } from './objectReferences';
+import { checkPools } from './pools';
 import { checkQuantities } from './quantities';
 import { checkSecurityReferences } from './securityReferences';
 import { checkShareNumbers } from './shareNumbers';
@@ -39,6 +41,8 @@ export const RULE_GROUPS: readonly RuleGroup[] = [
   checkObjectReferences,
   checkTriggers,
   checkSplits,
+  checkCeilings,
+  checkPools,
   checkExpirations,
   checkShareNumbers,
   checkCurrencies,

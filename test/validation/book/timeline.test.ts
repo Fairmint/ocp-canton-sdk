@@ -220,7 +220,10 @@ describe('splits', () => {
     const grant = option('o', { stock_plan_id: 'wide', stock_class_id: undefined });
     const cancel = optionCancellation('x', 'o', '70', { date: LATER });
     expect(findings([stockClass('b'), plan, grant, cancel])).toEqual(['partial_without_balance']);
-    expect(findings([stockClass('b'), plan, grant, cancel, ...forward()])).toEqual(['quantity_mismatch_uncertain?']);
+    expect(findings([stockClass('b'), plan, grant, cancel, ...forward()])).toEqual([
+      'quantity_mismatch_uncertain?',
+      'plan_split_ambiguous?',
+    ]);
   });
 
   it('can ask for an authorization within another window', () => {

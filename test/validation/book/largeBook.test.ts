@@ -31,6 +31,23 @@ describe('a large legal book', () => {
         subject: 'TX_EQUITY_COMPENSATION_CANCELLATION:forfeit-150',
         details: { expected: '500', actual: '490', remainder: '10' },
       },
+      {
+        rule: 'return_quantity_uncertain',
+        subject: 'TX_STOCK_PLAN_RETURN_TO_POOL:returned-150',
+        details: { returned: '500', released: '490' },
+        causedBy: { rule: 'partial_without_balance' },
+      },
+    ]);
+  });
+
+  it('with a few shares too many exceeds every limit it counts against', () => {
+    const book = largeBook(200).map((object) =>
+      object.id === 'iss-called-7' ? { ...object, quantity: '110' } : object
+    );
+    expect(validateOcfBook(book).violations.map(({ rule }) => rule)).toEqual([
+      'warrant_results_exceed',
+      'class_over_authorized',
+      'issuer_over_authorized',
     ]);
   });
 });

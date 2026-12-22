@@ -9,6 +9,7 @@ import {
   option,
   optionCancellation,
   optionExercise,
+  poolReturn,
   ratioMechanism,
   ratioRight,
   safe,
@@ -107,6 +108,7 @@ const leaver = (date: string) => [
 ];
 const status = (id: string, newStatus: string, date: string) =>
   tx('CE_STAKEHOLDER_STATUS', id, { stakeholder_id: 'alice', new_status: newStatus, date });
+const exercised40 = () => [optionExercise('y', 'o', '40', ['s']), stock('s', { date: D, quantity: '40' })];
 
 const appreciation = { compensation_type: 'CSAR', exercise_price: undefined, base_price: usd('1') };
 const preferredLot = () => [
@@ -152,6 +154,16 @@ const transferSafe = (id: string, from: string, amount: Record<string, unknown>,
   tx('TX_CONVERTIBLE_TRANSFER', id, { security_id: from, amount, resulting_security_ids: to });
 const reprice = (id: string, from: string, price: Record<string, unknown>) =>
   tx('TX_EQUITY_COMPENSATION_REPRICING', id, { security_id: from, new_exercise_price: price });
+
+/** The standard definitions with these authorizations of the issuer and the only stock class. */
+const issuerOf = (shares: string, classShares: string) =>
+  definitions().map((object) =>
+    object.object_type === 'ISSUER'
+      ? { ...object, initial_shares_authorized: shares }
+      : object.object_type === 'STOCK_CLASS'
+        ? { ...object, initial_shares_authorized: classShares }
+        : object
+  );
 const numbers = (...ranges: Array<[start: number, end: number]>) => ({
   share_numbers_issued: ranges.map(([start, end]) => ({
     starting_share_number: `${start}`,
@@ -712,6 +724,71 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   conversion_ratio_invalid: book(
     [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '0', denominator: '1' })] })],
     [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '1', denominator: '0' })] })]
+  ),
+
+  class_over_authorized: book(
+    [stockClass('b', { initial_shares_authorized: '100' }), stock('s', { stock_class_id: 'b' })],
+    [stockClass('b', { initial_shares_authorized: '99.5' }), stock('s', { stock_class_id: 'b' })]
+  ),
+  issuer_over_authorized: {
+    passes: [...issuerOf('100', 'NOT APPLICABLE'), stock('s')],
+    fails: [...issuerOf('99', 'NOT APPLICABLE'), stock('s')],
+  },
+  class_authorizations_exceed_issuer: {
+    passes: issuerOf('1000', '1000'),
+    fails: issuerOf('1000', '1001'),
+  },
+  unbounded_class_under_bounded_issuer: {
+    passes: issuerOf('UNLIMITED', 'UNLIMITED'),
+    fails: issuerOf('1000', 'UNLIMITED'),
+  },
+
+  plan_over_reserved: book(
+    [stockPlan('small', { initial_shares_reserved: '100' }), option('o', { stock_plan_id: 'small' })],
+    [stockPlan('small', { initial_shares_reserved: '99' }), option('o', { stock_plan_id: 'small' })]
+  ),
+  plan_split_ambiguous: book(
+    [stockClass('b'), option('o'), stockSplit('split', '1', '2')],
+    [
+      stockClass('b'),
+      stockPlan('both', { stock_class_ids: ['common', 'b'] }),
+      option('o', { stock_plan_id: 'both' }),
+      stockSplit('split', '1', '2'),
+    ]
+  ),
+  cancelled_without_return: book(
+    [
+      stockPlan('open', { default_cancellation_behavior: 'RETURN_TO_POOL' }),
+      option('o', { stock_plan_id: 'open' }),
+      optionCancellation('x', 'o', '100'),
+      poolReturn('r', 'o', '100', { stock_plan_id: 'open' }),
+    ],
+    [
+      stockPlan('open', { default_cancellation_behavior: 'RETURN_TO_POOL' }),
+      option('o', { stock_plan_id: 'open' }),
+      optionCancellation('x', 'o', '100'),
+    ]
+  ),
+  return_exceeds_released: book(
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')],
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '101')]
+  ),
+  return_quantity_uncertain: book(
+    [option('o'), ...exercised40(), optionCancellation('x', 'o', '60'), poolReturn('r', 'o', '60')],
+    // Shares withheld for tax may have returned as well.
+    [option('o'), ...exercised40(), optionCancellation('x', 'o', '60'), poolReturn('r', 'o', '70')]
+  ),
+  return_without_cancellation: book(
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')],
+    [option('o'), poolReturn('r', 'o', '100')]
+  ),
+  return_before_event: book(
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')],
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100', on('2020-12-31'))]
+  ),
+  return_of_planless_security: book(
+    [option('o'), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')],
+    [option('o', { stock_plan_id: undefined }), optionCancellation('x', 'o', '100'), poolReturn('r', 'o', '100')]
   ),
 
   expiration_before_issuance: book(
