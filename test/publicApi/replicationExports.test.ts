@@ -36,6 +36,7 @@ describe('replication subpath exports', () => {
       'ocfDeepEqual',
       'parseOcfEntityInput',
       'parseOcfObject',
+      'replicationComparison',
       'sortTransactions',
       'stripInternalFields',
     ]);

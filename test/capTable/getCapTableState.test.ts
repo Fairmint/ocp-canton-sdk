@@ -162,6 +162,7 @@ describe('getCapTableState', () => {
                   valuations: [],
                   financings: [['financing-1', 'financing-contract-1']],
                   stock_issuances: [['stock-issuance-1', 'stock-issuance-contract-1']],
+                  stock_issuances_by_security_id: [['security-1', 'stock-issuance-contract-1']],
                   stock_cancellations: [],
                   stock_transfers: [],
                   // ... other empty fields
@@ -242,6 +243,10 @@ describe('getCapTableState', () => {
       expect(stockIssuances).toBeDefined();
       expect(stockIssuances!.size).toBe(1);
       expect(stockIssuances!.has('stock-issuance-1')).toBe(true);
+      expect(result!.securityIds).toEqual(new Map([['stockIssuance', new Set(['security-1'])]]));
+      expect(result!.securityIdContracts).toEqual(
+        new Map([['stockIssuance', new Map([['security-1', 'stock-issuance-contract-1']])]])
+      );
 
       // Financing is stored in the optional CapTable map introduced in OpenCapTable-v34 0.0.3.
       const financings = result!.entities.get('financing');
