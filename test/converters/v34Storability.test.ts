@@ -7,6 +7,7 @@ import { OcpErrorCodes, OcpValidationError } from '../../src/errors';
 import type { OcfEntityType } from '../../src/functions/OpenCapTable/capTable/batchTypes';
 import { buildCreateIssuerCommand } from '../../src/functions/OpenCapTable/issuer';
 import type { CreateIssuerParams } from '../../src/functions/OpenCapTable/issuer/types';
+import { getOcfSchema } from '../../src/utils/ocfZodSchemas';
 import { writeToLedgerData } from '../utils/ledgerRoundTrip';
 
 type OcfRecord = Record<string, unknown>;
@@ -615,5 +616,75 @@ describe('values the OCF schema allows and the v34 contract refuses', () => {
       }) as unknown as CreateIssuerParams;
     expect(refusal(() => buildCreateIssuerCommand(params('UK'))).fieldPath).toBe('issuer.country_of_formation');
     expect(() => buildCreateIssuerCommand(params('GB'))).not.toThrow();
+  });
+});
+
+describe('numbers above what a DAML Numeric(10) holds', () => {
+  const LARGEST = '9'.repeat(28);
+  const TOO_LARGE = `1${'0'.repeat(28)}`;
+
+  /** Every text in a value, with its path and a copy of the value that has another text there. */
+  function texts(value: unknown, path = ''): ReadonlyArray<{ path: string; replacedBy: (text: string) => unknown }> {
+    if (typeof value === 'string') return [{ path, replacedBy: (text) => text }];
+    if (typeof value !== 'object' || value === null) return [];
+    return Object.entries(value).flatMap(([key, item]) =>
+      texts(item, Array.isArray(value) ? `${path}[${key}]` : path === '' ? key : `${path}.${key}`).map((found) => ({
+        path: found.path,
+        replacedBy: (text: string) =>
+          Array.isArray(value)
+            ? value.map((other: unknown, index) => (String(index) === key ? found.replacedBy(text) : other))
+            : { ...value, [key]: found.replacedBy(text) },
+      }))
+    );
+  }
+
+  const more: ReadonlyArray<readonly [OcfEntityType, OcfRecord]> = [
+    [
+      'stockIssuance',
+      {
+        cost_basis: usd('1'),
+        vestings: [{ date: '2024-02-01', amount: '1' }],
+        share_numbers_issued: [{ starting_share_number: '1', ending_share_number: '100' }],
+      },
+    ],
+    ['equityCompensationIssuance', { vestings: [{ date: '2024-02-01', amount: '1' }] }],
+    ['convertibleIssuance', { pro_rata: '1' }],
+    ['warrantIssuance', { quantity: '1', exercise_price: usd('1'), vestings: [{ date: '2024-02-01', amount: '1' }] }],
+    ['vestingTerms', vestingCondition({ quantity: '1' })],
+    [
+      'stockClass',
+      {
+        liquidation_preference_multiple: '1',
+        participation_cap_multiple: '1',
+        conversion_rights: [{ ...ratioRight(), converts_to_stock_class_id: 'stock-class-2' }],
+      },
+    ],
+  ];
+
+  const fields = new Map<string, readonly [entityType: OcfEntityType, path: string, tooLarge: OcfRecord]>();
+  for (const [entityType, accepted] of [...ROWS.map(([type, , , values]) => [type, values] as const), ...more]) {
+    const object = { ...BASES[entityType], ...accepted };
+    const schema = getOcfSchema(object.object_type as string);
+    for (const { path, replacedBy } of texts(object)) {
+      // A text that may hold this number but no word is a number.
+      const isNumber = schema.safeParse(replacedBy(TOO_LARGE)).success && !schema.safeParse(replacedBy('word')).success;
+      if (isNumber) fields.set(`${entityType}.${path}`, [entityType, path, replacedBy(TOO_LARGE) as OcfRecord]);
+    }
+  }
+
+  it('are tried in many fields', () => {
+    expect(fields.size).toBeGreaterThan(70);
+  });
+
+  it.each([...fields.values()])('are refused in %s.%s', (entityType, path, tooLarge) => {
+    const error = refusal(() => writeToLedgerData(entityType, tooLarge));
+    expect(`${entityType}.${path}`).toMatch(new RegExp(`(^|\\.)${error.fieldPath.replace(/[.[\]]/g, '\\$&')}$`));
+    expect(error.message).toMatch(/28[- ]digit|28 digits/);
+  });
+
+  it('are a limit of size only', () => {
+    const quantityOf = (quantity: string) => write('stockCancellation', { quantity }).quantity;
+    expect(quantityOf(`${LARGEST}.${'9'.repeat(10)}`)).toBe(`${LARGEST}.${'9'.repeat(10)}`);
+    expect(quantityOf(`+${'0'.repeat(300)}${LARGEST}`)).toBe(LARGEST);
   });
 });

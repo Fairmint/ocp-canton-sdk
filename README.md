@@ -35,7 +35,7 @@ const ocp = new OcpClient({
 **Look at the first diff before you submit it.** `computeReplicationDiff` can return edits for data
 that has not changed, because some values that were changed or lost are now written as given: the
 all-zero UUID in a text, the exit multiple of a convertible note, and a `current_relationship` that
-`current_relationships` lacks. A record stored without them gets one edit.
+`current_relationships` lacks, an empty list included. A record stored without them gets one edit.
 
 Text that looks like a decimal (`1.10` became `1.1`) and comments of spaces are now written as given
 too, but the comparison still takes both forms for equal. A record that already holds the changed
@@ -48,9 +48,10 @@ an edit.
 
 - `create` and `edit` of a batch, `buildUpdateCapTableCommand` and `buildCreateIssuerCommand` throw
   an `OcpValidationError` with the classification `v34_contract_limit` for a value that the contract
-  refuses, such as a cancellation of 0 shares, an unknown country code, an empty required text, or
-  vestings above the quantity. Before, the ledger refused the whole batch on submission. Expect the
-  error where you build an operation. There is no way back, as the ledger does not store the value.
+  refuses, such as a cancellation of 0 shares, an unknown country code, an empty required text,
+  vestings above the quantity, or a number with more than 28 digits before the decimal point.
+  Before, the ledger refused the whole batch on submission. Expect the error where you build an
+  operation. There is no way back, as the ledger does not store the value.
 - A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
   a required reference is reported as a placeholder, no longer as a missing or mistyped value.
 

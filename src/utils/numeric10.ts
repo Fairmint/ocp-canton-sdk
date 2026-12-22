@@ -48,6 +48,12 @@ function failure(message: string): Numeric10Result {
   return { ok: false, message };
 }
 
+/** Whether a fixed-point decimal string has more integer digits than a DAML Numeric(10) holds. */
+export function exceedsNumeric10(value: string): boolean {
+  const integerDigits = stripLeadingIntegerZeros(value).replace(/^[+-]/, '').split('.', 1)[0] ?? '';
+  return BigInt(integerDigits.length) > NUMERIC_10_INTEGER_DIGITS;
+}
+
 /** Canonicalize a Numeric(10) string using exact digit arithmetic. */
 export function canonicalizeNumeric10(input: string, options: Numeric10Options = {}): Numeric10Result {
   const value = stripLeadingIntegerZeros(input);

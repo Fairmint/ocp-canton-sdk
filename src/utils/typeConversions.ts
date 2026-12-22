@@ -7,7 +7,7 @@
 
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../errors';
 import type { Address, AddressType, ConversionTriggerType, Monetary } from '../types/native';
-import { canonicalizeOcfNumeric10, stripLeadingIntegerZeros } from './numeric10';
+import { canonicalizeOcfNumeric10, exceedsNumeric10, stripLeadingIntegerZeros } from './numeric10';
 
 // Public conversion helpers use stable structural wire shapes. Generated DAML
 // package declarations stay private to the ledger implementation boundary.
@@ -155,7 +155,8 @@ export function nullableDamlTimeToDateString(value: unknown, fieldPath: string):
  * "5000000.0000000000" but OCF expects "5000000". Also handles removing the decimal point if all fractional digits are
  * zeros, and drops a leading '+' and redundant leading zeros, which OCF Numeric allows and which carry no information.
  *
- * @throws OcpValidationError if the string contains scientific notation (e.g., "1.5e10") or is not a valid numeric string
+ * @throws OcpValidationError if the string contains scientific notation (e.g., "1.5e10"), is not a valid numeric string,
+ *   or has more integer digits than the ledger stores (classification `v34_contract_limit`)
  */
 export function normalizeNumericString(value: string | number, fieldPath = 'numericString'): string {
   // DAML Numeric values may arrive as JavaScript numbers at runtime
@@ -181,6 +182,20 @@ export function normalizeNumericString(value: string | number, fieldPath = 'nume
       receivedValue: value,
       code: OcpErrorCodes.INVALID_FORMAT,
     });
+  }
+
+  // OCF Numeric has no upper bound, but the ledger refuses the whole batch for a number that DAML cannot hold.
+  if (exceedsNumeric10(value)) {
+    throw new OcpValidationError(
+      fieldPath,
+      'The v34 contract cannot store a number with more than 28 digits before the decimal point',
+      {
+        expectedType: 'string (decimal with at most 28 integer digits)',
+        receivedValue: value,
+        code: OcpErrorCodes.OUT_OF_RANGE,
+        classification: 'v34_contract_limit',
+      }
+    );
   }
 
   const canonical = stripLeadingIntegerZeros(value.startsWith('+') ? value.slice(1) : value);

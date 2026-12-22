@@ -522,7 +522,7 @@ function normalizeStockConversionQuantityConverted(data: Record<string, unknown>
     if (typeof legacyQuantity !== 'string' && typeof legacyQuantity !== 'number') {
       throw new Error(`Invalid stock conversion quantity: expected string or number, got ${typeof legacyQuantity}`);
     }
-    const normalizedLegacyQuantity = normalizeNumericString(legacyQuantity);
+    const normalizedLegacyQuantity = normalizeNumericString(legacyQuantity, 'quantity');
     if (quantityConverted === undefined) {
       result.quantity_converted = normalizedLegacyQuantity;
     }
@@ -563,8 +563,8 @@ function normalizeStockClassSplitRatio(data: Record<string, unknown>): Record<st
 
     if (splitRatio === undefined) {
       result.split_ratio = {
-        numerator: normalizeNumericString(legacyNumerator),
-        denominator: normalizeNumericString(legacyDenominator),
+        numerator: normalizeNumericString(legacyNumerator, 'split_ratio_numerator'),
+        denominator: normalizeNumericString(legacyDenominator, 'split_ratio_denominator'),
       };
     }
 
@@ -609,8 +609,8 @@ function normalizeStockClassConversionRatioAdjustmentMechanism(data: Record<stri
         type: 'RATIO_CONVERSION',
         conversion_price: { amount: '0', currency: 'USD' },
         ratio: {
-          numerator: normalizeNumericString(legacyNumerator),
-          denominator: normalizeNumericString(legacyDenominator),
+          numerator: normalizeNumericString(legacyNumerator, 'new_ratio_numerator'),
+          denominator: normalizeNumericString(legacyDenominator, 'new_ratio_denominator'),
         },
         rounding_type: 'NORMAL',
       };
