@@ -697,7 +697,7 @@ export function deepNormalizeNumericStrings(value: unknown): unknown {
  * - Normalizing capitalization_definition_rules booleans for convertible issuances
  *
  * Numeric strings are left as given: the converters canonicalize each Numeric field, and `ocfCompare` compares
- * numbers by value. A rewrite here could not tell a Numeric from an id or a comment that looks like one (`"1.10"`).
+ * those fields by value. A rewrite here could not tell a Numeric from an id or a comment that looks like one (`"1.10"`).
  *
  * @param data - The OCF data object that may contain an object_type field
  * @returns The normalized data, preserving unchanged references where possible
