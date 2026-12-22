@@ -4,7 +4,7 @@ Shared helpers and utility tests for the OpenCapTable-v36 SDK. Fixtures live bes
 [`test/fixtures`](../fixtures): [`production`](../fixtures/production/README.md),
 [`synthetic`](../fixtures/synthetic/README.md) and [`register`](../fixtures/register/README.md).
 
-## v35 conventions the utilities pin
+## v36 conventions the utilities pin
 
 - **Dates.** OCF dates are lexical `YYYY-MM-DD` strings and a Daml `Date` is written as the first
   ten characters of one, with no `Date` object and no UTC conversion. `dateValidationAssertions.ts`
@@ -15,7 +15,7 @@ Shared helpers and utility tests for the OpenCapTable-v36 SDK. Fixtures live bes
   the `Context` of `registerEvents.ts` (`TEST_REGISTER_CONTEXT`) and its signatories
   (`TEST_REGISTER_SIGNATORIES`): the reader admits a contract only when its signatories are exactly
   the context's issuer, `system_operator` and transfer agent.
-- **Enum rule.** v35 names every enum constructor `<TypeName><PascalCase(OCF value)>`, in the order
+- **Enum rule.** v36 names every enum constructor `<TypeName><PascalCase(OCF value)>`, in the order
   of OCF's enum schema. `damlEnums.test.ts` pins the rule against
   `libs/Open-Cap-Format-OCF/schema/enums` and every generated enum, with `OcfObjectType` as the one
   documented exception (no `TX_PLAN_SECURITY_*` aliases, the two hold types appended).
@@ -122,7 +122,7 @@ The validator is used by the integration suites (`test/integration`), which vali
 back from the ledger after a record was written through `CapTable_Apply` or `CapTable_Restate`
 (`OpenCapTable.<entity>.get`). The unit tests in `test/schemaAlignment` pin the schemas' conditional
 shapes through `parseOcfObject`, and `test/converters/generatedCodecRoundTrip.test.ts` round-trips
-every fixture through the generated v35 codecs.
+every fixture through the generated v36 codecs.
 
 ### Implementation Details
 
