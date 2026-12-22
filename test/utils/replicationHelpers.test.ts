@@ -1031,6 +1031,21 @@ describe('computeReplicationDiff', () => {
       expect(diff.conflicts).toEqual([]);
     });
 
+    it('compares a repeat without the fields the caller ignores', () => {
+      const issuance = (quantity: string, amount: string): SourceReplicationItem => ({
+        entityType: 'stockIssuance',
+        data: { id: 'tx-1', security_id: 'sec-1', quantity, vestings: [{ date: '2025-01-01', amount }] },
+      });
+      const identical = (repeat: SourceReplicationItem, ignoredFields?: string[]) =>
+        computeReplicationDiff([issuance('10', '1'), repeat], createEmptyCantonState(), {
+          ignoredFields,
+        }).duplicates.map((duplicate) => duplicate.identical);
+
+      expect(identical(issuance('10', '2'))).toEqual([false]);
+      expect(identical(issuance('10', '2'), ['vestings'])).toEqual([true]);
+      expect(identical(issuance('11', '2'), ['vestings'])).toEqual([false]);
+    });
+
     it('reports a repeat that cannot be normalized as different', () => {
       const conflicting = { id: 'tx-1', object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE' };
       const diff = computeReplicationDiff(
