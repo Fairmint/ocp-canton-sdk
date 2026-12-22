@@ -14,14 +14,14 @@ export function checkSuccessors(book: Book, report: Reporter): void {
     if (own.length > 0) {
       report.add('successor_is_source', {
         record,
-        message: `${record.subject} names its own source ${nameSome(own)} as its output`,
+        message: `${record.subject} names its own source ${nameSome(own)} as its output, although an event creates its outputs`,
         securityIds: own,
       });
     }
     if (balanceId !== undefined && resultIds.includes(balanceId)) {
       report.add('balance_also_result', {
         record,
-        message: `${record.subject} names ${balanceId} both as its balance and as a result`,
+        message: `${record.subject} names ${balanceId} both as its balance and as a result, although the balance is what it does not take`,
         securityIds: [balanceId],
       });
     }
@@ -32,7 +32,7 @@ export function checkSuccessors(book: Book, report: Reporter): void {
     const shared = isSharedOutput(securityId, claims, book);
     report.add(shared ? 'successor_shared' : 'successor_claimed_twice', {
       subject: `SECURITY:${securityId}`,
-      message: `${claims.length} events ${shared ? 'result in the same security' : 'each claim to create'} ${securityId}: ${nameSome(claims.map(({ event }) => event.record.subject))}`,
+      message: `${claims.length} events ${shared ? 'result in the same security' : 'each claim to create'} ${securityId}${shared ? '' : ', which can only be created once'}: ${nameSome(claims.map(({ event }) => event.record.subject))}`,
       recordIds: claims.map(({ event }) => event.record.id),
       securityIds: [securityId],
       details: { roles: claims.map(({ role }) => role) },

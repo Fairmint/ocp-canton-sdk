@@ -92,11 +92,14 @@ describe('vesting terms', () => {
         )
       );
     expect(findings([chain([])])).toEqual([]);
-    expect(findings([chain(['c0'])])).toEqual(['vesting_graph_cycle']);
+    expect(findings([chain(['c0'])])).toEqual(['vesting_graph_cycle', 'not_writable?']);
   });
 
   it('report a condition that waits for itself', () => {
-    expect(findings([vestingTerms('v', [condition('a', ON_START, ['a'])])])).toEqual(['vesting_graph_cycle']);
+    expect(findings([vestingTerms('v', [condition('a', ON_START, ['a'])])])).toEqual([
+      'vesting_graph_cycle',
+      'not_writable?',
+    ]);
   });
 });
 
@@ -189,7 +192,7 @@ describe('explicit vestings', () => {
   it('of an estimated warrant say little', () => {
     const estimated = { quantity_source: 'HUMAN_ESTIMATED' };
     expect(findings([warrant('w', { ...estimated, ...tranches([D, '150']) })])).toEqual(['vestings_exceed_uncertain?']);
-    expect(findings([warrant('w', tranches([D, '150']))])).toEqual(['vestings_exceed_quantity']);
+    expect(findings([warrant('w', tranches([D, '150']))])).toEqual(['vestings_exceed_quantity', 'not_writable?']);
   });
 
   it('scale with splits', () => {

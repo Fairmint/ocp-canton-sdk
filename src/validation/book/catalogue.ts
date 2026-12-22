@@ -321,8 +321,7 @@ export const OCF_BOOK_RULES = {
   status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
   implausible_year: warning('accounting', 'A date is before 1900 or far in the future.'),
 
-  // Fields that contradict each other, or that the ledger does not keep as they are
-  empty_comment: warning('ledger', 'A comment is an empty string, which is not kept on the ledger.'),
+  // Fields that contradict each other
   option_grant_type_conflict: warning(
     'prose',
     'An option_grant_type is not what the compensation_type says. INTL never is, and is not kept on the ledger.'
@@ -331,6 +330,13 @@ export const OCF_BOOK_RULES = {
     'prose',
     'A current_relationship is not among the current_relationships. The ledger does not keep it beside an empty list.'
   ),
+
+  // What the writers of this SDK do with valid OCF
+  not_writable: warning(
+    'ledger',
+    'The SDK refuses to write a valid object, mostly for a value that the current contract cannot store.'
+  ),
+  empty_text: warning('ledger', 'A text is empty, which is not kept on the ledger.'),
 } as const;
 
 /** The stable id of a book rule. */

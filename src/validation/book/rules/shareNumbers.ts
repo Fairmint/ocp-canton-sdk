@@ -51,9 +51,10 @@ function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, 
     const text = `${formatUnits(start)}-${formatUnits(end)}`;
     if (start === 0n && end === 0n)
       add('placeholder_share_range', index, text, 'name no share, and the ledger does not keep them');
-    else if (hasFraction(start) || hasFraction(end)) add('share_range_not_integer', index, text, 'have a fraction');
+    else if (hasFraction(start) || hasFraction(end))
+      add('share_range_not_integer', index, text, 'have a fraction, but a number names one share');
     else if (end < start) add('share_range_reversed', index, text, 'end before they start');
-    else if (start < ONE) add('share_range_below_one', index, text, 'start below 1');
+    else if (start < ONE) add('share_range_below_one', index, text, 'start below 1, but shares are counted from 1');
     else ranges.push({ start: start / ONE, end: end / ONE });
   });
 
@@ -72,7 +73,7 @@ function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, 
   if (overlapping.length > 0) {
     report.add('share_ranges_overlap', {
       record,
-      message: `The share numbers of ${record.subject} overlap at ${overlapping[0]}`,
+      message: `The share numbers of ${record.subject} overlap at ${overlapping[0]}, but a number names one share`,
       securityIds,
       details: { overlapping },
     });

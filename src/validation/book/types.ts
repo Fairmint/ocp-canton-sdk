@@ -11,7 +11,7 @@ export type OcfBookSeverity = 'error' | 'warning';
 
 /**
  * What a rule rests on: a JSON Schema keyword, OCF's descriptions and explainers, arithmetic over the book, or what the
- * SDK leaves out when it writes the object to the ledger.
+ * SDK refuses or leaves out when it writes the object to the ledger.
  */
 export type OcfBookRuleBasis = 'keyword' | 'prose' | 'accounting' | 'ledger';
 

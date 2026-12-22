@@ -1,6 +1,7 @@
 import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../../utils/planSecurityAliases';
-import { ZERO_UUID } from '../../utils/zeroUuidNormalization';
+import { isRecord } from '../../utils/typeConversions';
+import { optionalReferenceFields, ZERO_UUID } from '../../utils/zeroUuidNormalization';
 import { pushTo } from './collections';
 import { parseDate } from './dates';
 import type { Reporter } from './report';
@@ -23,10 +24,10 @@ export interface BookRecord {
   readonly date: string | undefined;
   /** A plain copy of the source with deprecated spellings and database placeholders resolved. */
   readonly data: JsonObject;
-}
-
-export function isJsonObject(value: unknown): value is JsonObject {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  /** The plain copy as it is in the input. */
+  readonly source: JsonObject;
+  /** Whether the source keeps to its OCF schema. */
+  readonly isValid: boolean;
 }
 
 /** A string field, or `undefined` when it is absent, null or no string. */
@@ -44,12 +45,12 @@ export function textsOf(data: JsonObject, field: string): string[] {
 /** The objects of a list field. Other members are schema violations and are left out. */
 export function objectsOf(data: JsonObject, field: string): JsonObject[] {
   const value = data[field];
-  return Array.isArray(value) ? value.filter(isJsonObject) : [];
+  return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
 export function objectOf(data: JsonObject, field: string): JsonObject | undefined {
   const value = data[field];
-  return isJsonObject(value) ? value : undefined;
+  return isRecord(value) ? value : undefined;
 }
 
 export function unitsOf(data: JsonObject, field: string): Units | undefined {
@@ -63,7 +64,7 @@ export function forEachObject(data: JsonObject, visit: (object: JsonObject, fiel
     const { value, field } = entry;
     if (Array.isArray(value)) {
       for (const item of value) if (typeof item === 'object') pending.push({ value: item, field });
-    } else if (isJsonObject(value)) {
+    } else if (isRecord(value)) {
       visit(value, field);
       for (const [name, item] of Object.entries(value)) {
         if (typeof item === 'object') pending.push({ value: item, field: name });
@@ -105,7 +106,7 @@ function collectEntries(input: OcfBookInput, report: Reporter): unknown[] {
     }
   };
 
-  if (!isJsonObject(input) || isIterable(input)) {
+  if (!isRecord(input) || isIterable(input)) {
     read('input', () => (isIterable(input) ? input : null));
     return entries;
   }
@@ -144,15 +145,12 @@ function plainCopy(entry: unknown): { value: unknown } | { failure: string } {
   }
 }
 
-/** Optional references that databases fill with the all-zero UUID when nothing is referenced. */
-const PLACEHOLDER_REFERENCES = [
-  'balance_security_id',
-  'split_transaction_id',
-  'stock_plan_id',
-  'vesting_terms_id',
-] as const;
-
-/** Resolves deprecated spellings, so every rule reads one form. The schema check has already seen the original. */
+/**
+ * Resolves deprecated spellings, so every rule reads one form. The schema check has already seen the original.
+ *
+ * `normalizeOcfData` does the same for the writers, but it throws on data that the schema refuses, which has to be
+ * readable here, and removes fields that rules compare, such as `option_grant_type`.
+ */
 function normalize(type: string, source: JsonObject): JsonObject {
   const data: Record<string, unknown> = { ...source };
   const move = (from: string, to: string, convert: (value: unknown) => unknown = (value) => value): void => {
@@ -160,8 +158,9 @@ function normalize(type: string, source: JsonObject): JsonObject {
     delete data[from];
   };
 
-  if (type.startsWith('TX_')) {
-    for (const field of PLACEHOLDER_REFERENCES) if (data[field] === ZERO_UUID) delete data[field];
+  // An optional reference that is empty is absent for the writers too: `empty_text` reports it.
+  for (const field of optionalReferenceFields(type)) {
+    if (data[field] === ZERO_UUID || data[field] === '') delete data[field];
   }
   switch (type) {
     case 'STOCK_PLAN':
@@ -225,10 +224,10 @@ function groupIssues(issues: ReadonlyArray<{ path: PropertyKey[]; message: strin
   return groups;
 }
 
-function checkSchema(declaredType: string, record: BookRecord, source: JsonObject, report: Reporter): void {
-  const result = getOcfSchema(declaredType).safeParse(source);
-  if (result.success) return;
-  for (const [path, issues] of groupIssues(result.error.issues)) {
+type SchemaIssues = ReadonlyMap<string, readonly SchemaIssue[]>;
+
+function reportSchemaIssues(record: BookRecord, groups: SchemaIssues, report: Reporter): void {
+  for (const [path, issues] of groups) {
     const shown = issues.slice(0, MAX_ISSUES_IN_MESSAGE).map(({ message }) => message);
     const hidden = issues.length - shown.length;
     report.add('schema_violation', {
@@ -250,7 +249,7 @@ export function readRecords(input: OcfBookInput, report: Reporter): { records: B
   const records: BookRecord[] = [];
   entries.forEach((entry, position) => {
     const copy = plainCopy(entry);
-    const source = 'value' in copy && isJsonObject(copy.value) ? copy.value : undefined;
+    const source = 'value' in copy && isRecord(copy.value) ? copy.value : undefined;
     const declaredType = source?.object_type;
     if (source === undefined || !isKnownObjectType(declaredType)) {
       const reason =
@@ -268,6 +267,7 @@ export function readRecords(input: OcfBookInput, report: Reporter): { records: B
     }
     const type = normalizeObjectType(declaredType);
     const id = textOf(source, 'id') ?? '';
+    const parsed = getOcfSchema(declaredType).safeParse(source);
     const record: BookRecord = {
       position,
       type,
@@ -275,8 +275,10 @@ export function readRecords(input: OcfBookInput, report: Reporter): { records: B
       subject: `${type}:${id === '' ? `#${position}` : id}`,
       date: parseDate(source.date),
       data: normalize(type, source),
+      source,
+      isValid: parsed.success,
     };
-    checkSchema(declaredType, record, source, report);
+    if (!parsed.success) reportSchemaIssues(record, groupIssues(parsed.error.issues), report);
     records.push(record);
   });
   return { records, objects: entries.length };

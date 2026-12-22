@@ -12,8 +12,9 @@ import type { OcfBookInput, OcfBookReport, ValidateOcfBookOptions } from './type
  * Checks a whole book of native OCF objects and reports everything that is wrong with it.
  *
  * It covers what the JSON schemas can say about each object, and what only the book as a whole can show: references,
- * the order of events, and quantities that do not add up. It needs no ledger and no clock, and it knows no limit of any
- * contract version. Bad data never makes it throw: it is reported, and the checks go on.
+ * the order of events, and quantities that do not add up. It needs no ledger and no clock. No limit of a contract
+ * version is an error; valid OCF that the writers would refuse is a warning, `not_writable`. Bad data never makes it
+ * throw: it is reported, and the checks go on.
  *
  * See `OCF_BOOK_RULES` for the rules, their severity and what each rests on.
  *

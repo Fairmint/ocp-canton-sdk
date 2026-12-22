@@ -1,7 +1,8 @@
+import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { compareText } from '../collections';
 import { parseDate } from '../dates';
-import { isJsonObject, objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
+import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 
 type JsonObject = Readonly<Record<string, unknown>>;
@@ -66,7 +67,7 @@ function checkTriggerList(record: BookRecord, report: Reporter): void {
     report.add('duplicate_trigger_id', {
       record,
       path: triggerId,
-      message: `Several triggers of ${record.subject} have the id ${triggerId}`,
+      message: `Several triggers of ${record.subject} have the id ${triggerId}, so a trigger_id does not tell them apart`,
       securityIds: securityIdsOf(record),
       details: { triggerId },
     });
@@ -102,7 +103,7 @@ function mechanismsOf(record: BookRecord): Mechanism[] {
   const { data } = record;
   const found: Mechanism[] = [];
   const add = (path: string, mechanism: unknown): void => {
-    if (isJsonObject(mechanism)) found.push({ path, mechanism });
+    if (isRecord(mechanism)) found.push({ path, mechanism });
   };
   add('new_ratio_conversion_mechanism', data.new_ratio_conversion_mechanism);
   objectsOf(data, 'conversion_rights').forEach((right, index) => {

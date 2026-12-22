@@ -9,6 +9,7 @@ import { checkDerivedOutputs } from './derivedOutputs';
 import { checkExpirations } from './expirations';
 import { checkFieldConflicts } from './fieldConflicts';
 import { checkIdentity } from './identity';
+import { checkLedger } from './ledger';
 import { checkLifecycle } from './lifecycle';
 import { checkObjectReferences } from './objectReferences';
 import { checkPools } from './pools';
@@ -54,4 +55,5 @@ export const RULE_GROUPS: readonly RuleGroup[] = [
   checkCurrencies,
   checkDateSanity,
   checkFieldConflicts,
+  checkLedger,
 ];

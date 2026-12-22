@@ -1,7 +1,8 @@
+import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { pushTo } from '../collections';
 import type { BookEvent } from '../events';
-import { forEachObject, isJsonObject, objectOf, objectsOf, textOf, type BookRecord } from '../records';
+import { forEachObject, objectOf, objectsOf, textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import type { SecurityTimeline } from '../timeline';
 
@@ -93,9 +94,7 @@ function checkRepricings({ issuance, steps, securityId }: SecurityTimeline, repo
 function checkConversionPrices(book: Book, report: Reporter): void {
   const check = (record: BookRecord, stockClass: BookRecord, mechanism: unknown, path?: string): void => {
     const expected = currencyOf(stockClass, 'price_per_share');
-    const actual = isJsonObject(mechanism)
-      ? textOf(objectOf(mechanism, 'conversion_price') ?? {}, 'currency')
-      : undefined;
+    const actual = isRecord(mechanism) ? textOf(objectOf(mechanism, 'conversion_price') ?? {}, 'currency') : undefined;
     if (expected === undefined || actual === undefined || expected === actual) return;
     report.add('conversion_price_currency', {
       record,

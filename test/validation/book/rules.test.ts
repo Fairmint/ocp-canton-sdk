@@ -1,4 +1,7 @@
 import { OCF_BOOK_RULES, validateOcfBook, type OcfBookRuleId, type ValidateOcfBookOptions } from '../../../src';
+import { mapOcfObjectTypeToEntityType } from '../../../src/functions/OpenCapTable/capTable/entityTypes';
+import { getOcfSchema } from '../../../src/utils/ocfZodSchemas';
+import { tryWriteToLedgerData } from '../../utils/fixtureRecords';
 import {
   acceleration,
   authorize,
@@ -757,7 +760,7 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [note(['2020-01-01', '2021-01-01'], ['2021-01-01', '2021-12-31'])]
   ),
   conversion_ratio_invalid: book(
-    [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '0', denominator: '1' })] })],
+    [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '0.5', denominator: '1' })] })],
     [stockClass('preferred', { conversion_rights: [ratioRight('common', { numerator: '1', denominator: '0' })] })]
   ),
 
@@ -1071,7 +1074,8 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o', { expiration_date: '2201-01-01' })]
   ),
 
-  empty_comment: book([stock('s', { comments: ['Paid', ' '] })], [stock('s', { comments: ['Paid', ''] })]),
+  not_writable: book([], [stakeholder('carol', { primary_contact: { name: { legal_name: 'Carol' }, emails: [] } })]),
+  empty_text: book([stock('s', { comments: ['Paid', ' '] })], [stock('s', { comments: ['Paid', ''] })]),
   option_grant_type_conflict: book(
     [option('o', { option_grant_type: 'NSO' })],
     [option('o', { option_grant_type: 'ISO' })]
@@ -1092,13 +1096,23 @@ describe('OCF_BOOK_RULES', () => {
     expect(description).toMatch(/^[A-Z].*\.$/);
   });
 
+  /** Whether the writers refuse an object that its schema allows, which the book validator has to say as well. */
+  const isRefused = (object: unknown): boolean => {
+    const { object_type: type } = (object ?? {}) as { object_type?: string };
+    const entityType = type === undefined ? null : mapOcfObjectTypeToEntityType(type);
+    if (type === undefined || entityType === null || !getOcfSchema(type).safeParse(object).success) return false;
+    return tryWriteToLedgerData(entityType, object as Record<string, unknown>) === undefined;
+  };
+
   describe.each(Object.entries(CASES))('%s', (rule, { passes, fails, also = [], options }) => {
     it('accepts a sound book', () => {
       expect(validateOcfBook(passes, options).violations).toEqual([]);
     });
 
     it('reports a broken one', () => {
-      expect(rulesFound(fails, options).sort()).toEqual([rule, ...also].sort());
+      expect(rulesFound(fails, options).sort()).toEqual(
+        [...new Set([rule, ...also, ...(fails.some(isRefused) ? ['not_writable'] : [])])].sort()
+      );
     });
   });
 

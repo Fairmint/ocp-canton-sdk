@@ -233,7 +233,8 @@ describe('expiration', () => {
         }),
         warrant('v', { date: LATER, stakeholder_id: 'bob', warrant_expiration_date: D }),
       ])
-    ).toEqual([]);
+      // Legal OCF, but the contract refuses an expiration before the issuance.
+    ).toEqual(['not_writable?']);
   });
 });
 
@@ -383,10 +384,22 @@ describe('what the ledger does not keep', () => {
       /ledger keeps only OPTION/,
     ],
     [
-      'an international option of another type',
-      option('o', { option_grant_type: 'INTL' }),
+      'an option whose type is only in the deprecated field',
+      option('o', { option_grant_type: 'ISO', compensation_type: 'OPTION' }),
       'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o',
-      /takes INTL only with OPTION/,
+      /ledger keeps OPTION_ISO/,
+    ],
+    [
+      'an empty optional text',
+      stakeholder('carol', { name: { legal_name: 'Carol', first_name: '' } }),
+      'STAKEHOLDER:carol/name.first_name',
+      /ledger does not keep/,
+    ],
+    [
+      'an empty optional reference, which counts as none',
+      stock('s', { vesting_terms_id: '' }),
+      'TX_STOCK_ISSUANCE:iss-s/vesting_terms_id',
+      /ledger does not keep/,
     ],
     [
       'a vesting of zero',
@@ -415,6 +428,11 @@ describe('what the ledger does not keep', () => {
     expect(validateOcfBook([...definitions(), record]).violations).toMatchObject([
       { severity: 'warning', subject, message: expect.stringMatching(message) },
     ]);
+  });
+
+  it('is not the empty name of a financing', () => {
+    const nameless = { object_type: 'FINANCING', id: 'f', name: '', date: D, issuance_ids: ['iss-s'] };
+    expect(findings([stock('s'), nameless])).toEqual([]);
   });
 
   it('is not what it does keep', () => {

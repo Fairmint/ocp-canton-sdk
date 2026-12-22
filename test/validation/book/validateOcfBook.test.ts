@@ -282,13 +282,14 @@ describe('validateOcfBook findings', () => {
     expect(report.violations).toMatchObject([
       { rule: 'event_before_issuance', severity: 'error', date: '2019-05-05' },
       { rule: 'empty_identifier', severity: 'warning' },
+      { rule: 'not_writable', severity: 'warning' },
     ]);
     expect(report.counts).toEqual({
       objects: 10,
       errors: 1,
-      warnings: 1,
+      warnings: 2,
       acknowledged: 0,
-      byRule: { event_before_issuance: 1, empty_identifier: 1 },
+      byRule: { event_before_issuance: 1, empty_identifier: 1, not_writable: 1 },
     });
   });
 });
@@ -318,7 +319,7 @@ describe('validateOcfBook options', () => {
   });
 
   it('fails a book with warnings only in strict mode', () => {
-    const book = [...definitions(), stakeholder('')];
+    const book = [...definitions(), stock('s', { comments: [''] })];
     expect(validateOcfBook(book)).toMatchObject({ ok: true, counts: { warnings: 1 } });
     expect(validateOcfBook(book, { strict: true })).toMatchObject({ ok: false, counts: { warnings: 1 } });
   });
@@ -370,6 +371,8 @@ describe('an acknowledgement', () => {
   it('covers one field of a record', () => {
     expect(leftAfter('negative_quantity', [stock('s', { quantity: '-100', ...vest('1', '-1') })])).toEqual([
       `${issuance}/vestings[1]`,
+      // Acknowledging what is wrong with the data does not make the object writable.
+      `${issuance}/vestings[1].amount`,
     ]);
     expect(leftAfter('schema_violation', [stock('s', { quantity: 5, extra: 1, share_price: undefined })])).toEqual([
       `${issuance}/extra`,
@@ -378,6 +381,7 @@ describe('an acknowledgement', () => {
     expect(leftAfter('empty_identifier', [stock('s', { stakeholder_id: '', id: '' })])).toEqual([
       'STAKEHOLDER:',
       'TX_STOCK_ISSUANCE:#7/stakeholder_id',
+      'TX_STOCK_ISSUANCE:#7/id',
     ]);
   });
 
@@ -418,7 +422,7 @@ describe('an acknowledgement', () => {
 
 describe('assertValidOcfBook', () => {
   it('returns the report of a book that is ok', () => {
-    expect(assertValidOcfBook([...definitions(), stakeholder('')])).toMatchObject({
+    expect(assertValidOcfBook([...definitions(), stock('s', { comments: [''] })])).toMatchObject({
       ok: true,
       counts: { warnings: 1 },
     });

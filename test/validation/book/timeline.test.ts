@@ -212,7 +212,7 @@ describe('splits', () => {
   it('with an unreadable ratio make later quantities uncertain', () => {
     expect(
       findings([stock('s'), stockSplit('split', '0', '1'), stockCancellation('x', 's', '70', { date: LATER })])
-    ).toEqual(['split_ratio_not_positive', 'quantity_mismatch_uncertain?']);
+    ).toEqual(['split_ratio_not_positive', 'quantity_mismatch_uncertain?', 'not_writable?']);
   });
 
   it('of an unknown class make a grant uncertain, not wrong', () => {
@@ -337,9 +337,10 @@ describe('convertibles', () => {
 describe('events of zero', () => {
   it('change nothing and are suspicious only as such', () => {
     const nothing = stockCancellation('x', 's', '0');
-    expect(findings([stock('s'), nothing])).toEqual(['zero_quantity?']);
+    expect(findings([stock('s'), nothing])).toEqual(['zero_quantity?', 'not_writable?']);
     expect(findings([stock('s'), nothing, stockCancellation('y', 's', '100', { date: LATER })])).toEqual([
       'zero_quantity?',
+      'not_writable?',
     ]);
   });
 });

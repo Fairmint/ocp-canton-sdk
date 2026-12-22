@@ -1,7 +1,8 @@
+import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
-import { isJsonObject, textOf, unitsOf, type BookRecord } from '../records';
+import { textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { formatUnits } from '../units';
 
@@ -63,7 +64,10 @@ function checkObjectIds(book: Book, report: Reporter): void {
   }
 }
 
-/** Whether two JSON values are equal, whatever the order of their members. Without recursion: they may nest deeply. */
+/**
+ * Whether two JSON values are equal, whatever the order of their members. Without recursion: they may nest deeply.
+ * `ocfDeepEqual` also takes different spellings of a value as equal, but a copy that differs in any way is worth a look.
+ */
 function isSameJson(a: unknown, b: unknown): boolean {
   const pending: Array<[unknown, unknown]> = [[a, b]];
   for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
@@ -72,7 +76,7 @@ function isSameJson(a: unknown, b: unknown): boolean {
     if (Array.isArray(left) && Array.isArray(right)) {
       if (left.length !== right.length) return false;
       left.forEach((value: unknown, index) => pending.push([value, right[index]]));
-    } else if (isJsonObject(left) && isJsonObject(right)) {
+    } else if (isRecord(left) && isRecord(right)) {
       const keys = Object.keys(left);
       if (keys.length !== Object.keys(right).length || !keys.every((key) => key in right)) return false;
       for (const key of keys) pending.push([left[key], right[key]]);
@@ -97,7 +101,7 @@ function checkSecurityIds(book: Book, report: Reporter): void {
       subject: `SECURITY:${securityId}`,
       message: `${issuances.length} issuances share the security_id ${securityId}, ${
         types.length === 1 ? 'all of one instrument' : `across instruments (${types.join(', ')})`
-      }`,
+      }, so what refers to it is ambiguous`,
       recordIds: issuances.map(({ id }) => id),
       securityIds: [securityId],
       details: { count: issuances.length, types, sameInstrument: types.length === 1 },
