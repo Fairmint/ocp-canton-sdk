@@ -213,7 +213,7 @@ export const OCF_BOOK_RULES = {
   return_exceeds_released: error('accounting', 'More shares return to a pool than their securities ever set free.'),
   return_quantity_uncertain: warning(
     'accounting',
-    'More shares return to a pool than were cancelled, which only withheld or unreadable quantities could explain.'
+    'More shares return to a pool than were cancelled, which only withheld, converted or unreadable quantities could explain.'
   ),
   return_without_cancellation: warning('prose', 'Shares return to a pool while their security is still outstanding.'),
   return_before_event: warning('prose', 'Shares return to a pool before the cancellation that sets them free.'),

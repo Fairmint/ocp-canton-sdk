@@ -1,6 +1,6 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { compareText, DisjointSets, groupBy, pushTo } from '../collections';
+import { compareText, countPrefix, DisjointSets, groupBy, pushTo } from '../collections';
 import { addPeriod } from '../dates';
 import { EVER, findExcesses, type LevelChange, type LimitChange } from '../levels';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
@@ -25,10 +25,10 @@ export function checkPools(book: Book, report: Reporter): void {
   };
 
   const unreturned = new Map<string, Released[]>();
-  const lineages = readLineages(book);
-  const balanced = balancedMixes(lineages);
+  const { lineages, mixed } = readLineages(book);
+  const mixes = readMixes(lineages, mixed);
   for (const lineage of lineages) {
-    checkReturns(lineage, lineage.mix !== undefined && balanced.has(lineage.mix), report);
+    checkReturns(lineage, mixes.get(lineage), report);
     const missing = countLineage(lineage, poolOf, book);
     for (const release of missing) if (lineage.planId !== undefined) pushTo(unreturned, lineage.planId, release);
   }
@@ -82,6 +82,8 @@ interface Lineage {
   readonly mix: string | undefined;
   /** Whether shares were, or may have been, exercised or released. Some may have been withheld without a record. */
   readonly delivers: boolean;
+  /** Whether shares were converted into another class. What became of them then is not followed. */
+  readonly converts: boolean;
   /** What the shares were granted as, in the units of each date. */
   readonly granted: readonly Dated[];
   /** Whether some quantity cannot be read or told. */
@@ -96,7 +98,8 @@ const isPooled = ({ family }: SecurityTimeline): boolean => family === 'stock' |
  */
 function groupByGrant(book: Book): {
   groups: Map<string, SecurityTimeline[]>;
-  mixed: ReadonlySet<string>;
+  /** The mixed certificates with their sources, each after the ones that went into it. */
+  mixed: ReadonlyMap<string, readonly string[]>;
   /** The securities that hold shares of the others of their group, and were not granted themselves. */
   derived: ReadonlySet<string>;
   /** Connects a mixed certificate with everything that went into it. */
@@ -119,7 +122,7 @@ function groupByGrant(book: Book): {
   // Sources come before what is made of them. Securities in a circle never get their turn and stay apart.
   const sets = new DisjointSets<string>();
   const origins = new Map<string, string>();
-  const mixed = new Set<string>();
+  const mixed = new Map<string, readonly string[]>();
   const derived = new Set<string>();
   const mixes = new DisjointSets<string>();
   for (const id of ready) {
@@ -137,7 +140,7 @@ function groupByGrant(book: Book): {
       }
     } else {
       origins.set(id, `security ${id}`);
-      mixed.add(id);
+      mixed.set(id, sources);
       for (const source of sources) mixes.merge(source, id);
     }
     for (const successor of successors.get(id) ?? []) {
@@ -150,9 +153,9 @@ function groupByGrant(book: Book): {
   return { groups: groupBy(pooled, ({ securityId }) => sets.find(securityId)), mixed, derived, mixes };
 }
 
-function readLineages(book: Book): Lineage[] {
+function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<string, readonly string[]> } {
   const { groups, mixed, derived, mixes } = groupByGrant(book);
-  const mixedRoots = new Set([...mixed].map((id) => mixes.find(id)));
+  const mixedRoots = new Set([...mixed.keys()].map((id) => mixes.find(id)));
   const lineages: Lineage[] = [];
   for (const securities of groups.values()) {
     const roots = securities.filter(({ securityId }) => !book.claims.has(securityId));
@@ -160,12 +163,13 @@ function readLineages(book: Book): Lineage[] {
     const mixture = securities.find(({ securityId }) => mixed.has(securityId));
     const released: Released[] = [];
     const returns: PoolReturn[] = [];
-    let [delivers, isUncertain] = [mixture !== undefined, false];
+    let [delivers, converts, isUncertain] = [mixture !== undefined, false, false];
     for (const security of securities) {
       isUncertain ||= security.issued === undefined || security.splits.hasUnreadable;
       for (const step of security.steps) {
         const { action, record, quantity } = step.event;
         if (action === 'exercise' || action === 'release') delivers = true;
+        if (action === 'conversion') converts = true;
         if (action === 'return_to_pool') {
           const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
           if (units === undefined) isUncertain = true;
@@ -191,6 +195,7 @@ function readLineages(book: Book): Lineage[] {
       returns: returns.sort((a, b) => compareText(a.date, b.date)),
       mix: mixedRoots.has(mix) ? mix : undefined,
       delivers,
+      converts,
       granted: securities.flatMap(({ securityId, issued, issuedOn }) =>
         issued === undefined || issued.units < 0n || derived.has(securityId)
           ? []
@@ -199,25 +204,75 @@ function readLineages(book: Book): Lineage[] {
       isUncertain,
     });
   }
-  return lineages;
+  return { lineages, mixed };
+}
+
+/** What mixed certificates that have grants in common did for those grants. */
+interface Mix {
+  /** Whether they set enough shares free for every return that cancellations of the grants themselves do not explain. */
+  readonly isBalanced: boolean;
+  /** The last date of their lineages. */
+  readonly end: string;
+  /** What they had set free by each date, in the units of `end`. */
+  readonly freed: readonly Dated[];
 }
 
 /**
  * A mixed certificate says nothing of whose shares were cancelled, so a return names the grant that they came from. Only
- * all lineages of the certificate together then tell whether that many shares were set free.
+ * all lineages of the certificate together then tell whether that many shares were set free. Lineages whose shares are
+ * in no certificate that set any free are left out.
  */
-function balancedMixes(lineages: readonly Lineage[]): ReadonlySet<string> {
-  const connected = new Map<string, Lineage[]>();
-  for (const lineage of lineages) if (lineage.mix !== undefined) pushTo(connected, lineage.mix, lineage);
-  const balanced = new Set<string>();
-  for (const [mix, group] of connected) {
-    const end = lastDate(group.flatMap(({ returns, released }) => [...returns, ...released]));
-    const totals = group.map(
-      ({ returns, released, splits }) => totalOn(end, released, splits) - totalOn(end, returns, splits)
-    );
-    if (sum(totals) >= 0n && !group.some(({ isUncertain }) => isUncertain)) balanced.add(mix);
+function readMixes(
+  lineages: readonly Lineage[],
+  mixed: ReadonlyMap<string, readonly string[]>
+): ReadonlyMap<Lineage, Mix> {
+  const lineageOf = new Map<string, Lineage>();
+  for (const lineage of lineages) {
+    if (lineage.mix === undefined) continue;
+    for (const { securityId } of lineage.securities) lineageOf.set(securityId, lineage);
   }
-  return balanced;
+  // Shares can go through several mixed certificates, so the last one is read first.
+  const freeing = new Set<Lineage>();
+  for (const [id, sources] of [...mixed].reverse()) {
+    const certificate = lineageOf.get(id);
+    if (certificate === undefined || (certificate.released.length === 0 && !freeing.has(certificate))) continue;
+    for (const source of [id, ...sources].flatMap((other) => lineageOf.get(other) ?? [])) freeing.add(source);
+  }
+
+  const mixes = new Map<Lineage, Mix>();
+  for (const group of groupBy(freeing, ({ mix }) => mix).values()) {
+    const end = lastDate(group.flatMap(({ returns, released }) => [...returns, ...released]));
+    const left = group.map(({ mixture, returns, released, splits }) => {
+      const own = totalOn(end, released, splits) - totalOn(end, returns, splits);
+      // What was cancelled of a grant itself is no excuse for a return that names another grant.
+      return mixture === undefined && own > 0n ? 0n : own;
+    });
+    const isBalanced = sum(left) >= 0n && !group.some(({ isUncertain }) => isUncertain);
+    const mix = { isBalanced, end, freed: freedByDate(group, end) };
+    for (const lineage of group) mixes.set(lineage, mix);
+  }
+  return mixes;
+}
+
+/** What the certificates among connected lineages had set free in all after each of their cancellations. */
+function freedByDate(group: readonly Lineage[], end: string): Dated[] {
+  const freed = group.flatMap(({ mixture, released, splits }) =>
+    mixture === undefined
+      ? []
+      : released.map(({ date, units }) => ({ date, units: splits.scaleBetween(units, date, end) }))
+  );
+  let total = 0n;
+  return freed
+    .sort((a, b) => compareText(a.date, b.date))
+    .map(({ date, units }) => {
+      total += units;
+      return { date, units: total };
+    });
+}
+
+/** Every split may round every quantity. */
+function toleranceOf({ splits, returns, released }: Lineage): Units {
+  return splits.splits.length > 0 ? ONE * BigInt(returns.length + released.length) : 0n;
 }
 
 function lastDate(entries: readonly Dated[]): string {
@@ -229,8 +284,8 @@ function totalOn(end: string, entries: readonly Dated[], splits: ClassSplits): U
 }
 
 /** What returned to pools, against what the same shares' cancellations and repurchases set free. */
-function checkReturns(lineage: Lineage, isBalanced: boolean, report: Reporter): void {
-  const { securities, returns, released, granted, splits, delivers, mix, isUncertain, planId } = lineage;
+function checkReturns(lineage: Lineage, mix: Mix | undefined, report: Reporter): void {
+  const { securities, returns, released, granted, splits, delivers, converts, isUncertain, planId } = lineage;
   const [first] = returns;
   const last = returns[returns.length - 1];
   if (first === undefined || last === undefined) return;
@@ -250,9 +305,9 @@ function checkReturns(lineage: Lineage, isBalanced: boolean, report: Reporter): 
   const end = lastDate([...released, last]);
   const returned = totalOn(end, returns, splits);
   const freed = totalOn(end, released, splits);
-  const tolerance = splits.splits.length > 0 ? ONE * BigInt(returns.length + released.length) : 0n;
+  const tolerance = toleranceOf(lineage);
   if (returned <= freed + tolerance) {
-    checkReturnDates(lineage, tolerance, report);
+    checkReturnDates(lineage, mix, tolerance, report);
     return;
   }
 
@@ -264,10 +319,13 @@ function checkReturns(lineage: Lineage, isBalanced: boolean, report: Reporter): 
   // No more can return than was granted, whatever the records leave open.
   const grantedAtMost = sum(readings(granted).map(largest));
   const isPossible = least <= grantedAtMost + tolerance;
-  if (isBalanced && isPossible) return;
-
-  // The primitive ReturnToPool is itself 'a terminal transaction', so a source may record only the return.
   const outstanding = sum(securities.map((security) => security.quantityOn(end) ?? 0n));
+  // A mixed certificate can only have set free what is no longer in the grant.
+  if (mix?.isBalanced === true && isPossible && returned + outstanding <= grantedAtMost + tolerance) {
+    checkReturnDates(lineage, mix, tolerance, report);
+    return;
+  }
+
   const addFinding = (rule: OcfBookRuleId, message: string): void => {
     report.add(rule, {
       record,
@@ -277,9 +335,10 @@ function checkReturns(lineage: Lineage, isBalanced: boolean, report: Reporter): 
       details: { returned: formatUnits(returned), released: formatUnits(freed), outstanding: formatUnits(outstanding) },
     });
   };
-  // Shares may have been withheld from an exercise, or cancelled in a certificate that holds others too.
-  const mayBeUnseen = delivers || mix !== undefined;
+  // Shares may have been withheld from an exercise, or cancelled in a certificate of another class or with others.
+  const mayBeUnseen = delivers || converts || lineage.mix !== undefined;
 
+  // The primitive ReturnToPool is itself 'a terminal transaction', so a source may record only the return.
   if (isUncertain || least <= most + tolerance || (mayBeUnseen && isPossible)) {
     addFinding('return_quantity_uncertain', `${formatUnits(freed)} were cancelled`);
   } else if (returned <= freed + outstanding + tolerance) {
@@ -291,7 +350,16 @@ function checkReturns(lineage: Lineage, isBalanced: boolean, report: Reporter): 
   }
 }
 
-function checkReturnDates({ returns, released, splits }: Lineage, tolerance: Units, report: Reporter): void {
+function checkReturnDates(
+  { returns, released, splits, mixture }: Lineage,
+  mix: Mix | undefined,
+  tolerance: Units,
+  report: Reporter
+): void {
+  /** How many of the shares that returned by a date the mixed certificates may explain. */
+  const freedInMix = (date: string): Units =>
+    mix?.freed[countPrefix(mix.freed, (entry) => entry.date <= date) - 1]?.units ?? 0n;
+
   let [returned, freed]: [Units, Units] = [0n, 0n];
   let day = returns[0]?.date ?? EVER;
   let next = 0;
@@ -303,7 +371,9 @@ function checkReturnDates({ returns, released, splits }: Lineage, tolerance: Uni
       freed += splits.scaleBetween(entry.units, entry.date, date);
       next += 1;
     }
-    if (returned <= freed + tolerance) continue;
+    // What a mixed certificate set free itself is in the mix already.
+    const missing = returned - (mixture === undefined ? freed : 0n) - tolerance;
+    if (missing <= 0n || splits.scaleBetween(missing, date, mix?.end ?? date) <= freedInMix(date)) continue;
     report.add('return_before_event', {
       record,
       message: `${record.subject} returns shares of ${securityId} on ${date}, before a cancellation sets them free`,

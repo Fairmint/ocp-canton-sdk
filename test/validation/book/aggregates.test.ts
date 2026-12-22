@@ -8,6 +8,7 @@ import {
   optionCancellation,
   optionExercise,
   poolReturn,
+  ratioRight,
   stakeholder,
   stock,
   stockCancellation,
@@ -431,5 +432,115 @@ describe('returns to a pool that not every record explains', () => {
     ];
     expect(exercised('200', splits)).toEqual(['warning return_quantity_uncertain']);
     expect(exercised('250', splits)).toEqual(['error return_exceeds_released']);
+  });
+
+  /** Options of two plans, 30 of each exercised into one certificate `m`. */
+  const together = [
+    option('o', { stock_plan_id: 'pa' }),
+    option('u', { stock_plan_id: 'pb' }),
+    optionExercise('eo', 'o', '30', ['m']),
+    optionExercise('eu', 'u', '30', ['m']),
+    stock('m', { date: D, quantity: '60' }),
+  ];
+  const repurchased = (id: string, quantity: string, date: string, fields: OcfJson = {}) =>
+    tx('TX_STOCK_REPURCHASE', `rep-${id}`, { security_id: id, quantity, price: usd('1'), date, ...fields });
+  const foundTogether = (history: OcfJson[]) =>
+    found([...together, ...history]).filter((finding) => !finding.endsWith('successor_shared'));
+
+  it('of a grant do not use what was cancelled of another grant in the same certificate', () => {
+    const lapsed = optionCancellation('x', 'u', '70', { date: LATER });
+    expect(foundTogether([lapsed, back('u', '70', 'pb')])).toEqual([]);
+    expect(foundTogether([lapsed, back('o', '70')])).toContain('warning return_quantity_uncertain');
+  });
+
+  it('do not count what is still outstanding of the grant itself', () => {
+    const all = repurchased('m', '60', LATER);
+    expect(foundTogether([all, back('o', '30'), back('u', '30', 'pb')])).toEqual([]);
+    expect(foundTogether([all, back('o', '60')])).toEqual(['warning return_quantity_uncertain']);
+  });
+
+  it('do not use what another certificate than the one of the grant set free', () => {
+    const other = [
+      option('w', { stock_plan_id: 'pb' }),
+      optionExercise('eo2', 'o', '30', ['n']),
+      optionExercise('ew', 'w', '30', ['n']),
+      stock('n', { date: D, quantity: '60' }),
+      repurchased('n', '60', LATER),
+    ];
+    expect(foundTogether([...other, back('o', '30'), back('w', '30', 'pb')])).toEqual([]);
+    expect(foundTogether([...other, back('o', '30'), back('u', '30', 'pb')])).toContain(
+      'warning return_quantity_uncertain'
+    );
+  });
+
+  it('may name any grant in a certificate made of several mixed ones', () => {
+    const history = (total: string, returns: OcfJson[]) =>
+      foundTogether([
+        option('v', { stock_plan_id: 'pa' }),
+        option('w', { stock_plan_id: 'pb' }),
+        optionExercise('ev', 'v', '30', ['n']),
+        optionExercise('ew', 'w', '30', ['n']),
+        stock('n', { date: D, quantity: '60' }),
+        tx('TX_STOCK_CONSOLIDATION', 'c', { security_ids: ['m', 'n'], resulting_security_id: 'z', date: '2021-02-01' }),
+        stock('z', { date: '2021-02-01', quantity: '120' }),
+        repurchased('z', total, LATER, total === '120' ? {} : { balance_security_id: 'b' }),
+        ...(total === '120' ? [] : [stock('b', { date: LATER, quantity: `${120 - Number(total)}` })]),
+        ...returns,
+      ]);
+    const all = [back('o', '30'), back('u', '30', 'pb'), back('v', '30'), back('w', '30', 'pb')];
+    expect(history('120', all)).toEqual([]);
+    expect(history('110', all)).toEqual(all.map(() => 'warning return_quantity_uncertain'));
+  });
+
+  it('may follow the repurchase of a mixed certificate long before the rest of the grant lapses', () => {
+    const whole = [repurchased('m', '60', '2021-06-01')];
+    const history = (returnedOn: string, repurchases = whole) =>
+      foundTogether([
+        ...repurchases,
+        poolReturn('ro', 'o', '30', { stock_plan_id: 'pa', date: returnedOn }),
+        poolReturn('ru', 'u', '30', { stock_plan_id: 'pb', date: returnedOn }),
+        optionCancellation('xo', 'o', '70', { date: LATER }),
+        optionCancellation('xu', 'u', '70', { date: LATER }),
+        back('o', '70'),
+        back('u', '70', 'pb'),
+      ]);
+    expect(history('2021-06-01')).toEqual([]);
+    expect(history('2021-05-31')).toEqual(['warning return_before_event', 'warning return_before_event']);
+    const inTwoParts = [
+      repurchased('m', '20', '2021-06-01', { balance_security_id: 'b' }),
+      stock('b', { date: '2021-06-01', quantity: '40' }),
+      repurchased('b', '40', '2021-09-01'),
+    ];
+    expect(history('2021-06-01', inTwoParts)).toEqual(['warning return_before_event', 'warning return_before_event']);
+    expect(history('2021-09-01', inTwoParts)).toEqual([]);
+  });
+
+  it('of a mixed certificate come after its repurchase', () => {
+    const history = (date: string) =>
+      foundTogether([
+        repurchased('m', '60', LATER),
+        ...['o', 'm'].map((id) => poolReturn(`r-${id}`, id, '30', { stock_plan_id: 'pa', date })),
+      ]);
+    expect(history(LATER)).toEqual([]);
+    expect(history('2021-06-01')).toEqual(['warning return_before_event', 'warning return_before_event']);
+  });
+
+  it('may be of plan stock that was converted into another class, up to the grant', () => {
+    const converted = (returned: string) =>
+      found([
+        stockClass('b', { conversion_rights: [ratioRight('common')] }),
+        stockPlan('both', { stock_class_ids: ['common', 'b'], default_cancellation_behavior: 'RETURN_TO_POOL' }),
+        stock('r', { stock_plan_id: 'both', stock_class_id: 'b' }),
+        tx('TX_STOCK_CONVERSION', 'v', {
+          security_id: 'r',
+          quantity_converted: '100',
+          resulting_security_ids: ['m'],
+        }),
+        stock('m', { date: D }),
+        repurchased('m', '100', LATER),
+        back('r', returned, 'both'),
+      ]);
+    expect(converted('100')).toEqual(['warning return_quantity_uncertain']);
+    expect(converted('101')).toEqual(['error return_exceeds_released']);
   });
 });
