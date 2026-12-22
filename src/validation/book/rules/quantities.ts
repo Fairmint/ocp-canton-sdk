@@ -592,9 +592,14 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
   const splitId = textOf(record.data, 'split_transaction_id');
   const named = splits.splits.findIndex((split) => split.record.id === splitId);
   const resultSplits = results[0]?.splits ?? splits;
-  if (named >= 0 && named >= byDefault.nextSplit) {
-    held.unshift({ ...splits.carry(byDefault, named, named + 1), from: byDefault.nextSplit, splits: resultSplits });
-  }
+  const ahead = before.filter(({ nextSplit }) => named >= nextSplit);
+  held.unshift(
+    ...ahead.map((reading) => ({
+      ...splits.carry(reading, named, named + 1),
+      from: reading.nextSplit,
+      splits: resultSplits,
+    }))
+  );
   const [first, ...others] = held;
   if (first === undefined) return;
 

@@ -837,6 +837,20 @@ describe('exercises on the day of a split', () => {
     }
   });
 
+  it('may be between a reverse split and the split that follows on the same day', () => {
+    const exercised = (date: string) =>
+      findings([
+        option('o'),
+        stockSplit('down', '1', '2', { date }),
+        stockSplit('up', '2', '1', { date }),
+        optionExercise('x', 'o', '50', ['s']),
+        stock('s', { date: '2021-01-02', quantity: '100' }),
+      ]);
+    expect(exercised(D)).toContain('quantity_mismatch_uncertain?');
+    expect(exercised(D)).not.toContain('exercise_output_exceeds');
+    expect(exercised('2021-01-05')).toContain('exercise_output_exceeds');
+  });
+
   it('may be on either side of a reverse split', () => {
     const reverse = [stockSplit('sp', '1', '2', { date: D })];
     // Of 50: 10 in new units and 20 in old ones are 20.
@@ -973,6 +987,38 @@ describe('a certificate that was reissued ahead of its split', () => {
     // After the first split only the second is still to come.
     expect(sold('2021-01-20', '600')).toEqual(['quantity_mismatch_uncertain?']);
     expect(sold('2021-02-02', '500')).toEqual(['partial_without_balance', 'quantity_mismatch_uncertain?']);
+  });
+
+  it('may be reissued again ahead of an earlier split, and sold between the two', () => {
+    const sold = (date: string, cancelledQuantity: string) =>
+      history([
+        reissuance('w', 'm', 'n', { date: NEXT, split_transaction_id: 'split-2021-01-08' }),
+        stock('n', { date: NEXT, quantity: '600' }),
+        ...split(3, '2021-01-08'),
+        stockTransfer('t', 'n', '600', ['o'], { date }),
+        stock('o', { date, quantity: '600', stakeholder_id: 'bob' }),
+        stockTransfer('u', 'o', '600', ['p'], { date }),
+        stock('p', { date, quantity: '600' }),
+        cancelled('p', cancelledQuantity),
+      ]);
+    expect(sold('2021-01-09', '600')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(sold('2021-01-11', '600')).not.toContain('partial_without_balance');
+    expect(sold('2021-01-11', '500')).toContain('partial_without_balance');
+  });
+
+  it('may come from one that was issued on the day of an earlier split, in the units before that', () => {
+    const early = (quantity: string) =>
+      findings([
+        stock('a', { date: '2020-06-01' }),
+        ...split(2, '2020-06-01'),
+        reissuance('x', 'a', 'm', { date: EARLY, split_transaction_id: 'split-2021-01-10' }),
+        stock('m', { date: EARLY, quantity }),
+        ...split(3, '2021-01-10'),
+        cancelled('m', quantity),
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+    expect(early('300')).toEqual([]);
+    expect(early('600')).toEqual(['split_units_ambiguous?']);
+    expect(early('900')).toContain('reissuance_sum');
   });
 
   it('is scaled by the split when it states the shares from before it', () => {

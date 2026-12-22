@@ -1,5 +1,6 @@
 import type { SuccessorClaim } from './book';
 import { pushTo } from './collections';
+import { laterDate } from './dates';
 import { issuedQuantity, type BookEvent } from './events';
 import { textOf, type BookRecord } from './records';
 import type { ClassSplits } from './splits';
@@ -19,11 +20,18 @@ export interface SplitsAhead {
    * and what is made of them until then. One that is stated in the units before the split all the same is left out.
    */
   readonly splitOf: ReadonlyMap<string, BookRecord>;
-  /** Those that may be in the units after another split to come as well, which is not followed. */
-  readonly ofSeveral: ReadonlySet<string>;
+  /** Those that may be ahead of another split as well, which is not followed, each with the last day of the splits. */
+  readonly ofSeveral: ReadonlyMap<string, string>;
 }
 
 export function findSplitsAhead(book: Certificates): SplitsAhead {
+  const issuedOn = (id: string): string | undefined => book.issuances.get(id)?.[0]?.date;
+  const madeOf = (securityId: string): Set<string> =>
+    new Set(
+      (book.eventsOn.get(securityId) ?? []).flatMap(({ action, balanceId, resultIds }) =>
+        action === 'conversion' ? [] : balanceId === undefined ? resultIds : [balanceId, ...resultIds]
+      )
+    );
   const candidates = new Map<string, BookRecord>();
   for (const [securityId, claimed] of book.claims) {
     const split = splitBehind(claimed, book.find);
@@ -33,14 +41,11 @@ export function findSplitsAhead(book: Certificates): SplitsAhead {
   const successors = new Map<string, string[]>();
   const waiting = new Map<string, number>();
   for (const [securityId, split] of candidates) {
-    const made = (book.eventsOn.get(securityId) ?? []).flatMap(({ action, balanceId, resultIds }) =>
-      action === 'conversion' ? [] : balanceId === undefined ? resultIds : [balanceId, ...resultIds]
-    );
-    for (const id of new Set(made)) {
-      const issuedOn = book.issuances.get(id)?.[0]?.date;
-      if (issuedOn === undefined || split.date === undefined || id === securityId) continue;
+    for (const id of madeOf(securityId)) {
+      const date = issuedOn(id);
+      if (date === undefined || split.date === undefined || id === securityId) continue;
       if (!candidates.has(id)) {
-        if (issuedOn >= split.date) continue;
+        if (date >= split.date) continue;
         candidates.set(id, split);
       }
       pushTo(successors, securityId, id);
@@ -50,16 +55,25 @@ export function findSplitsAhead(book: Certificates): SplitsAhead {
 
   // Sources come before what is made of them. Certificates in a circle never get their turn and stay candidates.
   const ready = [...candidates.keys()].filter((id) => !waiting.has(id));
-  const ofSeveral = new Set<string>();
+  const ofSeveral = new Map<string, string>();
   for (const id of ready) {
     if (!isAhead(id, candidates, book)) candidates.delete(id);
     const split = candidates.get(id);
     for (const successor of successors.get(id) ?? []) {
-      const isBefore = (book.issuances.get(successor)?.[0]?.date ?? '') < (split?.date ?? '');
-      if (isBefore && (ofSeveral.has(id) || candidates.get(successor) !== split)) ofSeveral.add(successor);
+      const other = candidates.get(successor);
+      if (split?.date !== undefined && other !== split && (issuedOn(successor) ?? '') < split.date)
+        ofSeveral.set(successor, laterDate(split.date, ofSeveral.get(successor) ?? other?.date ?? ''));
       const left = (waiting.get(successor) ?? 0) - 1;
       waiting.set(successor, left);
       if (left === 0) ready.push(successor);
+    }
+  }
+  // The map grows while it is read. What is made of these certificates before the last split is as uncertain.
+  for (const [id, last] of ofSeveral) {
+    for (const made of madeOf(id)) {
+      if ((issuedOn(made) ?? last) >= last || (ofSeveral.get(made) ?? '') >= last) continue;
+      ofSeveral.delete(made);
+      ofSeveral.set(made, last);
     }
   }
   return { splitOf: candidates, ofSeveral };

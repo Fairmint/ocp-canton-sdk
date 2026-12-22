@@ -252,6 +252,24 @@ describe('one list for thousands of events', () => {
   );
 
   it(
+    'reads the certificates that two transfers share once',
+    () => {
+      expectLinearGrowth(COUNT, (count) => {
+        const results = Array.from({ length: count }, (_, index) => `r${index}`);
+        const history = [
+          ...['s', 't'].flatMap((id) => [
+            stock(id, { quantity: `${count}` }),
+            stockTransfer(`x-${id}`, id, `${count}`, results),
+          ]),
+          ...results.map((id) => stock(id, { stakeholder_id: 'bob', date: '2021-01-01', quantity: '2' })),
+        ];
+        return () => expect(new Set(findings(history))).toEqual(new Set(['successor_shared?']));
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it(
     'takes more changes of one authorization than a function takes arguments',
     () => {
       const changes = Array.from({ length: 150_000 }, (_, index) =>

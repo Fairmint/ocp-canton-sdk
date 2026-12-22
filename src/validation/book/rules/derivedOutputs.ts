@@ -248,7 +248,8 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
         return { range: rangeOf(readings), rounding };
       };
       parts.push({ on: issuedOn, stated: partFrom(date), unadjusted: partFrom(date, grantedOn) });
-      doubt ??= book.unitsDoubt(source.family, grantedOn, date, issuedOn);
+      const days = [grantedOn, date, issuedOn];
+      doubt ??= days.map((day) => splits.doubtOn(day)).find(Boolean) ?? book.unitsDoubt(source.family, ...days);
     }
     partsOfEvents.push(parts);
   }

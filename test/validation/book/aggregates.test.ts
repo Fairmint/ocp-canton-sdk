@@ -446,6 +446,49 @@ describe('stock plan pools', () => {
     expect(history([['100', '205']])).toEqual(['return_exceeds_released', 'split_units_ambiguous?']);
   });
 
+  it('may get back the shares after the split of the day of a grant that kept its terms', () => {
+    const history = (returned: string) =>
+      findings([
+        option('o', { date: D }),
+        stockSplit('split', '2', '1'),
+        authorize('a', '20000000'),
+        optionCancellation('x', 'o', '100', { date: LATER }),
+        poolReturn('r', 'o', returned, { date: LATER }),
+      ]);
+    expect(history('100')).toEqual([]);
+    expect(history('200')).toEqual(['return_quantity_uncertain?']);
+    expect(history('205')).toEqual(['return_exceeds_released']);
+  });
+
+  it('may get back the shares after a split of a grant whose class is not known', () => {
+    const history = (split: string) =>
+      findings([
+        stockClass('b'),
+        stockPlan('wide', { stock_class_ids: ['common', 'b'] }),
+        option('o', { stock_plan_id: 'wide', stock_class_id: undefined }),
+        optionCancellation('x', 'o', '100'),
+        ...(split === ''
+          ? []
+          : [stockSplit('split', '2', '1', { date: split }), authorize('a', '20000000', { date: split })]),
+        poolReturn('r', 'o', '200', { stock_plan_id: 'wide', date: LATER }),
+      ]).filter((rule) => rule !== 'plan_split_ambiguous?');
+    expect(history('2021-01-05')).toEqual(['return_quantity_uncertain?']);
+    expect(history('')).toEqual(['return_exceeds_released']);
+  });
+
+  it('need not get back the fraction of a share that a reverse split leaves', () => {
+    const history = (returned: string) =>
+      findings([
+        plan('100'),
+        grant('o', { quantity: '35' }),
+        optionCancellation('x', 'o', '35'),
+        stockSplit('split', '1', '10', { date: '2021-01-05' }),
+        poolReturn('r', 'o', returned, { date: LATER }),
+      ]);
+    expect(history('3')).not.toContain('cancelled_without_return?');
+    expect(history('2')).toContain('cancelled_without_return?');
+  });
+
   it('miss the return of a single share, also in a class that splits', () => {
     const history = (date: string) =>
       findings([

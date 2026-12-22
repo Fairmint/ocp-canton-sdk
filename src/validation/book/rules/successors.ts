@@ -150,7 +150,8 @@ function rangeTransferred(
   for (const event of transfers) {
     const { record, quantity, resultIds } = event;
     const source = book.effectsOf(event)[0]?.security ?? first;
-    const own = resultIds.flatMap((id) => resultOf.get(id) ?? []);
+    // Every one of many shared results is also looked at alone, without going through all the others.
+    const own = results.length === 1 ? results : resultIds.flatMap((id) => resultOf.get(id) ?? []);
     const date = record.date ?? first.issuedOn;
     // What was transferred in another currency cannot be told, and neither can interest, an estimate or unknown units.
     if (quantity === undefined || quantity.currency !== first.issued?.currency) return undefined;
