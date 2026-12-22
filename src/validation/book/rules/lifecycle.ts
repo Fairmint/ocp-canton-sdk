@@ -1,0 +1,227 @@
+import type { Book } from '../book';
+import type { OcfBookRuleId } from '../catalogue';
+import { parseDate } from '../dates';
+import { isTerminal, sourcePath, type EventAction } from '../events';
+import { textOf } from '../records';
+import { nameSome, type Reporter } from '../report';
+import { takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
+
+/** The order of events: nothing before an issuance, nothing after the end, and outputs on the day of their event. */
+export function checkLifecycle(book: Book, report: Reporter): void {
+  checkEventDates(book, report);
+  checkOutputDates(book, report);
+  checkAdjustmentDates(book, report);
+  for (const security of book.securities.values()) {
+    checkEnd(security, report);
+    checkAcceptances(security, report);
+    checkRetraction(security, book, report);
+  }
+}
+
+/** The rule an event breaks when it is dated before the issuance of its security. Vesting starts commonly are. */
+function earlyEventRule(action: EventAction): OcfBookRuleId | undefined {
+  if (action === 'vesting_start') return undefined;
+  // Shares may have vested or been accelerated before the paper for them was made.
+  if (action === 'vesting_event' || action === 'vesting_acceleration') return 'vesting_event_before_issuance';
+  // A holder may sign before the issuer does, and the issuance carries the later date.
+  if (action === 'acceptance') return 'acceptance_before_issuance';
+  return 'event_before_issuance';
+}
+
+function checkEventDates(book: Book, report: Reporter): void {
+  for (const event of book.events) {
+    const { record, action } = event;
+    const { date } = record;
+    if (date === undefined) continue;
+    const rule = earlyEventRule(action);
+    for (const { security } of rule === undefined ? [] : book.effectsOf(event)) {
+      const issuanceDate = security.issuance.date;
+      if (rule === undefined || issuanceDate === undefined || date >= issuanceDate) continue;
+      report.add(rule, {
+        record,
+        path: sourcePath(event, security.securityId),
+        message: `${record.subject} is dated ${date}, before ${security.securityId} was issued on ${issuanceDate}`,
+        securityIds: [security.securityId],
+        details: { issuanceDate },
+      });
+    }
+  }
+}
+
+function checkOutputDates(book: Book, report: Reporter): void {
+  for (const { record, action, sourceIds, balanceId, resultIds } of book.events) {
+    const { date } = record;
+    if (date === undefined) continue;
+    // Released shares are delivered on or before the settlement date.
+    const settlement = action === 'release' ? parseDate(record.data.settlement_date) : undefined;
+    const earliest = settlement !== undefined && settlement < date ? settlement : date;
+    const latest = settlement !== undefined && settlement > date ? settlement : date;
+    if (earliest < date) {
+      report.add('release_settlement_before_release', {
+        record,
+        message: `${record.subject} settles on ${earliest}, before its own date ${date}`,
+        securityIds: sourceIds,
+        details: { settlementDate: earliest },
+      });
+    }
+
+    const outputs = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds]
+      .filter((id) => !sourceIds.includes(id))
+      .map((id) => ({ id, issuedOn: book.securities.get(id)?.issuance.date }));
+    const reportOutputs = (rule: OcfBookRuleId, word: string, wrong: typeof outputs): void => {
+      const [first] = wrong;
+      if (first === undefined) return;
+      report.add(rule, {
+        record,
+        message: `${record.subject} is dated ${date}, but its output ${first.id} is dated ${word}, on ${first.issuedOn}${
+          wrong.length > 1 ? ` (and ${wrong.length - 1} more)` : ''
+        }`,
+        securityIds: wrong.map(({ id }) => id),
+        details: { outputs: wrong },
+      });
+    };
+    reportOutputs(
+      'output_before_event',
+      'earlier',
+      outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn < earliest)
+    );
+    reportOutputs(
+      'output_after_event',
+      'later',
+      outputs.filter(({ issuedOn }) => issuedOn !== undefined && issuedOn > latest)
+    );
+  }
+}
+
+const DEFINITION_CHANGES = [
+  ['TX_STOCK_CLASS_SPLIT', 'STOCK_CLASS', 'stock_class_id'],
+  ['TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT', 'STOCK_CLASS', 'stock_class_id'],
+  ['TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'STOCK_CLASS', 'stock_class_id'],
+  ['TX_STOCK_PLAN_POOL_ADJUSTMENT', 'STOCK_PLAN', 'stock_plan_id'],
+] as const;
+
+function checkAdjustmentDates(book: Book, report: Reporter): void {
+  for (const [changeType, definitionType, field] of DEFINITION_CHANGES) {
+    for (const record of book.ofType(changeType)) {
+      const definition = book.find(definitionType, textOf(record.data, field) ?? '');
+      const approvedOn = parseDate(definition?.data.board_approval_date);
+      if (definition === undefined || record.date === undefined || approvedOn === undefined) continue;
+      if (record.date >= approvedOn) continue;
+      report.add('adjustment_before_definition', {
+        record,
+        message: `${record.subject} is dated ${record.date}, before the board approved ${definition.subject} on ${approvedOn}`,
+        details: { boardApprovalDate: approvedOn },
+      });
+    }
+  }
+}
+
+/** Whether a step took part of its security without saying where the rest went. */
+function losesRemainder({ event, draw }: SecurityStep): boolean {
+  return draw !== undefined && draw.remainder > 0n && !takesEverything(draw) && event.balanceId === undefined;
+}
+
+function checkEnd(security: SecurityTimeline, report: Reporter): void {
+  const { securityId, steps } = security;
+  const securityIds = [securityId];
+  const continued: SecurityStep[] = [];
+  let exhaustedOn: string | undefined;
+
+  for (const step of steps) {
+    const { event, endedBy, draw, date } = step;
+    const { record, action } = event;
+    if (endedBy === undefined) {
+      if (exhaustedOn !== undefined && date > exhaustedOn && (action === 'acceptance' || action === 'repricing')) {
+        report.add('record_after_end', {
+          record,
+          message: `${record.subject} follows the full exercise or release of ${securityId} on ${exhaustedOn}`,
+          securityIds,
+          details: { endedOn: exhaustedOn },
+        });
+      }
+      if ((action === 'exercise' || action === 'release') && draw !== undefined && draw.remainder <= 0n) {
+        exhaustedOn ??= date;
+      }
+      continue;
+    }
+
+    const details = { endedBy: endedBy.event.record.subject, endedOn: endedBy.date };
+    const ending = `${securityId} was ended by ${details.endedBy} on ${details.endedOn}`;
+    const terminal = isTerminal(action);
+    const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
+    if (active && losesRemainder(endedBy)) {
+      continued.push(step);
+    } else if (terminal) {
+      report.add('two_terminal_events', {
+        record,
+        path: sourcePath(event, securityId),
+        message: `${record.subject} ends a security again: ${ending}`,
+        securityIds,
+        details,
+      });
+    } else if (active) {
+      report.add('event_after_end', {
+        record,
+        path: sourcePath(event, securityId),
+        message: `${record.subject} comes too late: ${ending}`,
+        securityIds,
+        details,
+      });
+    } else if (action !== 'return_to_pool' && date > endedBy.date) {
+      report.add('record_after_end', {
+        record,
+        message: `${record.subject} comes late: ${ending}`,
+        securityIds,
+        details,
+      });
+    }
+  }
+
+  const [first] = continued;
+  if (first === undefined) return;
+  report.add('used_after_partial', {
+    subject: `SECURITY:${securityId}`,
+    message:
+      `${continued.length} event(s) from ${first.event.record.subject} on still use ${securityId} after ` +
+      `${first.endedBy?.event.record.subject ?? 'a partial event'} took part of it and named no balance`,
+    recordIds: continued.map(({ event }) => event.record.id),
+    securityIds,
+    date: first.date,
+  });
+}
+
+function checkAcceptances({ securityId, steps }: SecurityTimeline, report: Reporter): void {
+  const acceptances = steps.filter(({ event }) => event.action === 'acceptance');
+  if (acceptances.length < 2) return;
+  report.add('multiple_acceptances', {
+    subject: `SECURITY:${securityId}`,
+    message: `${securityId} is accepted ${acceptances.length} times`,
+    recordIds: acceptances.map(({ event }) => event.record.id),
+    securityIds: [securityId],
+  });
+}
+
+function checkRetraction({ securityId, steps, end }: SecurityTimeline, book: Book, report: Reporter): void {
+  if (end?.event.action !== 'retraction') return;
+  const { record } = end.event;
+  const activity = steps
+    .slice(0, steps.indexOf(end))
+    .filter(({ event: { action } }) => action === 'acceptance' || action === 'exercise' || action === 'release');
+  if (activity.length > 0) {
+    report.add('retraction_after_activity', {
+      record,
+      message: `${record.subject} retracts ${securityId}, which already had ${nameSome(activity.map(({ event }) => event.record.subject))}`,
+      securityIds: [securityId],
+      details: { activity: activity.map(({ event }) => event.record.subject) },
+    });
+  }
+  const creators = (book.claims.get(securityId) ?? []).map(({ event }) => event.record.subject);
+  if (creators.length > 0) {
+    report.add('retraction_with_live_outputs', {
+      record,
+      message: `${record.subject} retracts ${securityId}, but ${nameSome(creators)}, which created it, still stands`,
+      securityIds: [securityId],
+      details: { createdBy: creators },
+    });
+  }
+}
