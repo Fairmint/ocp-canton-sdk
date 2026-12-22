@@ -475,6 +475,22 @@ export interface DuplicateSourceItem {
   identical: boolean;
 }
 
+/** The source and the cap table do not name the same issuer. */
+export interface IssuerMismatch {
+  /**
+   * - `missing_in_source`: the source has no issuer.
+   * - `different_id`: the source has an issuer with another ID, so it may describe another company.
+   * - `missing_on_canton`: the state has no issuer to compare with, because the ledger did not return its contract.
+   */
+  kind: 'missing_in_source' | 'different_id' | 'missing_on_canton';
+  /** The issuer in the source. For `different_id`, the first one that is not the issuer on Canton. */
+  sourceId?: string;
+  /** The issuer of the cap table */
+  cantonId?: string;
+  /** Human-readable description of the mismatch */
+  message: string;
+}
+
 /**
  * Result of comparing source state (desired) to Canton state (actual).
  */
@@ -498,6 +514,12 @@ export interface ReplicationDiff {
   conflicts: SecurityIdConflict[];
   /** Source items skipped because an earlier item has the same entity type and object ID; the first one wins. */
   duplicates: DuplicateSourceItem[];
+  /**
+   * Set when the issuer cannot be compared. A cap table has one issuer for life, which the contract only lets you edit,
+   * so the diff never creates or deletes one. Without this field the difference would go unseen: check it before
+   * submitting anything.
+   */
+  issuerMismatch?: IssuerMismatch;
 }
 
 /**
@@ -620,16 +642,54 @@ function createSecurityIdHolderLookup(
   };
 }
 
+function findIssuerMismatch(
+  sourceIds: ReadonlySet<string> | undefined,
+  cantonIds: ReadonlySet<string> | undefined
+): IssuerMismatch | undefined {
+  const [cantonId] = cantonIds ?? [];
+  const sourceId = [...(sourceIds ?? [])].find((id) => id !== cantonId);
+  if (cantonId === undefined) {
+    if (sourceId === undefined) return undefined;
+    return {
+      kind: 'missing_on_canton',
+      sourceId,
+      message:
+        `The Canton state has no issuer to compare issuer id="${sourceId}" with. Every cap table has one, so the ` +
+        `ledger did not return its contract. Read the state again.`,
+    };
+  }
+  if (sourceId !== undefined) {
+    return {
+      kind: 'different_id',
+      sourceId,
+      cantonId,
+      message:
+        `The source has issuer id="${sourceId}", but the cap table belongs to issuer id="${cantonId}", ` +
+        `which cannot be replaced.`,
+    };
+  }
+  if (sourceIds?.has(cantonId)) return undefined;
+  return {
+    kind: 'missing_in_source',
+    cantonId,
+    message: `The source has no issuer. The cap table keeps issuer id="${cantonId}", which cannot be deleted.`,
+  };
+}
+
 /**
  * Compute what needs to be synced to Canton.
  *
  * Compares a list of source items (desired state) against Canton state (actual state)
  * and returns operations needed to synchronize them. The database is the source of truth:
- * items in DB but not Canton are created, items in Canton but not DB are deleted.
+ * items in DB but not Canton are created, items in Canton but not DB are deleted. The issuer is only ever edited; see
+ * {@link ReplicationDiff.issuerMismatch}.
  *
- * It only reads its arguments, so it serves as a dry run: inspect `edits[].differences`, `conflicts` and `duplicates`
- * before submitting anything. Submit `deletes` with or before `creates`: a replacement may reuse the security_id of
- * the issuance it replaces.
+ * It only reads its arguments, so it serves as a dry run: inspect `edits[].differences`, `issuerMismatch`, `conflicts`
+ * and `duplicates` before submitting anything.
+ *
+ * Submit an update as one `CapTableBatch`. Within it the contract applies the deletes, then the edits, then the
+ * creates, and checks all references when it is done. Split into one batch for each kind, a valid update can be refused
+ * whichever goes first: a new class, the edit that adds it to a plan, and a grant of it from that plan.
  *
  * @param sourceItems - OCF items from any source (desired state)
  * @param cantonState - Current Canton state from getCapTableState()
@@ -731,6 +791,8 @@ export function computeReplicationDiff(
     }
 
     if (!existsInCanton) {
+      // The contract cannot create an issuer; findIssuerMismatch reports this one.
+      if (entityType === 'issuer') continue;
       // Item in source but not Canton → CREATE
       creates.push({
         id: objectId,
@@ -785,6 +847,8 @@ export function computeReplicationDiff(
   // Detect deletes (in Canton but not in source)
   // DB is source of truth - anything on Canton but not in DB must be removed
   for (const [entityType, cantonIds] of cantonState.entities) {
+    // Nor can it delete one.
+    if (entityType === 'issuer') continue;
     const sourceIds = sourceIdsByType.get(entityType) ?? new Set();
     for (const cantonId of cantonIds) {
       if (!sourceIds.has(cantonId)) {
@@ -833,6 +897,8 @@ export function computeReplicationDiff(
     }
   }
 
+  const issuerMismatch = findIssuerMismatch(sourceIdsByType.get('issuer'), cantonState.entities.get('issuer'));
+
   return {
     creates,
     edits,
@@ -840,5 +906,6 @@ export function computeReplicationDiff(
     total: creates.length + edits.length + deletes.length,
     conflicts,
     duplicates,
+    ...(issuerMismatch ? { issuerMismatch } : {}),
   };
 }

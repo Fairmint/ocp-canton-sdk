@@ -70,6 +70,7 @@ export {
   type CantonOcfDataMap,
   type ComputeReplicationDiffOptions,
   type DuplicateSourceItem,
+  type IssuerMismatch,
   type ReplicationDiff,
   type ReplicationItem,
   type SecurityIdConflict,

@@ -52,6 +52,7 @@ import {
   type CreateFactoryResult,
   type DuplicateSourceItem,
   type ExtractCantonOcfOptions,
+  type IssuerMismatch,
   type OcfComparisonOptions,
   type OcfComparisonResult,
   type OcfExtractionReport,
@@ -134,6 +135,8 @@ void deletes;
 void conflicts;
 void total;
 void duplicates;
+const issuerMismatch: IssuerMismatch | undefined = diff.issuerMismatch;
+void issuerMismatch;
 const plannedBatches: PlannedCreateBatch[] = planCapTableCreateBatches([]);
 void plannedBatches;
 

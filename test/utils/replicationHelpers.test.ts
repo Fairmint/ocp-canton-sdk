@@ -959,6 +959,43 @@ describe('computeReplicationDiff', () => {
     });
   });
 
+  describe('the issuer, which the contract only lets a batch edit', () => {
+    const issuer = (id: string, legal_name = 'Example Inc.') => ({
+      entityType: 'issuer' as const,
+      data: { object_type: 'ISSUER', id, legal_name, formation_date: '2015-01-01', country_of_formation: 'US' },
+    });
+    const diffWith = (sourceItems: SourceReplicationItem[], cantonIssuer?: ReturnType<typeof issuer>) => {
+      const cantonState = createEmptyCantonState();
+      if (!cantonIssuer) return computeReplicationDiff(sourceItems, cantonState);
+      cantonState.entities.set('issuer', new Set([cantonIssuer.data.id]));
+      return computeReplicationDiff(sourceItems, cantonState, {
+        cantonOcfData: new Map([['issuer', new Map([[cantonIssuer.data.id, cantonIssuer.data]])]]),
+      });
+    };
+
+    it.each([
+      ['is missing in the source', [], issuer('a'), { kind: 'missing_in_source', cantonId: 'a' }],
+      ['has another id', [issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b', cantonId: 'a' }],
+      ['is in the source twice', [issuer('a'), issuer('b')], issuer('a'), { kind: 'different_id', sourceId: 'b' }],
+      ['was not found on Canton', [issuer('a')], undefined, { kind: 'missing_on_canton', sourceId: 'a' }],
+    ])('is neither created nor deleted, but reported, when it %s', (_case, sourceItems, cantonIssuer, mismatch) => {
+      expect(diffWith(sourceItems, cantonIssuer)).toMatchObject({
+        creates: [],
+        edits: [],
+        deletes: [],
+        total: 0,
+        issuerMismatch: mismatch,
+      });
+    });
+
+    it('is edited, and no mismatch, when the ids agree', () => {
+      const diff = diffWith([issuer('a', 'New Name Inc.')], issuer('a'));
+      expect(diff.edits.map(({ id }) => id)).toEqual(['a']);
+      expect(diff).not.toHaveProperty('issuerMismatch');
+      expect(diffWith([issuer('a')], issuer('a'))).toMatchObject({ total: 0 });
+    });
+  });
+
   describe('duplicate handling', () => {
     it('skips duplicate source items', () => {
       const sourceItems: SourceReplicationItem[] = [

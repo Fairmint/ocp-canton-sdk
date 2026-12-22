@@ -30,8 +30,8 @@ const ocp = new OcpClient({
 
 ## Replicate a book
 
-A load or an update of a cap table goes through these steps. `ocfObjects` is the company's OCF data
-and `issuerPartyId` its party on the ledger:
+A first load of a cap table goes through these steps. An update differs in step 4. `ocfObjects` is
+the company's OCF data and `issuerPartyId` its party on the ledger:
 
 ```ts
 import {
@@ -66,6 +66,7 @@ const diff = computeReplicationDiff(source, state, {
   cantonOcfData: buildCantonOcfDataMap(manifest),
   securityIds: state.securityIds,
 });
+if (diff.issuerMismatch) throw new Error(diff.issuerMismatch.message);
 
 // 4. Plan the batches of a first load.
 const creates = diff.creates.map(
@@ -93,10 +94,16 @@ for (const { operations } of batches) {
    warning when it is given `capacity`.
 3. **Diff.** `computeReplicationDiff` returns the creates, edits and deletes and submits nothing.
    Each edit names its `differences`; `duplicates` and `conflicts` list source items to look at
-   before you go on.
-4. **Plan batches.** `planCapTableCreateBatches` splits creates into batches that can be submitted
-   one after the other. The load is then not atomic, and the limit on the size of the book stays.
-   Submit deletes before the creates and edits after them; a small update fits in one batch.
+   before you go on. The diff never creates or deletes the issuer, because the contract cannot.
+   `issuerMismatch` is set when the source has no issuer or another one, or when the ledger did not
+   return the issuer.
+4. **Plan batches.** For a first load, `planCapTableCreateBatches` splits the creates into batches
+   that can be submitted one after the other. The load is then not atomic, and the limit on the size
+   of the book stays. An update goes into one batch instead: call `create`, `edit` and `delete` on
+   the same `capTable.update(...)`. The contract applies the deletes, then the edits, then the
+   creates, and checks all references at the end. Split into one batch for each kind, a valid update
+   can be refused whichever goes first. An example is a new class, an edit that adds it to a plan,
+   and a grant of it from that plan.
 5. **Write.** The writers refuse, naming the field, a valid OCF value that the v34 contract cannot
    store. `planCapTableCreateBatches` converts every create, so it throws this error before any of
    them is written.
@@ -131,11 +138,16 @@ that stops on any conflict should filter them. A create that replaces an issuanc
 same diff is no longer a conflict. `duplicates` lists repeated source items, which were dropped
 without a word.
 
+**The diff no longer creates or deletes the issuer.** The batch always refused both. When the source
+has no issuer or another one, or the state has none, the diff now sets `issuerMismatch`, so check
+that field where you relied on the error.
+
 **Extraction is stricter and parallel.**
 
-- A listed object that the ledger does not return makes `extractCantonOcfManifest` throw
-  `CONTRACT_NOT_FOUND`. It used to be left out. `failOnReadErrors: false` leaves it out again, but
-  also every object that cannot be read for another reason.
+- A listed object that the ledger does not return, the issuer included, makes
+  `extractCantonOcfManifest` throw `CONTRACT_NOT_FOUND`. It used to be left out.
+  `failOnReadErrors: false` leaves it out again, but also every object that cannot be read for
+  another reason.
 - With `failOnReadErrors: false` it now also throws when reads keep failing for a network reason, by
   default after three times `concurrency` failures in a row. Raise `maxConsecutiveNetworkFailures`
   to go on for longer. It always throws when every listed object fails that way.

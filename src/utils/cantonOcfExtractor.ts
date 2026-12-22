@@ -502,14 +502,15 @@ export interface ExtractCantonOcfOptions {
 export interface ExtractionProgress {
   /** Objects read or skipped so far */
   completed: number;
-  /** Objects to read, the issuer included */
+  /** Objects to read, the issuer included if the state has its ID */
   total: number;
 }
 
 /** An object that the cap table lists and a partial manifest lacks. */
 export interface SkippedCantonObject {
   entityType: OcfEntityType;
-  objectId: string;
+  /** Absent for an issuer that `getCapTableState` did not find: only the issuer's own contract holds its ID. */
+  objectId?: string;
   contractId: string;
   /** Why the object could not be read; `not_found` when the ledger returned no contract. */
   reason: ContractReadFailureKind;
@@ -680,7 +681,7 @@ async function missingObjectsError(
   const isActive = await isCapTableActive(client, cantonState, readScope);
   const names = missing
     .slice(0, MISSING_OBJECT_SAMPLE_SIZE)
-    .map(({ entityType, objectId }) => `${entityType}/${objectId}`);
+    .map(({ entityType, objectId }) => (objectId === undefined ? entityType : `${entityType}/${objectId}`));
   const more = missing.length > names.length ? ` and ${missing.length - names.length} more` : '';
   const explanation =
     isActive === false
@@ -754,13 +755,20 @@ export async function extractCantonOcfManifestWithReport(
   const log = (message: string): void => runBestEffort(() => logger(message));
   const readScope = ledgerReadScope({ readAs });
 
-  // Fetch issuer — only if getCapTableState confirmed the contract is alive
-  // (i.e., issuer is present in contractIds). A stale issuerContractId (contract
-  // archived/not visible) is excluded from contractIds by getCapTableState, so
-  // we skip it here to avoid a redundant 404 that would abort extraction.
-  if (!cantonState.contractIds.get('issuer')?.size && cantonState.issuerContractId) {
-    log(`  ⚠️ Skipping issuer fetch: contract ${cantonState.issuerContractId} not in contractIds (likely archived)`);
-  }
+  // The cap table names its issuer by contract only. getCapTableState leaves the issuer out of contractIds when the
+  // ledger does not return that contract, so there is nothing left to read: it is a missing object like any other.
+  const missingIssuer: SkippedCantonObject[] =
+    cantonState.issuerContractId && !cantonState.contractIds.get('issuer')?.size
+      ? [
+          {
+            entityType: 'issuer',
+            contractId: cantonState.issuerContractId,
+            reason: 'not_found',
+            message: 'The ledger did not return the issuer contract when the cap table state was read',
+          },
+        ]
+      : [];
+  for (const { contractId, message } of missingIssuer) log(`  ⚠️ No issuer [not_found]: ${message} (${contractId})`);
 
   const listedObjects = [...cantonState.contractIds].flatMap(([entityType, idToContractId]) =>
     [...idToContractId].map(([objectId, contractId]): ListedObject => ({ entityType, objectId, contractId }))
@@ -825,9 +833,9 @@ export async function extractCantonOcfManifestWithReport(
     runBestEffort(() => onProgress?.(progress));
   });
 
-  const skipped = skippedByPosition.filter((item) => item !== undefined);
+  const skipped = [...missingIssuer, ...skippedByPosition.filter((item) => item !== undefined)];
   if (failOnReadErrors && skipped.length > 0) {
-    throw await missingObjectsError(client, cantonState, readScope, skipped, total);
+    throw await missingObjectsError(client, cantonState, readScope, skipped, total + missingIssuer.length);
   }
 
   const manifest: OcfManifest = {

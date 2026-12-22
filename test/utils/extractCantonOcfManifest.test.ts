@@ -104,29 +104,36 @@ describe('extractCantonOcfManifest', () => {
     jest.clearAllMocks();
   });
 
-  describe('stale issuer contract reference', () => {
-    it('should not attempt fetch when issuerContractId is stale (not in contractIds)', async () => {
-      const state = buildCapTableState({
-        issuerContractId: 'stale-issuer-contract-00ffded09f',
-        // contractIds is empty — getCapTableState excluded the stale issuer
-      });
+  describe('an issuer that getCapTableState did not find', () => {
+    // contractIds is empty: getCapTableState leaves an issuer out whose contract the ledger does not return.
+    const state = buildCapTableState({ issuerContractId: 'stale-issuer-contract-00ffded09f' });
 
+    it('should fail like any other listed object that is missing', async () => {
+      await expect(extractCantonOcfManifest(mockClient, state)).rejects.toMatchObject({
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        contractId: 'cap-table-cid',
+        message: expect.stringContaining('1 of the 1 objects that the cap table lists: issuer.'),
+      });
+    });
+
+    it('should be listed as skipped in a partial manifest', async () => {
       const logs: string[] = [];
-      const manifest = await extractCantonOcfManifest(mockClient, state, {
+      const { manifest, skipped } = await extractCantonOcfManifestWithReport(mockClient, state, {
+        failOnReadErrors: false,
         logger: (msg: string) => logs.push(msg),
       });
 
       expect(getIssuerAsOcf).not.toHaveBeenCalled();
       expect(manifest.issuer).toBeNull();
-      expect(logs.some((l) => l.includes('not in contractIds'))).toBe(true);
-    });
-
-    it('should not throw when issuerContractId is stale', async () => {
-      const state = buildCapTableState({
-        issuerContractId: 'stale-issuer-contract-00ffded09f',
-      });
-
-      await expect(extractCantonOcfManifest(mockClient, state)).resolves.toBeDefined();
+      expect(skipped).toEqual([
+        {
+          entityType: 'issuer',
+          contractId: 'stale-issuer-contract-00ffded09f',
+          reason: 'not_found',
+          message: expect.any(String),
+        },
+      ]);
+      expect(logs).toEqual([expect.stringContaining('stale-issuer-contract-00ffded09f')]);
     });
   });
 

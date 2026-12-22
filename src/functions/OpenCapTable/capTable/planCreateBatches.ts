@@ -134,8 +134,9 @@ function groupByReference(operations: readonly OcfCreateOperation[]): OcfCreateO
  * state again, compute the diff again and plan what is left. Splitting does not raise the size a cap table can reach;
  * see `assessCapTableCapacity`.
  *
- * It plans creates only. Submit the deletes of a diff before them. Edits may refer to new objects, so submit those
- * after.
+ * It is for a first load and plans creates only. Submit an update, whose creates, edits and deletes depend on each
+ * other, as one `CapTableBatch`: the contract checks the references of the whole cap table after every batch, so it can
+ * refuse a valid update that is split into one batch for each kind, whichever goes first.
  *
  * Classes that convert into each other, and documents that refer to each other, stay in one batch. Such a group, or a
  * single object, that is over a limit on its own gets a batch of its own.
