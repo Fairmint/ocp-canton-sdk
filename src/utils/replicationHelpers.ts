@@ -447,8 +447,8 @@ export interface SourceReplicationItem {
  * Whether the v34 contract refuses the write depends on the types. It refuses a security_id that two issuances of one
  * type share (`heldBy.entityType === entityType`). It accepts one shared between types, but refuses a vesting
  * transaction on a security_id that two of a stock, a warrant and an equity compensation issuance share, because it
- * cannot tell which one vests. When the holder is unknown, the clash is within one type if the `securityIds` option lists `securityId` for
- * `entityType`.
+ * cannot tell which one vests. When the holder is unknown, the clash is within one type if the `securityIds` option
+ * lists `securityId` for `entityType`.
  */
 export interface SecurityIdConflict {
   /** The canonical OCF object ID of the source item that claims a taken security_id */
