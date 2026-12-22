@@ -4,6 +4,7 @@
  * @module planCreateBatches
  */
 
+import { stronglyConnectedGroups } from '../../../utils/graph';
 import { requirePositiveInteger } from '../../../utils/validation';
 import type { OcfCreatableEntityType, OcfCreateOperation } from './entityTypes';
 import { buildOcfCreateDataFromOperation } from './generatedBatchOperations';
@@ -108,57 +109,21 @@ function referencesWithinType(operation: OcfCreateOperation): string[] {
 
 /**
  * Group operations so that each group follows the groups it refers to, and otherwise in the given order. Operations
- * that refer to each other in a cycle form one group (Tarjan's algorithm, without recursion).
+ * that refer to each other in a cycle form one group.
  */
 function groupByReference(operations: readonly OcfCreateOperation[]): OcfCreateOperation[][] {
   const positions = new Map(operations.map(({ type, data }, position) => [`${type}:${data.id}`, position]));
-  const targets = operations.map((operation) =>
-    referencesWithinType(operation)
-      .map((id) => positions.get(`${operation.type}:${id}`))
-      .filter((position) => position !== undefined)
+  const targets = new Map(
+    operations.map((operation, position) => [
+      position,
+      referencesWithinType(operation)
+        .map((id) => positions.get(`${operation.type}:${id}`))
+        .filter((target) => target !== undefined),
+    ])
   );
-
-  const groups: OcfCreateOperation[][] = [];
-  const order = new Map<number, number>();
-  const lowest = new Map<number, number>();
-  const open: number[] = [];
-  const isOpen = new Set<number>();
-  const path: Array<{ position: number; nextTarget: number }> = [];
-  const enter = (position: number): void => {
-    order.set(position, order.size);
-    lowest.set(position, order.size - 1);
-    open.push(position);
-    isOpen.add(position);
-    path.push({ position, nextTarget: 0 });
-  };
-  const lower = (position: number, value: number | undefined): void => {
-    lowest.set(position, Math.min(lowest.get(position) ?? Infinity, value ?? Infinity));
-  };
-
-  for (const start of operations.keys()) {
-    if (order.has(start)) continue;
-    enter(start);
-    for (let step = path[path.length - 1]; step !== undefined; step = path[path.length - 1]) {
-      const { position } = step;
-      const target = targets[position]?.[step.nextTarget];
-      if (target !== undefined) {
-        step.nextTarget += 1;
-        if (!order.has(target)) enter(target);
-        else if (isOpen.has(target)) lower(position, order.get(target));
-        continue;
-      }
-
-      path.pop();
-      const parent = path[path.length - 1];
-      if (parent) lower(parent.position, lowest.get(position));
-      if (lowest.get(position) === order.get(position)) {
-        const members = open.splice(open.lastIndexOf(position));
-        members.forEach((member) => isOpen.delete(member));
-        groups.push(members.sort((a, b) => a - b).flatMap((member) => operations[member] ?? []));
-      }
-    }
-  }
-  return groups;
+  return stronglyConnectedGroups(targets).map((members) =>
+    members.sort((a, b) => a - b).flatMap((member) => operations[member] ?? [])
+  );
 }
 
 /**

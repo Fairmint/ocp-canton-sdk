@@ -11,17 +11,8 @@ export type Units = bigint;
 /** One whole share, in units. */
 export const ONE: Units = 10n ** 10n;
 
-const NUMERIC_PATTERN = /^([+-]?)(\d+)(?:\.(\d{1,10}))?$/;
-
 /** Reads an OCF Numeric, or returns `undefined` when the value is none (its schema violation is reported elsewhere). */
-export function parseUnits(value: unknown): Units | undefined {
-  if (typeof value !== 'string') return undefined;
-  const match = NUMERIC_PATTERN.exec(value);
-  if (match === null) return undefined;
-  const [, sign, whole = '0', fraction = ''] = match;
-  const magnitude = BigInt(whole) * ONE + BigInt(fraction.padEnd(10, '0'));
-  return sign === '-' ? -magnitude : magnitude;
-}
+export { ocfNumericUnits as parseUnits } from '../../utils/numeric10';
 
 /** The shortest decimal text for a number of units. */
 export function formatUnits(units: Units): string {

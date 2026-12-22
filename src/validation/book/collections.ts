@@ -1,5 +1,7 @@
 /** Grouping and graph helpers. All of them are iterative, because a book can be long in any direction. */
 
+import { stronglyConnectedGroups } from '../../utils/graph';
+
 /** Orders texts by code unit, which for `YYYY-MM-DD` dates is date order. */
 export function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -67,45 +69,7 @@ export class DisjointSets<T> {
   }
 }
 
-/** The groups of several nodes that lead to each other: Tarjan's components, with an explicit stack. */
+/** The groups of several nodes that lead to each other. */
 export function findCycles(successors: ReadonlyMap<string, readonly string[]>): string[][] {
-  const cycles: string[][] = [];
-  const order = new Map<string, number>();
-  const lowest = new Map<string, number>();
-  const open: string[] = [];
-  const isOpen = new Set<string>();
-  const lower = (id: string, value: number): void => {
-    lowest.set(id, Math.min(lowest.get(id) ?? value, value));
-  };
-  const enter = (id: string): { id: string; next: number } => {
-    lowest.set(id, order.size);
-    order.set(id, order.size);
-    open.push(id);
-    isOpen.add(id);
-    return { id, next: 0 };
-  };
-
-  for (const root of successors.keys()) {
-    if (order.has(root)) continue;
-    const path = [enter(root)];
-    for (let frame = path[0]; frame !== undefined; frame = path[path.length - 1]) {
-      const child = successors.get(frame.id)?.[frame.next];
-      if (child !== undefined) {
-        frame.next += 1;
-        const seenAt = order.get(child);
-        if (seenAt === undefined) path.push(enter(child));
-        else if (isOpen.has(child)) lower(frame.id, seenAt);
-        continue;
-      }
-      path.pop();
-      const low = lowest.get(frame.id) ?? 0;
-      const parent = path[path.length - 1];
-      if (parent !== undefined) lower(parent.id, low);
-      if (low !== order.get(frame.id)) continue;
-      const component = open.splice(open.lastIndexOf(frame.id));
-      for (const id of component) isOpen.delete(id);
-      if (component.length > 1) cycles.push(component);
-    }
-  }
-  return cycles;
+  return stronglyConnectedGroups(successors).filter((group) => group.length > 1);
 }

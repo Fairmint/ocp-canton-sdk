@@ -51,6 +51,13 @@ interface Vests {
 /** Below this, a difference from the whole is the rounding of a decimal portion such as 0.0208333333. */
 export const PORTION_TOLERANCE = 1e-6;
 
+/**
+ * Reads the conditions of a VestingTerms object.
+ *
+ * It finds an error in the same graphs as `findVestingGraphIssues`, which the readers and writers use, but is separate
+ * from it: it reads data that breaks the schema, names each circle once whatever the order of the conditions, so that an
+ * acknowledgement stays valid, and keeps the graph for the rules on vesting records.
+ */
 export function readVestingGraph({ data }: BookRecord): VestingGraph {
   const issues: VestingGraphIssue[] = [];
   const nodes = new Map<string, VestingNode>();

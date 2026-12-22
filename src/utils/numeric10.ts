@@ -37,10 +37,19 @@ function fractionLength(value: string): number {
   return point < 0 ? 0 : value.length - point - 1;
 }
 
+/** A fixed-point decimal string as a whole number of units of 10^-scale. */
 function scaledDecimal(value: string, scale: number): bigint {
   const negative = value.startsWith('-');
   const digits = value.replace(/^[+-]/, '').replace('.', '') + '0'.repeat(scale - fractionLength(value));
   return negative ? -BigInt(digits) : BigInt(digits);
+}
+
+/**
+ * An OCF Numeric as a whole number of units of 10^-10, or `undefined` when the value is none. Unlike
+ * {@link canonicalizeOcfNumeric10} it has no upper bound: 28 integer digits are a limit of DAML, not of OCF.
+ */
+export function ocfNumericUnits(value: unknown): bigint | undefined {
+  return typeof value === 'string' && OCF_NUMERIC_PATTERN.test(value) ? scaledDecimal(value, 10) : undefined;
 }
 
 function failure(message: string): Numeric10Result {

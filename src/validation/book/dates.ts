@@ -14,7 +14,10 @@ function parts(value: string): { year: number; month: number; day: number } | un
   return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month) ? { year, month, day } : undefined;
 }
 
-/** The value when it is a real calendar date, otherwise `undefined`. */
+/**
+ * The value when it is a real calendar date, otherwise `undefined`. Unlike `tryIsoDateToDateString`, which reads ledger
+ * data too, it takes no date-time: OCF allows none, and `asOf` with a time zone would be ambiguous.
+ */
 export function parseDate(value: unknown): string | undefined {
   return typeof value === 'string' && parts(value) !== undefined ? value : undefined;
 }
