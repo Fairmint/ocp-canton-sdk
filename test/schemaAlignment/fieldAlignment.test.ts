@@ -105,7 +105,6 @@ const SCHEMA_MAPPINGS: SchemaMapping[] = [
     requiredFields: ['id', 'name', 'issuance_ids', 'date'],
     optionalFields: ['comments'],
   },
-  // Transaction mappings
   {
     schemaFile: 'transactions/issuance/StockIssuance.schema.json',
     sdkInterface: 'OcfStockIssuance',
@@ -220,7 +219,7 @@ const SCHEMA_MAPPINGS: SchemaMapping[] = [
   },
 ];
 
-/** Extract interface body from native.ts source using brace counting. */
+/** The interface's body text, found by counting braces. */
 function extractInterfaceBody(source: string, interfaceName: string): string | null {
   const exportedMarker = `export interface ${interfaceName}`;
   const internalMarker = `interface ${interfaceName}`;
@@ -240,14 +239,12 @@ function extractInterfaceBody(source: string, interfaceName: string): string | n
   return source.slice(openBrace + 1, i - 1);
 }
 
-/** Check that the interface body contains the given field (as a property declaration). */
 function hasField(body: string, field: string): boolean {
   const escaped = field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const fieldRegex = new RegExp(`\\b${escaped}\\b\\s*[?:]`);
   return fieldRegex.test(body);
 }
 
-/** Check if a field is declared as optional (has ? before :) in the interface body. */
 function isFieldOptional(body: string, field: string): boolean {
   const escaped = field.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`\\b${escaped}\\s*\\?\\s*:`).test(body);
@@ -282,17 +279,4 @@ describe('OCF Object Schema Field Alignment', () => {
       }
     });
   }
-
-  describe('newly added fields and types', () => {
-    it('OcfPlanSecurityIssuance has option_grant_type', () => {
-      const body = extractInterfaceBody(nativeSource, 'OcfPlanSecurityIssuance');
-      expect(body).not.toBeNull();
-      expect(body && hasField(body, 'option_grant_type')).toBe(true);
-    });
-
-    it('QuantitySourceType is defined in native.ts', () => {
-      expect(nativeSource).toMatch(/\bQuantitySourceType\b/);
-      expect(nativeSource).toMatch(/QuantitySourceType\s*=\s*[\s\S]*'HUMAN_ESTIMATED'\s*\|/);
-    });
-  });
 });

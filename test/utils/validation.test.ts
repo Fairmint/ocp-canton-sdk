@@ -1,6 +1,3 @@
-/**
- * Tests for validation utilities.
- */
 import { OcpValidationError } from '../../src/errors';
 import {
   createValidator,
@@ -25,33 +22,6 @@ import {
   validateRequiredObject,
   validateRequiredString,
 } from '../../src/utils/validation';
-
-describe('OcpValidationError', () => {
-  it('creates error with field path and message', () => {
-    const error = new OcpValidationError('stakeholder.id', 'Required field is missing', {
-      expectedType: 'non-empty string',
-      receivedValue: '',
-    });
-    expect(error.message).toContain('stakeholder.id');
-    expect(error.fieldPath).toBe('stakeholder.id');
-    expect(error.expectedType).toBe('non-empty string');
-    expect(error.receivedValue).toBe('');
-  });
-
-  it('handles null and undefined receivedValue', () => {
-    const nullError = new OcpValidationError('field', 'Missing value', {
-      expectedType: 'string',
-      receivedValue: null,
-    });
-    expect(nullError.receivedValue).toBe(null);
-
-    const undefinedError = new OcpValidationError('field', 'Missing value', {
-      expectedType: 'string',
-      receivedValue: undefined,
-    });
-    expect(undefinedError.receivedValue).toBe(undefined);
-  });
-});
 
 describe('String Validators', () => {
   describe('validateRequiredString', () => {
@@ -97,11 +67,6 @@ describe('Numeric Validators', () => {
       expect(() => validateRequiredNumeric('0', 'field')).not.toThrow();
       expect(() => validateRequiredNumeric('123', 'field')).not.toThrow();
       expect(() => validateRequiredNumeric('-456', 'field')).not.toThrow();
-    });
-
-    it('passes for valid numeric strings', () => {
-      expect(() => validateRequiredNumeric('0', 'field')).not.toThrow();
-      expect(() => validateRequiredNumeric('123', 'field')).not.toThrow();
       expect(() => validateRequiredNumeric('3.14', 'field')).not.toThrow();
     });
 
@@ -121,10 +86,6 @@ describe('Numeric Validators', () => {
   });
 
   describe('validateOptionalNumeric', () => {
-    it('returns string for numeric strings', () => {
-      expect(validateOptionalNumeric('123', 'field')).toBe('123');
-    });
-
     it('returns string for numeric strings', () => {
       expect(validateOptionalNumeric('123', 'field')).toBe('123');
     });

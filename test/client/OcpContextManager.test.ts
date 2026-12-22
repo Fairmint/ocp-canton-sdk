@@ -1,6 +1,3 @@
-/**
- * Tests for OcpContextManager context caching functionality.
- */
 import { OcpContextManager } from '../../src/OcpClient';
 
 describe('OcpContextManager', () => {
@@ -140,11 +137,6 @@ describe('OcpContextManager', () => {
       expect(contextManager.isReadyForBatchOperations()).toBe(false);
     });
 
-    it('should return true when capTableContractId is set', () => {
-      contextManager.setCapTableContractId('captable-contract-789');
-      expect(contextManager.isReadyForBatchOperations()).toBe(true);
-    });
-
     it('should return true regardless of issuerParty', () => {
       contextManager.setCapTableContractId('captable-contract-789');
 
@@ -153,14 +145,5 @@ describe('OcpContextManager', () => {
       contextManager.setIssuerParty('issuer::party-123');
       expect(contextManager.isReadyForBatchOperations()).toBe(true);
     });
-  });
-});
-
-describe('OcpContextManager implements OcpContext interface', () => {
-  it('should expose all properties defined in OcpContext', () => {
-    const contextManager = new OcpContextManager();
-
-    expect('issuerParty' in contextManager).toBe(true);
-    expect('capTableContractId' in contextManager).toBe(true);
   });
 });

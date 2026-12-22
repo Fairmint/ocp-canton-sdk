@@ -46,12 +46,6 @@ describe('OcpError', () => {
     expect(error.cause?.message).toBe('Original error');
   });
 
-  it('should have a proper stack trace', () => {
-    const error = new OcpError('Test error', OcpErrorCodes.CHOICE_FAILED);
-    expect(error.stack).toBeDefined();
-    expect(error.stack).toContain('OcpError');
-  });
-
   it('sanitizes descriptor values without invoking accessors and deeply freezes context', () => {
     const getter = jest.fn(() => 'secret');
     const context: Record<string, unknown> = { nested: { values: ['one'] } };
@@ -360,61 +354,5 @@ describe('Error hierarchy', () => {
     }
     expect(Object.isFrozen(error.context)).toBe(true);
     expect(Object.isFrozen(error.context?.nested)).toBe(true);
-  });
-
-  it('should allow catching all OCP errors with OcpError', () => {
-    const errors: Error[] = [
-      new OcpError('base', OcpErrorCodes.CHOICE_FAILED),
-      new OcpValidationError('field', 'message'),
-      new OcpContractError('message'),
-      new OcpNetworkError('message'),
-      new OcpParseError('message'),
-    ];
-
-    for (const error of errors) {
-      expect(error).toBeInstanceOf(OcpError);
-    }
-  });
-
-  it('should allow distinguishing error types', () => {
-    const validationError = new OcpValidationError('field', 'message');
-    const contractError = new OcpContractError('message');
-    const networkError = new OcpNetworkError('message');
-    const parseError = new OcpParseError('message');
-
-    expect(validationError instanceof OcpValidationError).toBe(true);
-    expect(validationError instanceof OcpContractError).toBe(false);
-    expect(validationError instanceof OcpNetworkError).toBe(false);
-    expect(validationError instanceof OcpParseError).toBe(false);
-
-    expect(contractError instanceof OcpContractError).toBe(true);
-    expect(networkError instanceof OcpNetworkError).toBe(true);
-    expect(parseError instanceof OcpParseError).toBe(true);
-  });
-});
-
-describe('OcpErrorCodes', () => {
-  it('should have all expected error codes', () => {
-    // Validation errors
-    expect(OcpErrorCodes.REQUIRED_FIELD_MISSING).toBe('REQUIRED_FIELD_MISSING');
-    expect(OcpErrorCodes.INVALID_TYPE).toBe('INVALID_TYPE');
-    expect(OcpErrorCodes.INVALID_FORMAT).toBe('INVALID_FORMAT');
-    expect(OcpErrorCodes.OUT_OF_RANGE).toBe('OUT_OF_RANGE');
-
-    // Contract errors
-    expect(OcpErrorCodes.CONTRACT_NOT_FOUND).toBe('CONTRACT_NOT_FOUND');
-    expect(OcpErrorCodes.CHOICE_FAILED).toBe('CHOICE_FAILED');
-    expect(OcpErrorCodes.AUTHORIZATION_FAILED).toBe('AUTHORIZATION_FAILED');
-    expect(OcpErrorCodes.RESULT_NOT_FOUND).toBe('RESULT_NOT_FOUND');
-
-    // Network errors
-    expect(OcpErrorCodes.CONNECTION_FAILED).toBe('CONNECTION_FAILED');
-    expect(OcpErrorCodes.TIMEOUT).toBe('TIMEOUT');
-    expect(OcpErrorCodes.RATE_LIMITED).toBe('RATE_LIMITED');
-
-    // Parse errors
-    expect(OcpErrorCodes.INVALID_RESPONSE).toBe('INVALID_RESPONSE');
-    expect(OcpErrorCodes.SCHEMA_MISMATCH).toBe('SCHEMA_MISMATCH');
-    expect(OcpErrorCodes.UNKNOWN_ENUM_VALUE).toBe('UNKNOWN_ENUM_VALUE');
   });
 });

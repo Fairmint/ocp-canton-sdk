@@ -1,14 +1,10 @@
 import fs from 'fs';
 import path from 'path';
-import { requireDefined } from '../../src/utils/requireDefined';
 
 const ENUM_SCHEMA_DIR = path.join(__dirname, '../../libs/Open-Cap-Format-OCF/schema/enums');
 
-/** OCF enum name → SDK type values. For enums where SDK normalizes OCF values (e.g. space→underscore), the mapping uses SDK form. */
-const ENUM_MAPPINGS: Record<
-  string,
-  { sdkValues: string[]; ocfToSdkNormalize?: (ocfValue: string) => string; notes?: string }
-> = {
+/** OCF enum name → SDK values, after `ocfToSdkNormalize` when the SDK form differs. */
+const ENUM_MAPPINGS: Record<string, { sdkValues: string[]; ocfToSdkNormalize?: (ocfValue: string) => string }> = {
   RoundingType: { sdkValues: ['CEILING', 'FLOOR', 'NORMAL'] },
   ConvertibleType: { sdkValues: ['NOTE', 'SAFE', 'CONVERTIBLE_SECURITY'] },
   StakeholderRelationshipType: {
@@ -166,7 +162,7 @@ const ENUM_MAPPINGS: Record<
   },
 };
 
-/** Enums used internally; covered by OcfObjectReference.object_type or file loading. Skip SDK type coverage. */
+/** No SDK value type of their own: covered by OcfObjectReference.object_type or by file loading. */
 const SKIP_ENUMS = new Set(['FileType', 'ObjectType']);
 
 function getEnumSchemaFiles(): string[] {
@@ -190,28 +186,6 @@ function getOcfEnumValues(schemaPath: string): string[] {
 }
 
 describe('OCF Enum Schema Alignment', () => {
-  it('AuthorizedShares values use OCF-canonical space form', () => {
-    const mapping = requireDefined(ENUM_MAPPINGS['AuthorizedShares'], 'AuthorizedShares enum mapping');
-    expect(mapping.sdkValues).toContain('NOT APPLICABLE');
-    expect(mapping.sdkValues).not.toContain('NOT_APPLICABLE');
-  });
-
-  it('ConversionMechanismType covers all 8 OCF values', () => {
-    const mapping = requireDefined(ENUM_MAPPINGS['ConversionMechanismType'], 'ConversionMechanismType enum mapping');
-    const expected = [
-      'FIXED_AMOUNT_CONVERSION',
-      'FIXED_PERCENT_OF_CAPITALIZATION_CONVERSION',
-      'RATIO_CONVERSION',
-      'SAFE_CONVERSION',
-      'VALUATION_BASED_CONVERSION',
-      'CONVERTIBLE_NOTE_CONVERSION',
-      'CUSTOM_CONVERSION',
-      'PPS_BASED_CONVERSION',
-    ];
-    expect(mapping.sdkValues).toEqual(expect.arrayContaining(expected));
-    expect(mapping.sdkValues).toHaveLength(expected.length);
-  });
-
   it('every non-skipped OCF enum schema has a mapping', () => {
     const schemaFiles = getEnumSchemaFiles();
     const unmapped: string[] = [];
@@ -265,15 +239,6 @@ describe('OCF Enum Schema Alignment', () => {
 
         expect(extra).toEqual([]);
       });
-
-      if (enumName === 'AuthorizedShares') {
-        it('OCF schema value "NOT APPLICABLE" (space) matches SDK type exactly', () => {
-          const ocfValues = getOcfEnumValues(schemaPath);
-          expect(ocfValues).toContain('NOT APPLICABLE');
-          expect(mapping.sdkValues).toContain('NOT APPLICABLE');
-          expect(mapping.sdkValues).not.toContain('NOT_APPLICABLE');
-        });
-      }
     });
   }
 });
