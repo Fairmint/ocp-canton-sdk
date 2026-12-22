@@ -320,6 +320,13 @@ describe('expiration', () => {
     expect(exercisedAfter([window(1, 'MONTHS', 'INVOLUNTARY_DEATH')], left)).toEqual([]);
   });
 
+  it('derives no window from a period that is no number', () => {
+    const left = [leave('a', 'TERMINATION_VOLUNTARY_OTHER', '2020-11-30')];
+    for (const period of [null, '3', [3], {}]) {
+      expect(exercisedAfter([{ ...window(3), period }], left)).toEqual(['schema_violation']);
+    }
+  });
+
   it('forgets a termination when the holder returns', () => {
     const left = leave('a', 'TERMINATION_VOLUNTARY_OTHER', '2020-02-01');
     expect(exercisedAfter([window(3)], [left, leave('b', 'ACTIVE', '2020-04-01')])).toEqual([]);

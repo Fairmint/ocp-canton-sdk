@@ -71,6 +71,24 @@ describe('vesting terms', () => {
     ).toEqual([]);
   });
 
+  it('have no total when the number of occurrences cannot be read', () => {
+    const repeated = (occurrences: unknown) => {
+      const { period, ...trigger } = monthsAfter('start');
+      const monthly = { ...trigger, period: { ...(period as OcfJson), occurrences } };
+      return findings([
+        vestingTerms('v', [
+          condition('start', ON_START, ['monthly'], part('0', '1')),
+          condition('monthly', monthly, [], part('1', '4')),
+        ]),
+      ]);
+    };
+    expect(repeated(4)).toEqual([]);
+    expect(repeated(3)).toEqual(['vesting_terms_below_whole?']);
+    for (const wrong of ['3', '5', null, [5], 0, 4.5, undefined, { toString: null, valueOf: null }]) {
+      expect(repeated(wrong)).toEqual(['schema_violation']);
+    }
+  });
+
   it('that count from an event need no start condition', () => {
     expect(
       findings([

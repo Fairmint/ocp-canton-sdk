@@ -92,8 +92,8 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
     }
     nodes.set(id, { id, trigger: type, next: listed.filter((other) => ids.has(other)), relativeTo });
 
-    const occurrences = Number(objectOf(trigger, 'period')?.occurrences);
-    const amount = readAmount(condition, Number.isSafeInteger(occurrences) && occurrences > 1 ? occurrences : 1);
+    const isRepeated = type === 'VESTING_SCHEDULE_RELATIVE';
+    const amount = readAmount(condition, isRepeated ? objectOf(trigger, 'period')?.occurrences : 1);
     if (typeof amount === 'string') {
       usable = false;
       issues.push({ rule: 'vesting_amount_invalid', conditionId: id, message: amount });
@@ -171,20 +171,22 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
   };
 }
 
-/** What a condition vests, or what is wrong with it. `undefined` when the schema check has already refused it. */
-function readAmount(condition: Readonly<Record<string, unknown>>, occurrences: number): Vests | string | undefined {
+/** What a condition vests, or what is wrong with it. `undefined` when a field cannot be read. */
+function readAmount(condition: Readonly<Record<string, unknown>>, times: unknown): Vests | string | undefined {
+  const occurrences = typeof times === 'number' && Number.isSafeInteger(times) && times >= 1 ? times : undefined;
   const portion = objectOf(condition, 'portion');
   if (portion === undefined) {
     const quantity = unitsOf(condition, 'quantity');
     if (quantity === undefined) return undefined;
     if (quantity < 0n) return `vests a negative quantity: ${formatUnits(quantity)}`;
-    return { portion: 0, ofRemainder: false, quantity, occurrences };
+    return occurrences === undefined ? undefined : { portion: 0, ofRemainder: false, quantity, occurrences };
   }
   const [numerator, denominator] = [unitsOf(portion, 'numerator'), unitsOf(portion, 'denominator')];
   if (numerator === undefined || denominator === undefined) return undefined;
   if (denominator === 0n || numerator < 0n || denominator < 0n) {
     return `vests an impossible portion: ${formatUnits(numerator)}/${formatUnits(denominator)}`;
   }
+  if (occurrences === undefined) return undefined;
   return {
     portion: Number(numerator) / Number(denominator),
     ofRemainder: portion.remainder === true,

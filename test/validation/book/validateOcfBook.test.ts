@@ -10,12 +10,17 @@ import {
 import type { OcfManifest } from '../../../src/utils/cantonOcfExtractor';
 import { findings } from './bookFindings';
 import {
+  condition,
   definitions,
   exerciseTrigger,
   issuer,
+  monthsAfter,
+  ON_EVENT,
+  ON_START,
   option,
   optionCancellation,
   optionExercise,
+  ratioRight,
   safe,
   safeTrigger,
   stakeholder,
@@ -24,6 +29,7 @@ import {
   stockClass,
   stockTransfer,
   tx,
+  vestingTerms,
   warrant,
 } from './bookFixtures';
 
@@ -233,6 +239,54 @@ describe('validateOcfBook on bad data', () => {
           const book = objects.map((other) => (other === object ? { ...other, [field]: wrong } : other));
           expect(() => validateOcfBook(book)).not.toThrow();
         }
+      }
+    }
+  });
+});
+
+describe('validateOcfBook on nested values that cannot become text', () => {
+  const opaque = { toString: null, valueOf: null };
+
+  /** Copies of a value, each with another nested member replaced. */
+  function* damaged(value: unknown): Generator {
+    if (typeof value !== 'object' || value === null) return;
+    for (const [key, member] of Object.entries(value)) {
+      if (key === 'object_type') continue;
+      for (const wrong of [opaque, ...damaged(member)]) {
+        yield Array.isArray(value)
+          ? value.map((item: unknown, index) => (`${index}` === key ? wrong : item))
+          : { ...value, [key]: wrong };
+      }
+    }
+  }
+
+  it('reports them and never throws', () => {
+    const D = '2021-01-01';
+    const ratio = { numerator: '1', denominator: '0' };
+    const objects = [
+      stockClass('b', { conversion_rights: [ratioRight('common', ratio)] }),
+      vestingTerms('v', [condition('start', ON_START, ['next']), condition('next', monthsAfter('start'), [])]),
+      option('o', {
+        vesting_terms_id: 'v',
+        termination_exercise_windows: [{ reason: 'VOLUNTARY_OTHER', period: 3, period_type: 'MONTHS' }],
+      }),
+      tx('CE_STAKEHOLDER_STATUS', 'left', {
+        stakeholder_id: 'alice',
+        new_status: 'TERMINATION_VOLUNTARY_OTHER',
+        date: '2020-02-01',
+      }),
+      optionExercise('x', 'o', '100', ['s']),
+      stock('s', { date: D, share_numbers_issued: [{ starting_share_number: '1', ending_share_number: '100' }] }),
+      safe('c'),
+      warrant('w'),
+    ];
+    for (const object of objects) {
+      for (const wrong of damaged(object)) {
+        const { violations } = validateOcfBook([
+          ...definitions(),
+          ...objects.map((other) => (other === object ? wrong : other)),
+        ]);
+        expect(violations.map(({ rule }) => rule)).toContain('schema_violation');
       }
     }
   });

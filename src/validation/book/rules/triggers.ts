@@ -4,6 +4,7 @@ import { compareText } from '../collections';
 import { parseDate } from '../dates';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
+import { formatUnits, type Units } from '../units';
 
 type JsonObject = Readonly<Record<string, unknown>>;
 
@@ -115,6 +116,8 @@ function mechanismsOf(record: BookRecord): Mechanism[] {
   return found;
 }
 
+const numberText = (units: Units | undefined): string => (units === undefined ? '(unreadable)' : formatUnits(units));
+
 function checkMechanisms(record: BookRecord, report: Reporter): void {
   const securityIds = securityIdsOf(record);
   for (const { path, mechanism } of mechanismsOf(record)) {
@@ -125,7 +128,7 @@ function checkMechanisms(record: BookRecord, report: Reporter): void {
       report.add('conversion_ratio_invalid', {
         record,
         path: `${path}.${field}`,
-        message: `${record.subject} has a ${field} of ${String(ratio.numerator)}/${String(ratio.denominator)}`,
+        message: `${record.subject} has a ${field} of ${numberText(numerator)}/${numberText(denominator)}`,
         securityIds,
         details: { path, field },
       });

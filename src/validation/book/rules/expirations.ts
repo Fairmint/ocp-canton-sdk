@@ -98,7 +98,8 @@ function checkTerminationWindows(
     for (const window of windows) {
       if (`TERMINATION_${textOf(window, 'reason')}` !== status) continue;
       const unit = PERIOD_UNITS.find((candidate) => candidate === window.period_type);
-      const end = unit === undefined ? undefined : addPeriod(terminatedOn, Number(window.period), unit);
+      const { period } = window;
+      const end = unit === undefined || typeof period !== 'number' ? undefined : addPeriod(terminatedOn, period, unit);
       // An unreadable or endless window never closes. Several windows for one reason leave the longest.
       if (end === undefined) {
         closesOn = undefined;
