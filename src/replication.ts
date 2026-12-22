@@ -36,6 +36,11 @@ export {
   type CapTableCapacity,
   type CapTableChange,
 } from './functions/OpenCapTable/capTable/capacity';
+export {
+  planCapTableCreateBatches,
+  type PlanCreateBatchesOptions,
+  type PlannedCreateBatch,
+} from './functions/OpenCapTable/capTable/planCreateBatches';
 
 // ── Batch / registry constants (DAML-registry-derived, consumer-visible) ───
 

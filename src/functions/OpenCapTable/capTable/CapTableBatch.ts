@@ -249,6 +249,11 @@ export class CapTableBatch {
     return this.size === 0;
   }
 
+  /** The size of the queued operations as sent to the ledger, in bytes of JSON. Computed on each access. */
+  get estimatedBytes(): number {
+    return Buffer.byteLength(JSON.stringify(this.choiceArgument()));
+  }
+
   private choiceArgument(): { creates: OcfCreateData[]; edits: OcfEditData[]; deletes: OcfDeleteData[] } {
     return { creates: this.creates, edits: this.edits, deletes: this.deletes };
   }

@@ -3,25 +3,12 @@
  * too many aborts the whole batch, because the v34 contract refuses an edit that changes nothing.
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
 import { isDeepStrictEqual } from 'util';
-import { OcpError } from '../../src/errors';
 import { ENTITY_OBJECT_TYPE_MAP } from '../../src/functions/OpenCapTable/capTable/batchTypes';
-import type { OcfEntityType } from '../../src/functions/OpenCapTable/capTable/entityTypes';
-import { normalizeObjectType } from '../../src/utils/planSecurityAliases';
-import { readFromLedgerData, replicationEdits, writeToLedgerData } from '../utils/ledgerRoundTrip';
+import { loadFixtureRecords, tryWriteToLedgerData, type OcfRecord } from '../utils/fixtureRecords';
+import { readFromLedgerData, replicationEdits } from '../utils/ledgerRoundTrip';
 
-type OcfRecord = Record<string, unknown>;
 type LeafPath = ReadonlyArray<string | number>;
-
-const FIXTURES_DIR = path.join(__dirname, '../fixtures');
-const ENTITY_TYPE_BY_OBJECT_TYPE = new Map(
-  Object.entries(ENTITY_OBJECT_TYPE_MAP).map(([entityType, objectType]) => [
-    objectType as string,
-    entityType as OcfEntityType,
-  ])
-);
 
 /** Texts and decimals that a loose comparison confuses with one another, and dates. */
 const REPLACEMENTS = [
@@ -45,28 +32,6 @@ const REPLACEMENTS = [
   '   ',
 ];
 
-function fixtureFiles(directory: string): string[] {
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const file = path.join(directory, entry.name);
-    if (entry.isDirectory()) return fixtureFiles(file);
-    return entry.name.endsWith('.json') ? [file] : [];
-  });
-}
-
-function loadRecords(): Map<OcfEntityType, Array<[string, OcfRecord]>> {
-  const records = new Map<OcfEntityType, Array<[string, OcfRecord]>>();
-  for (const directory of ['production', 'synthetic']) {
-    for (const file of fixtureFiles(path.join(FIXTURES_DIR, directory))) {
-      const { _source, ...record } = JSON.parse(fs.readFileSync(file, 'utf-8')) as OcfRecord;
-      const entityType = ENTITY_TYPE_BY_OBJECT_TYPE.get(normalizeObjectType(record.object_type as string));
-      if (entityType === undefined) throw new Error(`No entity type for ${file}`);
-      if (tryWrite(entityType, record) === undefined) continue;
-      records.set(entityType, [...(records.get(entityType) ?? []), [path.relative(FIXTURES_DIR, file), record]]);
-    }
-  }
-  return records;
-}
-
 function stringLeaves(value: unknown, prefix: LeafPath = []): LeafPath[] {
   if (typeof value === 'string') return [prefix];
   if (Array.isArray(value)) return value.flatMap((item, index) => stringLeaves(item, [...prefix, index]));
@@ -83,20 +48,10 @@ function replaceAt(value: unknown, [head, ...rest]: LeafPath, replacement: strin
   return { ...record, [head]: replaceAt(record[head], rest, replacement) };
 }
 
-/** The ledger record for an object, or `undefined` when the SDK refuses to write it. */
-function tryWrite(entityType: OcfEntityType, source: OcfRecord): OcfRecord | undefined {
-  try {
-    return writeToLedgerData(entityType, source);
-  } catch (error) {
-    if (error instanceof OcpError) return undefined;
-    throw error;
-  }
-}
-
-const RECORDS = loadRecords();
+const RECORDS = loadFixtureRecords();
 
 test('the fixtures cover every entity type', () => {
-  expect([...RECORDS.keys()].sort()).toEqual([...ENTITY_TYPE_BY_OBJECT_TYPE.values()].sort());
+  expect([...RECORDS.keys()].sort()).toEqual(Object.keys(ENTITY_OBJECT_TYPE_MAP).sort());
 });
 
 test.each([...RECORDS])(
@@ -107,12 +62,12 @@ test.each([...RECORDS])(
     let compared = 0;
     let changed = 0;
 
-    for (const [name, original] of records) {
+    for (const { name, record: original } of records) {
       // The id is the identity the diff matches on, so a changed one is a create and a delete.
       for (const leaf of stringLeaves(original).filter(([field]) => field !== 'id' && field !== 'object_type')) {
         const written = REPLACEMENTS.flatMap((replacement) => {
           const source = replaceAt(original, leaf, replacement) as OcfRecord;
-          const ledgerData = tryWrite(entityType, source);
+          const ledgerData = tryWriteToLedgerData(entityType, source);
           if (ledgerData === undefined) return [];
           return [{ replacement, source, ledgerData, readBack: readFromLedgerData(entityType, ledgerData) }];
         });
