@@ -31,7 +31,7 @@ import {
 } from './bookFixtures';
 
 /** The day `days` after 1 January 2020. */
-function day(days: number): string {
+export function day(days: number): string {
   return new Date(Date.UTC(2020, 0, 1) + days * 86_400_000).toISOString().slice(0, 10);
 }
 

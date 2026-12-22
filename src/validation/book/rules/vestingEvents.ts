@@ -1,7 +1,7 @@
 import type { Book } from '../book';
-import { compareText } from '../collections';
+import { compareText, take } from '../collections';
 import { objectsOf, textOf } from '../records';
-import type { Reporter } from '../report';
+import { MAX_KNOWN_IDS, type Reporter } from '../report';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import type { VestingGraph } from '../vestingGraph';
 
@@ -64,7 +64,7 @@ function checkRecords(
         record,
         message: `${record.subject} names the condition ${conditionId}, which the vesting terms of ${securityId} do not have`,
         securityIds,
-        details: { conditionId, known: [...graph.nodes.keys()] },
+        details: { conditionId, known: take(graph.nodes.keys(), MAX_KNOWN_IDS) },
       });
       continue;
     }

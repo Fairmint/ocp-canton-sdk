@@ -9,7 +9,7 @@ import {
   hasVesting,
   roundingTolerance,
   statedVestings,
-  vestedAtMost,
+  VestedShares,
   type StatedVestings,
 } from '../vesting';
 
@@ -165,7 +165,7 @@ function checkAccelerations(
 function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVestings, report: Reporter): void {
   const { family, issuance, steps, splits, securityId } = security;
   if (family !== 'equity_compensation' || issuance.data.early_exercisable === true || splits.hasUnreadable) return;
-  const accelerations = accelerationsOf(security);
+  const vestedShares = new VestedShares(security, vestings);
   let taken = 0n;
   let day = '';
   for (const step of steps) {
@@ -175,7 +175,7 @@ function checkUnvestedExercises(security: SecurityTimeline, vestings: StatedVest
     if (units <= 0n) continue;
     taken = splits.scaleBetween(taken, day, step.date) + units;
     day = step.date;
-    const scaled = vestedAtMost(security, vestings, accelerations, day);
+    const scaled = vestedShares.atMost(day);
     const unscaled = vestings.through(day);
     const vested = scaled > unscaled ? scaled : unscaled;
     if (taken <= vested + (hasFraction(taken) || hasFraction(vested) ? ONE : 0n)) continue;

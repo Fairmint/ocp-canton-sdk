@@ -197,23 +197,23 @@ function dependencies(nodes: ReadonlyMap<string, VestingNode>): Map<string, stri
 }
 
 function reachability(nodes: ReadonlyMap<string, VestingNode>): VestingGraph['leadsTo'] {
-  const known = new Map<string, Set<string>>();
+  const searches = new Map<string, { reached: Set<string>; pending: string[] }>();
   return (from, to) => {
     if (nodes.get(from)?.next.includes(to) === true) return true;
-    let reached = known.get(from);
-    if (reached === undefined) {
-      reached = new Set();
-      known.set(from, reached);
-      const pending = [from];
-      for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-        for (const other of nodes.get(id)?.next ?? []) {
-          if (reached.has(other)) continue;
-          reached.add(other);
-          pending.push(other);
-        }
+    const search = searches.get(from) ?? { reached: new Set(), pending: [from] };
+    searches.set(from, search);
+    const { reached, pending } = search;
+    // Goes on where the last question about `from` stopped, and no further than this one needs.
+    while (!reached.has(to)) {
+      const id = pending.pop();
+      if (id === undefined) return false;
+      for (const other of nodes.get(id)?.next ?? []) {
+        if (reached.has(other)) continue;
+        reached.add(other);
+        pending.push(other);
       }
     }
-    return reached.has(to);
+    return true;
   };
 }
 

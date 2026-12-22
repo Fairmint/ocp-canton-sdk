@@ -1,13 +1,16 @@
 import type { Book } from '../book';
+import { countPrefix } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, textOf, unitsOf } from '../records';
 import type { Reporter } from '../report';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
 import { formatUnits, ONE, scaleUnits, sum, type Units } from '../units';
-import { accelerationsOf, hasVesting, roundingTolerance, statedVestings, vestedAtMost } from '../vesting';
+import { hasVesting, roundingTolerance, statedVestings, VestedShares } from '../vesting';
 
 /** What a balance or result takes over from its source: the holder, the class, the terms and the vesting. */
 export function checkSuccessorTerms(book: Book, report: Reporter): void {
+  // Thousands of events can have one source, so what they all need of it is worked out once.
+  const terms = new Map<SecurityTimeline, SourceTerms>();
   for (const event of book.events) {
     if (event.action === 'consolidation') {
       checkConsolidation(event, book, report);
@@ -16,14 +19,31 @@ export function checkSuccessorTerms(book: Book, report: Reporter): void {
     const [effect] = book.effectsOf(event);
     if (effect === undefined) continue;
     const { security, step } = effect;
+    const source = terms.get(security) ?? sourceTerms(security);
+    terms.set(security, source);
     const balance = successorOf(event.balanceId, security, book);
     if (balance !== undefined) {
       checkBalance(event, security, balance, report);
-      checkBalanceTerms(event, security, balance, step.date, report);
+      checkBalanceTerms(event, security, balance, source, step.date, report);
     }
     if (event.action === 'transfer') checkTransfer(event, security, book, report);
-    checkVestingLost(event, security, step, book, report);
+    checkVestingLost(event, security, source, step, book, report);
   }
+}
+
+interface SourceTerms {
+  /** In date order. */
+  readonly repricings: readonly SecurityStep[];
+  /** `undefined` when no readable vestings tell. */
+  readonly vested: VestedShares | undefined;
+}
+
+function sourceTerms(source: SecurityTimeline): SourceTerms {
+  const vestings = statedVestings(source.issuance);
+  return {
+    repricings: source.steps.filter(({ event }) => event.action === 'repricing'),
+    vested: vestings?.isReadable === true ? new VestedShares(source, vestings) : undefined,
+  };
 }
 
 /** A successor of the same instrument. Another instrument is reported as a wrong reference. */
@@ -69,13 +89,18 @@ function checkBalanceTerms(
   { record }: BookEvent,
   source: SecurityTimeline,
   balance: SecurityTimeline,
+  { repricings }: SourceTerms,
   date: string,
   report: Reporter
 ): void {
   const [from, to] = [source.issuance.data, balance.issuance.data];
   const securityIds = [source.securityId, balance.securityId];
   const fields: string[] = CARRIED_FIELDS.filter((field) => differs(textOf(from, field), textOf(to, field)));
-  fields.push(...PRICE_FIELDS.filter((field) => !keepsPrice(field, source, balance, date)));
+  fields.push(
+    ...PRICE_FIELDS.filter(
+      (field) => !keepsPrice(field, source, balance, field === 'exercise_price' ? repricings : [], date)
+    )
+  );
   if (fields.length > 0) {
     report.add('balance_terms_differ', {
       record,
@@ -102,6 +127,7 @@ function keepsPrice(
   field: (typeof PRICE_FIELDS)[number],
   source: SecurityTimeline,
   balance: SecurityTimeline,
+  repricings: readonly SecurityStep[],
   date: string
 ): boolean {
   const [issued, carried] = [source, balance].map(({ issuance }) => objectOf(issuance.data, field));
@@ -109,14 +135,14 @@ function keepsPrice(
   // Another currency is a finding of its own.
   if (issued === undefined || actual === undefined || issued.currency !== carried?.currency) return true;
 
-  let prices = [{ units: unitsOf(issued, 'amount'), since: source.issuedOn }];
-  for (const { event, date: repricedOn } of field === 'exercise_price' ? source.steps : []) {
-    if (event.action !== 'repricing' || repricedOn > date) continue;
+  // The last price before the day, and all of the day itself, because OCF does not order the events of one day.
+  const earlier = countPrefix(repricings, (step) => step.date < date);
+  const through = countPrefix(repricings, (step) => step.date <= date);
+  const prices = earlier > 0 ? [] : [{ units: unitsOf(issued, 'amount'), since: source.issuedOn }];
+  for (const { event, date: since } of repricings.slice(Math.max(0, earlier - 1), through)) {
     const repriced = objectOf(event.record.data, 'new_exercise_price');
     if (repriced === undefined || repriced.currency !== issued.currency) return true;
-    const price = { units: unitsOf(repriced, 'amount'), since: repricedOn };
-    // OCF does not order the events of one day.
-    prices = repricedOn === date ? [...prices, price] : [price];
+    prices.push({ units: unitsOf(repriced, 'amount'), since });
   }
   return prices.some(({ units, since }) => {
     if (units === undefined || units === actual) return true;
@@ -186,6 +212,7 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
 function checkVestingLost(
   event: BookEvent,
   source: SecurityTimeline,
+  { vested: vestedShares }: SourceTerms,
   step: SecurityStep,
   book: Book,
   report: Reporter
@@ -194,15 +221,14 @@ function checkVestingLost(
   if (action !== 'transfer' && action !== 'cancellation' && action !== 'repurchase' && action !== 'reissuance') return;
   // The certificates that carry out a split are in other units than their source.
   if (step.endedBy !== undefined || textOf(record.data, 'split_transaction_id') !== undefined) return;
-  const vestings = statedVestings(source.issuance);
-  if (vestings?.isReadable !== true) return;
+  if (vestedShares === undefined) return;
 
   const unvesting = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds]
     .flatMap((id) => successorOf(id, source, book) ?? [])
     .filter(({ issuance, issued }) => !hasVesting(issuance) && issued !== undefined);
   if (unvesting.length === 0) return;
   const held = sum(unvesting.map(({ issued }) => issued?.units ?? 0n));
-  const vested = vestedAtMost(source, vestings, accelerationsOf(source), step.date);
+  const vested = vestedShares.atMost(step.date);
   if (held <= vested + roundingTolerance(source, held, vested)) return;
   report.add('successor_vesting_lost', {
     record,

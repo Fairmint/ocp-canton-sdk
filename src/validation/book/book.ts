@@ -54,6 +54,8 @@ export interface Book {
    * consolidations, exercises and releases. A conversion makes other shares, so it starts a new lineage.
    */
   readonly lineageOf: (securityId: string) => string;
+  /** The triggers a warrant or convertible was issued with, by `trigger_id`. The first of several with one id counts. */
+  readonly triggersOf: (security: SecurityTimeline) => ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /** The graph of a VestingTerms object, or `undefined` when the book has none with this id. */
   readonly vestingGraphOf: (termsId: string | undefined) => VestingGraph | undefined;
 }
@@ -119,12 +121,13 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     return others;
   };
 
+  const planUnits = new Map<BookRecord, UnitsClass>();
   const securities = new Map<string, SecurityTimeline>();
   for (const [securityId, issuancesOfId] of issuances) {
     const [issuance] = issuancesOfId;
     const family = issuance === undefined ? undefined : ISSUANCE_FAMILIES.get(issuance.type);
     if (issuance === undefined || family === undefined) continue;
-    const units = unitsClass(issuance, family, { find, splitsOf, anySplits: splits.size > 0 });
+    const units = unitsClass(issuance, family, { find, splitsOf, anySplits: splits.size > 0 }, planUnits);
     securities.set(
       securityId,
       buildTimeline({
@@ -155,6 +158,19 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     }
   }
 
+  const triggers = new Map<SecurityTimeline, Map<string, Readonly<Record<string, unknown>>>>();
+  const triggersOf: Book['triggersOf'] = (security) => {
+    const known = triggers.get(security);
+    if (known !== undefined) return known;
+    const named = new Map<string, Readonly<Record<string, unknown>>>();
+    for (const trigger of statedTriggers(security.issuance)) {
+      const id = textOf(trigger, 'trigger_id');
+      if (id !== undefined && !named.has(id)) named.set(id, trigger);
+    }
+    triggers.set(security, named);
+    return named;
+  };
+
   const vestingGraphs = new Map<BookRecord, VestingGraph>();
   const vestingGraphOf = (termsId: string | undefined): VestingGraph | undefined => {
     const terms = termsId === undefined ? undefined : find('VESTING_TERMS', termsId);
@@ -182,8 +198,14 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     claims,
     splitsOf,
     lineageOf: (securityId) => lineages.find(securityId),
+    triggersOf,
     vestingGraphOf,
   };
+}
+
+/** The triggers of a warrant or convertible issuance, in input order. */
+export function statedTriggers({ data }: BookRecord): Array<Readonly<Record<string, unknown>>> {
+  return [...objectsOf(data, 'exercise_triggers'), ...objectsOf(data, 'conversion_triggers')];
 }
 
 function indexClaims(events: readonly BookEvent[]): Map<string, SuccessorClaim[]> {
@@ -212,11 +234,14 @@ interface UnitsClass {
   readonly uncertainty: string | undefined;
 }
 
+type UnitsContext = Pick<Book, 'find' | 'splitsOf'> & { readonly anySplits: boolean };
+
 /** The stock class whose splits scale a security, and why its quantity may not be certain. */
 function unitsClass(
   issuance: BookRecord,
   family: SecurityFamily,
-  context: Pick<Book, 'find' | 'splitsOf'> & { anySplits: boolean }
+  context: UnitsContext,
+  planUnits: Map<BookRecord, UnitsClass>
 ): UnitsClass {
   const { data } = issuance;
   if (family === 'convertible') {
@@ -225,34 +250,43 @@ function unitsClass(
       uncertainty: mayAccrueInterest(issuance) ? 'the convertible may have accrued interest' : undefined,
     };
   }
-
-  let candidates: readonly string[];
   if (family === 'warrant') {
-    candidates = objectsOf(data, 'exercise_triggers').flatMap(
-      (trigger) => textOf(objectOf(trigger, 'conversion_right') ?? {}, 'converts_to_stock_class_id') ?? []
+    const units = unitsOfClasses(
+      objectsOf(data, 'exercise_triggers').flatMap(
+        (trigger) => textOf(objectOf(trigger, 'conversion_right') ?? {}, 'converts_to_stock_class_id') ?? []
+      ),
+      context
     );
-  } else {
-    const classId = textOf(data, 'stock_class_id');
-    const plan = context.find('STOCK_PLAN', textOf(data, 'stock_plan_id') ?? '');
-    candidates = classId !== undefined ? [classId] : plan === undefined ? [] : textsOf(plan.data, 'stock_class_ids');
+    return textOf(data, 'quantity_source') === 'INSTRUMENT_FIXED'
+      ? units
+      : { ...units, uncertainty: 'the instrument does not fix the warrant quantity' };
   }
 
+  const classId = textOf(data, 'stock_class_id');
+  const plan = classId === undefined ? context.find('STOCK_PLAN', textOf(data, 'stock_plan_id') ?? '') : undefined;
+  if (plan === undefined) return unitsOfClasses(classId === undefined ? [] : [classId], context);
+  // A plan can have many classes and many grants, so its classes are read once.
+  const units = planUnits.get(plan) ?? unitsOfClasses(textsOf(plan.data, 'stock_class_ids'), context);
+  planUnits.set(plan, units);
+  return units;
+}
+
+function unitsOfClasses(candidates: readonly string[], { splitsOf, anySplits }: UnitsContext): UnitsClass {
   const distinct = new Set(candidates);
   const [first] = distinct;
   const classId = distinct.size === 1 ? first : undefined;
+  if (classId !== undefined) {
+    return {
+      classId,
+      uncertainty: splitsOf(classId).hasUnreadable ? 'a split of the class cannot be read' : undefined,
+    };
+  }
   const mayHaveSplit =
     distinct.size === 0
-      ? context.anySplits
-      : [...distinct].some((id) => context.splitsOf(id).splits.length > 0 || context.splitsOf(id).hasUnreadable);
-
-  if (family === 'warrant' && textOf(data, 'quantity_source') !== 'INSTRUMENT_FIXED') {
-    return { classId, uncertainty: 'the instrument does not fix the warrant quantity' };
-  }
-  if (classId === undefined && mayHaveSplit) {
-    return { classId, uncertainty: 'the stock class is not known, so neither are its splits' };
-  }
+      ? anySplits
+      : [...distinct].some((id) => splitsOf(id).splits.length > 0 || splitsOf(id).hasUnreadable);
   return {
     classId,
-    uncertainty: context.splitsOf(classId).hasUnreadable ? 'a split of the class cannot be read' : undefined,
+    uncertainty: mayHaveSplit ? 'the stock class is not known, so neither are its splits' : undefined,
   };
 }

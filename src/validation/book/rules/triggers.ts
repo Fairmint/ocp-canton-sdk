@@ -1,4 +1,4 @@
-import type { Book } from '../book';
+import { statedTriggers, type Book } from '../book';
 import { compareText } from '../collections';
 import { parseDate } from '../dates';
 import { isJsonObject, objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
@@ -25,17 +25,10 @@ export function checkTriggers(book: Book, report: Reporter): void {
   }
   for (const { record, sourceIds } of book.events) {
     const triggerId = textOf(record.data, 'trigger_id');
-    const issuance = triggerId === undefined ? undefined : book.securities.get(sourceIds[0] ?? '')?.issuance;
-    const trigger =
-      issuance === undefined
-        ? undefined
-        : triggersOf(issuance).find((candidate) => textOf(candidate, 'trigger_id') === triggerId);
+    const security = triggerId === undefined ? undefined : book.securities.get(sourceIds[0] ?? '');
+    const trigger = security === undefined ? undefined : book.triggersOf(security).get(triggerId ?? '');
     if (trigger !== undefined && record.date !== undefined) checkTriggerDate(record, record.date, trigger, report);
   }
-}
-
-function triggersOf({ data }: BookRecord): JsonObject[] {
-  return [...objectsOf(data, 'exercise_triggers'), ...objectsOf(data, 'conversion_triggers')];
 }
 
 const securityIdsOf = ({ data }: BookRecord): string[] => {
@@ -46,7 +39,7 @@ const securityIdsOf = ({ data }: BookRecord): string[] => {
 function checkTriggerList(record: BookRecord, report: Reporter): void {
   const seen = new Set<string>();
   const repeated = new Set<string>();
-  for (const trigger of triggersOf(record)) {
+  for (const trigger of statedTriggers(record)) {
     const id = textOf(trigger, 'trigger_id');
     if (id !== undefined) {
       if (seen.has(id)) repeated.add(id);

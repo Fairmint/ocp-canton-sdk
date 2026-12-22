@@ -1,5 +1,5 @@
 import type { Book } from '../book';
-import { compareText, groupBy } from '../collections';
+import { compareText, countPrefix, groupBy } from '../collections';
 import { addPeriod, parseDate } from '../dates';
 import { objectsOf, textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
@@ -88,7 +88,7 @@ function checkTerminationWindows(
     const { date } = record;
     if (date === undefined) continue;
     // The status in force: a holder who came back has no window running.
-    const change = changes.filter((candidate) => (candidate.date ?? '') <= date).pop();
+    const change = changes[countPrefix(changes, (candidate) => (candidate.date ?? '') <= date) - 1];
     const status = textOf(change?.data ?? {}, 'new_status');
     if (change?.date === undefined || status === undefined) continue;
     const terminatedOn = change.date;

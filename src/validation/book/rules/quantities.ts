@@ -338,7 +338,8 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
   }
   if (
     results.some(
-      ({ issuance, family }) => family === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED'
+      ({ issuance, family: kind }) =>
+        kind === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED'
     )
   ) {
     uncertainty = 'the instrument does not fix the warrant quantity';
@@ -443,7 +444,7 @@ function compareMixedUnits(
   }
   if (sums !== undefined) {
     const fits = [...sums].some((units) =>
-      toResult(certain + units).some((total) => equalWithin(total, actual, tolerance))
+      toResult(certain + units).some((held) => equalWithin(held, actual, tolerance))
     );
     return fits ? 'fits' : 'differs';
   }

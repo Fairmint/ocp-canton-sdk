@@ -1,3 +1,4 @@
+import { countPrefix } from './collections';
 import { objectOf, textOf, unitsOf, type BookRecord } from './records';
 import { ONE, scaleUnits, type Units } from './units';
 
@@ -27,25 +28,12 @@ export class ClassSplits {
 
   /** How many splits are dated before the date. */
   countBefore(date: string): number {
-    return this.count((split) => split.date < date);
+    return countPrefix(this.splits, (split) => split.date < date);
   }
 
   /** How many splits are dated on or before the date. */
   countThrough(date: string): number {
-    return this.count((split) => split.date <= date);
-  }
-
-  // The splits are in date order, so those that match are a prefix.
-  private count(matches: (split: ClassSplit) => boolean): number {
-    let low = 0;
-    let high = this.splits.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      const split = this.splits[middle];
-      if (split !== undefined && matches(split)) low = middle + 1;
-      else high = middle;
-    }
-    return low;
+    return countPrefix(this.splits, (split) => split.date <= date);
   }
 
   without(record: BookRecord): ClassSplits {

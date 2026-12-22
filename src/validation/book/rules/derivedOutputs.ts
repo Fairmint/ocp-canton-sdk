@@ -1,5 +1,5 @@
 import type { Book } from '../book';
-import { compareText, DisjointSets, groupBy, pushTo } from '../collections';
+import { compareText, countPrefix, DisjointSets, pushTo } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
@@ -17,9 +17,7 @@ export function checkDerivedOutputs(book: Book, report: Reporter): void {
         (action === 'exercise' && families.includes('equity_compensation')))
   );
   for (const event of outputs) checkOutputTerms(event, book, report);
-  const adjustments = groupBy(book.ofType('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT'), ({ data }) =>
-    textOf(data, 'stock_class_id')
-  );
+  const adjustments = readAdjustments(book);
   const origins = new GrantOrigins(book);
   for (const group of settledTogether(outputs, book)) {
     if (group.every(({ action }) => action !== 'conversion')) checkDelivered(group, origins, book, report);
@@ -276,7 +274,7 @@ function ratioOf(mechanism: Readonly<Record<string, unknown>> | undefined): Frac
 
 function checkConverted(
   group: readonly BookEvent[],
-  adjustments: ReadonlyMap<string, readonly BookRecord[]>,
+  adjustments: ReadonlyMap<string, readonly DatedRatio[]>,
   book: Book,
   report: Reporter
 ): void {
@@ -312,6 +310,26 @@ function checkConverted(
   });
 }
 
+interface DatedRatio {
+  readonly ratio: Fraction;
+  readonly since: string;
+}
+
+/** The adjusted conversion ratios of each class, in date order. */
+function readAdjustments(book: Book): Map<string, DatedRatio[]> {
+  const adjustments = new Map<string, DatedRatio[]>();
+  for (const { data, date } of book.ofType('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT')) {
+    const [classId, ratio] = [
+      textOf(data, 'stock_class_id'),
+      ratioOf(objectOf(data, 'new_ratio_conversion_mechanism')),
+    ];
+    if (classId !== undefined && ratio !== undefined && date !== undefined)
+      pushTo(adjustments, classId, { ratio, since: date });
+  }
+  for (const ratios of adjustments.values()) ratios.sort((a, b) => compareText(a.since, b.since));
+  return adjustments;
+}
+
 /**
  * The ratios that may be in force on a date, the likeliest first: the right's own or the latest adjusted one, scaled by
  * the splits of either class since then, or not scaled where an adjustment is still to be recorded.
@@ -319,23 +337,21 @@ function checkConverted(
 function ratiosInForce(
   right: { targetId: string; ratio: Fraction },
   classId: string,
-  records: readonly BookRecord[],
+  adjustments: readonly DatedRatio[],
   date: string,
   book: Book
 ): Fraction[] {
-  const adjustments = records.flatMap((record) => {
-    const ratio = ratioOf(objectOf(record.data, 'new_ratio_conversion_mechanism'));
-    return ratio === undefined || record.date === undefined || record.date > date
-      ? []
-      : [{ ratio, since: record.date }];
-  });
-  adjustments.sort((a, b) => compareText(a.since, b.since));
-  const bases = [{ ratio: right.ratio, since: '' }, ...adjustments];
-  const earlier = bases.filter(({ since }) => since < date).slice(-1);
-  const sameDay = bases.filter(({ since }) => since === date).reverse();
+  const before = countPrefix(adjustments, ({ since }) => since < date);
+  const earlier = adjustments[before - 1] ?? { ratio: right.ratio, since: '' };
+  const sameDay = adjustments
+    .slice(
+      before,
+      countPrefix(adjustments, ({ since }) => since <= date)
+    )
+    .reverse();
 
   const [source, target] = [book.splitsOf(classId), book.splitsOf(right.targetId)];
-  return [...sameDay, ...earlier].flatMap(({ ratio, since }) => {
+  return [...sameDay, earlier].flatMap(({ ratio, since }) => {
     const factors = (splits: typeof source): Fraction[] => [
       splits.factor(splits.countThrough(since), splits.countThrough(date)),
       splits.factor(splits.countThrough(since), Math.max(splits.countThrough(since), splits.countBefore(date))),

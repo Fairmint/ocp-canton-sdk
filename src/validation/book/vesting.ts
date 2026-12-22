@@ -1,4 +1,4 @@
-import { compareText } from './collections';
+import { compareText, countPrefix } from './collections';
 import { parseDate } from './dates';
 import { objectsOf, textOf, unitsOf, type BookRecord } from './records';
 import { hasFraction } from './splits';
@@ -37,14 +37,7 @@ export class StatedVestings {
   }
 
   private sumWhile(matches: (date: string) => boolean): Units {
-    let low = 0;
-    let high = this.dates.length;
-    while (low < high) {
-      const middle = (low + high) >> 1;
-      if (matches(this.dates[middle] ?? '')) low = middle + 1;
-      else high = middle;
-    }
-    return this.totals[low] ?? 0n;
+    return this.totals[countPrefix(this.dates, matches)] ?? 0n;
   }
 }
 
@@ -64,21 +57,38 @@ export function hasVesting({ data }: BookRecord): boolean {
   return textOf(data, 'vesting_terms_id') !== undefined || objectsOf(data, 'vestings').length > 0;
 }
 
-/**
- * The most that can have vested by the end of a day, in that day's units. Accelerated shares count on top of the
- * tranches, although some sources write the tranches as they stand after the acceleration.
- */
-export function vestedAtMost(
-  { splits, issuedOn }: SecurityTimeline,
-  vestings: StatedVestings,
-  accelerations: readonly SecurityStep[],
-  date: string
-): Units {
-  let vested = splits.scaleBetween(vestings.through(date), issuedOn, date);
-  for (const step of accelerations) {
-    if (step.date <= date) vested += splits.scaleBetween(step.event.quantity?.units ?? 0n, step.date, date);
+/** What can have vested of a security over time, by its explicit vestings and its accelerations. */
+export class VestedShares {
+  private readonly accelerations: readonly SecurityStep[];
+  /** What the first `n` accelerations add up to, in the units of the last of them. */
+  private readonly accelerated: Units[] = [0n];
+
+  constructor(
+    private readonly security: SecurityTimeline,
+    private readonly vestings: StatedVestings
+  ) {
+    this.accelerations = accelerationsOf(security);
+    let [total, day] = [0n, ''];
+    for (const { date, event } of this.accelerations) {
+      total = security.splits.scaleBetween(total, day, date) + (event.quantity?.units ?? 0n);
+      day = date;
+      this.accelerated.push(total);
+    }
   }
-  return vested;
+
+  /**
+   * The most that can have vested by the end of a day, in that day's units. Accelerated shares count on top of the
+   * tranches, although some sources write the tranches as they stand after the acceleration.
+   */
+  atMost(date: string): Units {
+    const { splits, issuedOn } = this.security;
+    const count = countPrefix(this.accelerations, (step) => step.date <= date);
+    const last = this.accelerations[count - 1]?.date ?? date;
+    return (
+      splits.scaleBetween(this.vestings.through(date), issuedOn, date) +
+      splits.scaleBetween(this.accelerated[count] ?? 0n, last, date)
+    );
+  }
 }
 
 /** The accelerations of a security while it was in use, in date order. */

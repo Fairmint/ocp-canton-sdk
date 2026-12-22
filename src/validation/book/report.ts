@@ -21,6 +21,9 @@ export interface Finding {
   readonly details?: Readonly<Record<string, unknown>>;
 }
 
+/** How many ids a finding lists that a wrong one could have been meant to be. */
+export const MAX_KNOWN_IDS = 20;
+
 const MAX_NAMES_IN_MESSAGE = 5;
 
 /** Names a list in a message without letting a long one flood it. The finding's ids are always complete. */

@@ -1,18 +1,20 @@
 import type { Book } from '../book';
+import { take } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type SecurityFamily } from '../events';
-import { objectsOf, textOf, textsOf, type BookRecord } from '../records';
-import { nameSome, type Reporter } from '../report';
-import { takesEverything } from '../timeline';
+import { textOf, textsOf } from '../records';
+import { MAX_KNOWN_IDS, nameSome, type Reporter } from '../report';
+import { takesEverything, type SecurityTimeline } from '../timeline';
 import { MissingTargets } from './missingTargets';
 
 /** References by `security_id`, and what hangs on them: the split of a reissuance and the trigger of a conversion. */
 export function checkSecurityReferences(book: Book, report: Reporter): void {
   const missing = new MissingTargets(book, report);
+  const inherited = new InheritedTriggers(book);
   for (const event of book.events) {
     checkSecurities(event, book, report, missing);
     checkResultList(event, book, report);
     if (event.action === 'reissuance') checkSplit(event, book, report, missing);
-    checkTrigger(event, book, report);
+    checkTrigger(event, book, report, inherited);
   }
   missing.flush();
 }
@@ -131,26 +133,42 @@ function checkSplit({ record, sourceIds }: BookEvent, book: Book, report: Report
   });
 }
 
-/** The triggers a warrant or convertible was issued with. */
-function triggerIds({ data }: BookRecord): string[] {
-  return [...objectsOf(data, 'exercise_triggers'), ...objectsOf(data, 'conversion_triggers')].flatMap(
-    (trigger) => textOf(trigger, 'trigger_id') ?? []
-  );
+/** For a security, which of those it was made of had a trigger. */
+class InheritedTriggers {
+  private readonly holders = new Map<SecurityTimeline, Map<string, string>>();
+
+  constructor(private readonly book: Book) {}
+
+  holderOf(security: SecurityTimeline, triggerId: string): string | undefined {
+    let holders = this.holders.get(security);
+    if (holders === undefined) {
+      holders = new Map();
+      this.holders.set(security, holders);
+      for (const { event } of this.book.claims.get(security.securityId) ?? []) {
+        for (const id of event.sourceIds) {
+          const source = this.book.securities.get(id);
+          if (source === undefined) continue;
+          for (const trigger of this.book.triggersOf(source).keys())
+            if (!holders.has(trigger)) holders.set(trigger, id);
+        }
+      }
+    }
+    return holders.get(triggerId);
+  }
 }
 
-function checkTrigger(event: BookEvent, book: Book, report: Reporter): void {
+function checkTrigger(event: BookEvent, book: Book, report: Reporter, inherited: InheritedTriggers): void {
   const { record, families, sourceIds } = event;
   const triggerId = textOf(record.data, 'trigger_id');
   const [sourceId] = sourceIds;
   const security = sourceId === undefined ? undefined : book.securities.get(sourceId);
   if (triggerId === undefined || security === undefined || !families.includes(security.family)) return;
-  const known = triggerIds(security.issuance);
-  if (known.includes(triggerId)) return;
+  const triggers = book.triggersOf(security);
+  if (triggers.has(triggerId)) return;
 
   // A transferred security has its own triggers, and events are easily left pointing at those of the old one.
-  const predecessor = (book.claims.get(security.securityId) ?? [])
-    .flatMap(({ event: { sourceIds: ids } }) => ids)
-    .find((id) => triggerIds(book.securities.get(id)?.issuance ?? security.issuance).includes(triggerId));
+  const predecessor = inherited.holderOf(security, triggerId);
+  const known = take(triggers.keys(), MAX_KNOWN_IDS);
   report.add('unknown_trigger', {
     record,
     message: `${record.subject} names the trigger ${triggerId}, which ${security.issuance.subject} does not have${

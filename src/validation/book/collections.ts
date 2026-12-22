@@ -21,6 +21,29 @@ export function groupBy<T>(values: Iterable<T>, keyOf: (value: T) => string | un
   return groups;
 }
 
+/** The first values, without reading the rest. */
+export function take<T>(values: Iterable<T>, count: number): T[] {
+  const taken: T[] = [];
+  for (const value of values) {
+    if (taken.length === count) break;
+    taken.push(value);
+  }
+  return taken;
+}
+
+/** How many values at the start of a list match, when no value after the first other one does. */
+export function countPrefix<T>(values: readonly T[], matches: (value: T) => boolean): number {
+  let low = 0;
+  let high = values.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const value = values[middle];
+    if (value !== undefined && matches(value)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /** Sets that only ever merge. Every value starts in a set of its own. */
 export class DisjointSets<T> {
   private readonly parents = new Map<T, T>();
