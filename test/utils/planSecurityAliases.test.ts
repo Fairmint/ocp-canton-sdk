@@ -526,10 +526,22 @@ describe('PlanSecurity alias utilities', () => {
         id: 'sp-1',
         plan_name: 'Stock Option Plan',
         initial_shares_reserved: '1000000',
-        stock_class_id: '   ',
+        stock_class_id: '',
       };
 
       expect(() => normalizeOcfData(input)).toThrow('Invalid stock plan stock_class_id: empty string');
+    });
+
+    it.each([' class-1 ', '   '])('keeps the spaces of the deprecated stock plan stock_class_id %p', (stockClassId) => {
+      const input = {
+        object_type: 'STOCK_PLAN',
+        id: 'sp-1',
+        plan_name: 'Stock Option Plan',
+        initial_shares_reserved: '1000000',
+        stock_class_id: stockClassId,
+      };
+
+      expect(normalizeOcfData(input)).toMatchObject({ stock_class_ids: [stockClassId] });
     });
 
     it('canonicalizes deprecated option_grant_type to compensation_type', async () => {

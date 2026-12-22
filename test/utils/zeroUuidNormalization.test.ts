@@ -6,6 +6,7 @@ describe('normalizeZeroUuidReferences', () => {
     ['TX_EQUITY_COMPENSATION_ISSUANCE', ['stock_plan_id', 'vesting_terms_id']],
     ['TX_PLAN_SECURITY_ISSUANCE', ['stock_plan_id', 'vesting_terms_id']],
     ['TX_WARRANT_ISSUANCE', ['vesting_terms_id']],
+    ['TX_STOCK_REISSUANCE', ['split_transaction_id']],
     ['TX_STOCK_TRANSFER', ['balance_security_id']],
   ])('clears the optional references of %s', (objectType, fields) => {
     const placeholders = Object.fromEntries(fields.map((field) => [field, ZERO_UUID]));

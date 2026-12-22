@@ -445,12 +445,10 @@ function normalizeStockPlanClassIds(data: Record<string, unknown>): Record<strin
     throw new Error(`Invalid stock plan stock_class_id: expected string, got ${typeof data.stock_class_id}`);
   }
   if (typeof data.stock_class_id !== 'string') return data;
-  const legacyClassId = data.stock_class_id.trim();
-  if (legacyClassId.length === 0) {
-    throw new Error('Invalid stock plan stock_class_id: empty string');
-  }
+  if (data.stock_class_id === '') throw new Error('Invalid stock plan stock_class_id: empty string');
 
-  const { stock_class_id: _, ...rest } = data;
+  // An id is written as it is given, spaces included: a trimmed one would name another class.
+  const { stock_class_id: legacyClassId, ...rest } = data;
   return {
     ...rest,
     stock_class_ids: [legacyClassId],
