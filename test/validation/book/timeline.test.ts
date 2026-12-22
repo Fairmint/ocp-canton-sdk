@@ -231,6 +231,14 @@ describe('splits', () => {
     expect(findings(history)).toEqual(['split_without_authorized_adjustment?']);
     expect(findings(history, { splitAuthorizationWindowDays: 365 })).toEqual([]);
     expect(findings(history, { splitAuthorizationWindowDays: 364 })).toEqual(['split_without_authorized_adjustment?']);
+
+    const sameDay = [stockSplit('split', '2', '1'), authorize('a', '20000000')];
+    expect(findings(sameDay, { splitAuthorizationWindowDays: 0 })).toEqual([]);
+  });
+
+  it('need no authorization in part of a book, which may lack it', () => {
+    expect(findings([stockSplit('split', '2', '1')], { scope: 'partial' })).toEqual([]);
+    expect(findings([stockSplit('split', '2', '1')])).toEqual(['split_without_authorized_adjustment?']);
   });
 });
 

@@ -42,6 +42,8 @@ export function checkSplits(book: Book, report: Reporter, options: ValidateOcfBo
   }
 
   checkSmallLots(book, report);
+  // The adjustment may be outside a part of a book.
+  if (!book.full) return;
   checkAuthorizations(book, report, options.splitAuthorizationWindowDays ?? DEFAULT_AUTHORIZATION_WINDOW_DAYS);
 }
 
