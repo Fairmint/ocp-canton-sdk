@@ -992,6 +992,71 @@ describe('buildUpdateCapTableCommand', () => {
     );
   });
 
+  const stakeholder = (id: string, comments?: string[]): OcfStakeholder => ({
+    object_type: 'STAKEHOLDER',
+    id,
+    name: { legal_name: 'John Doe' },
+    stakeholder_type: 'INDIVIDUAL',
+    ...(comments ? { comments } : {}),
+  });
+
+  it('accepts a batch whose operations together exceed the budget of one JSON walk', () => {
+    const comments = Array.from({ length: 65_000 }, (_, index) => `Comment ${index}`);
+    const creates = Array.from({ length: 4 }, (_, index) => ({
+      type: 'stakeholder' as const,
+      data: stakeholder(`sh-${index}`, comments),
+    }));
+
+    const { command } = buildUpdateCapTableCommand({ capTableContractId: 'cap-table-123' }, { creates });
+
+    expect(command).toHaveProperty('ExerciseCommand.choiceArgument.creates.length', 4);
+  });
+
+  it('accepts more operations than one JSON array of data may have items', () => {
+    const operation = { type: 'document' as const, id: 'doc-1' };
+
+    const { command } = buildUpdateCapTableCommand(
+      { capTableContractId: 'cap-table-123' },
+      { deletes: Array.from({ length: 100_001 }, () => operation) }
+    );
+
+    expect(command).toHaveProperty('ExerciseCommand.choiceArgument.deletes.length', 100_001);
+  });
+
+  it('refuses one oversized operation as too large, not as malformed JSON', () => {
+    const comments = Array.from({ length: 100_001 }, () => 'Comment');
+
+    expect(() =>
+      buildUpdateCapTableCommand(
+        { capTableContractId: 'cap-table-123' },
+        { creates: [{ type: 'stakeholder', data: stakeholder('sh-1', comments) }] }
+      )
+    ).toThrow(
+      expect.objectContaining({
+        name: OcpValidationError.name,
+        code: OcpErrorCodes.OUT_OF_RANGE,
+        classification: 'json_budget_exceeded',
+        fieldPath: 'batch.operations.creates[0].data.comments',
+        message: expect.stringContaining('JSON arrays must not exceed 100000 items'),
+      })
+    );
+  });
+
+  it('refuses an operation list with a hole or an accessor without reading it', () => {
+    const getter = jest.fn(() => ({ type: 'document', id: 'doc-1' }));
+    const accessorList: unknown[] = [];
+    Object.defineProperty(accessorList, '0', { enumerable: true, configurable: true, get: getter });
+
+    for (const deletes of [new Array(1), accessorList, [undefined]]) {
+      expect(() =>
+        buildUpdateCapTableCommand({ capTableContractId: 'cap-table-123' }, { deletes } as CapTableBatchOperations)
+      ).toThrow(
+        expect.objectContaining({ classification: 'invalid_ocf_json', fieldPath: 'batch.operations.deletes[0]' })
+      );
+    }
+    expect(getter).not.toHaveBeenCalled();
+  });
+
   it('should build command from operations object', () => {
     const stakeholderData: OcfStakeholder = {
       object_type: 'STAKEHOLDER',

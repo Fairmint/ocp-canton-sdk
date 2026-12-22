@@ -564,7 +564,9 @@ export function buildUpdateCapTableCommand(
   params: Omit<CapTableBatchParams, 'actAs' | 'readAs'>,
   operations: CapTableBatchOperations
 ): CommandWithDisclosedContracts {
-  assertSafeOcfJson(operations, 'batch.operations');
+  // Only the operations object and its lists: each operation is checked below with a size budget of its own, so the
+  // number of operations is not limited here.
+  assertSafeOcfJson(operations, 'batch.operations', { envelopeDepth: 2 });
   assertExactBatchOperations(operations);
   const creates = requireOptionalOperationsArray(operations.creates, 'batch.operations.creates');
   const edits = requireOptionalOperationsArray(operations.edits, 'batch.operations.edits');
