@@ -306,7 +306,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(JSON.stringify(dbResult)).toBe(JSON.stringify(cantonResult));
     });
 
-    it('keeps explicit stakeholder current_relationships authoritative over legacy field', async () => {
+    it('keeps an explicit empty current_relationships authoritative over the legacy field', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -319,11 +319,27 @@ describe('PlanSecurity alias utilities', () => {
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result).toBe(input);
       expect(result.current_relationships).toEqual([]);
+      expect(result).not.toHaveProperty('current_relationship');
     });
 
-    it('normalizes stakeholder current_relationships ordering and duplicates', async () => {
+    it('appends a legacy current_relationship that a non-empty array lacks', async () => {
+      const stakeholder = {
+        object_type: 'STAKEHOLDER',
+        id: 'sh-1',
+        name: { legal_name: 'Alice Doe' },
+        stakeholder_type: 'INDIVIDUAL',
+        current_relationships: ['INVESTOR', 'ADVISOR'],
+      };
+
+      const appended = normalizeOcfData({ ...stakeholder, current_relationship: 'FOUNDER' });
+      await validateOcfObject(appended);
+      expect(appended).toEqual({ ...stakeholder, current_relationships: ['INVESTOR', 'ADVISOR', 'FOUNDER'] });
+
+      expect(normalizeOcfData({ ...stakeholder, current_relationship: 'ADVISOR' })).toEqual(stakeholder);
+    });
+
+    it('leaves the order and the repeats of stakeholder current_relationships as given', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -335,7 +351,7 @@ describe('PlanSecurity alias utilities', () => {
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result.current_relationships).toEqual(['FOUNDER', 'INVESTOR']);
+      expect(result.current_relationships).toEqual(['INVESTOR', 'FOUNDER', 'INVESTOR']);
     });
 
     it('does not map legacy current_relationship for non-stakeholder objects', () => {

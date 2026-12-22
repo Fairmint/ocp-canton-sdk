@@ -149,7 +149,7 @@ describe('Boundary Condition Tests', () => {
       expect(result.current_relationships).toEqual(['OcfRelFounder']);
     });
 
-    test('uses current_relationships when both relationship fields are present', () => {
+    test('appends the legacy current_relationship that a non-empty current_relationships lacks', () => {
       const bothFieldsData: OcfStakeholder = {
         id: 'sh-both-relationship-fields',
         object_type: 'STAKEHOLDER',
@@ -160,7 +160,7 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(bothFieldsData);
-      expect(result.current_relationships).toEqual(['OcfRelAdvisor']);
+      expect(result.current_relationships).toEqual(['OcfRelAdvisor', 'OcfRelFounder']);
     });
 
     test('preserves explicit empty current_relationships when both fields are present', () => {

@@ -1,4 +1,5 @@
 import type { CompensationType } from '../types/native';
+import { mergeStakeholderRelationships } from './stakeholderRelationships';
 import { normalizeNumericString } from './typeConversions';
 import { normalizeZeroUuidReferences } from './zeroUuidNormalization';
 
@@ -176,6 +177,10 @@ function isObjectTypeEquityCompensationIssuance(objectType: unknown): boolean {
 
 /**
  * Canonicalize deprecated `option_grant_type` to `compensation_type`.
+ *
+ * `INTL` loses its meaning here: OCF has no international compensation type, so the grant is stored as a plain
+ * `OPTION`, and the v34 issuance has no `option_grant_type` field to keep the original in. Reading the contract back
+ * cannot recover it. The grant is still accepted, because refusing it would lose more than the label.
  *
  * Behavior:
  * - If only `option_grant_type` exists, derive `compensation_type`.
@@ -364,10 +369,9 @@ function stripDocumentNonDamlFields(data: Record<string, unknown>): Record<strin
  *
  * Rules:
  * - Apply only to Stakeholder objects.
- * - If `current_relationships` is an array, keep it authoritative and normalize
- *   ordering/duplicates for deterministic comparison.
- * - If `current_relationships` is missing and legacy `current_relationship` is
- *   a non-empty string, map it to `current_relationships: [value]`.
+ * - Merge the legacy value into the array exactly as the writer does
+ *   ({@link mergeStakeholderRelationships}). The array's order and repeats are
+ *   left as given: `ocfCompare` compares it as a set.
  */
 function normalizeStakeholderRelationships(data: Record<string, unknown>): Record<string, unknown> {
   const isStakeholderObject = data.object_type === 'STAKEHOLDER' || hasStakeholderPayloadShape(data);
@@ -378,29 +382,13 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
     throw new Error(`Invalid stakeholder current_relationships: expected array, got ${typeof relationshipsValue}`);
   }
 
-  if (Array.isArray(relationshipsValue)) {
-    const normalizedRelationships: string[] = [];
-    for (const value of relationshipsValue) {
-      if (typeof value !== 'string') {
-        throw new Error(`Invalid stakeholder current_relationships entry: expected string, got ${typeof value}`);
-      }
-      const trimmed = value.trim();
-      if (trimmed.length === 0) {
-        throw new Error('Invalid stakeholder current_relationships entry: empty string');
-      }
-      normalizedRelationships.push(trimmed);
+  for (const value of relationshipsValue ?? []) {
+    if (typeof value !== 'string') {
+      throw new Error(`Invalid stakeholder current_relationships entry: expected string, got ${typeof value}`);
     }
-
-    const uniqueSortedRelationships = Array.from(new Set(normalizedRelationships)).sort();
-    const alreadyNormalized =
-      uniqueSortedRelationships.length === relationshipsValue.length &&
-      uniqueSortedRelationships.every((value, index) => value === relationshipsValue[index]);
-    if (alreadyNormalized) return data;
-
-    return {
-      ...data,
-      current_relationships: uniqueSortedRelationships,
-    };
+    if (value.trim().length === 0) {
+      throw new Error('Invalid stakeholder current_relationships entry: empty string');
+    }
   }
 
   if (data.current_relationship !== undefined && typeof data.current_relationship !== 'string') {
@@ -417,7 +405,10 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
   const { current_relationship: _, ...rest } = data;
   return {
     ...rest,
-    current_relationships: [legacyRelationship],
+    current_relationships: mergeStakeholderRelationships(
+      relationshipsValue as string[] | undefined,
+      legacyRelationship
+    ),
   };
 }
 

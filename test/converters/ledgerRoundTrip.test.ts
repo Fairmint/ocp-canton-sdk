@@ -3,6 +3,13 @@
 import { ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
 import { expectConvergentRoundTrip, replicationEdits, writeToLedgerData } from '../utils/ledgerRoundTrip';
 
+const stakeholder = {
+  object_type: 'STAKEHOLDER',
+  id: 'stakeholder-1',
+  name: { legal_name: 'Alice Doe' },
+  stakeholder_type: 'INDIVIDUAL',
+};
+
 const stockIssuance = {
   object_type: 'TX_STOCK_ISSUANCE',
   id: 'stock-issuance-1',
@@ -344,5 +351,64 @@ describe('ledger round trip', () => {
     expect(writeToLedgerData('warrantIssuance', { ...source, exercise_triggers: triggers })).toMatchObject({
       exercise_triggers: [{ nickname: null, trigger_description: null }],
     });
+  });
+
+  test('relationships are written as given, with a missing legacy one appended', () => {
+    expect(
+      expectConvergentRoundTrip('stakeholder', {
+        ...stakeholder,
+        current_relationship: 'FOUNDER',
+        current_relationships: ['INVESTOR', 'ADVISOR', 'INVESTOR'],
+      })
+    ).toMatchObject({ current_relationships: ['INVESTOR', 'ADVISOR', 'INVESTOR', 'FOUNDER'] });
+
+    expect(
+      expectConvergentRoundTrip('stakeholder', {
+        ...stakeholder,
+        current_relationship: 'FOUNDER',
+        current_relationships: [],
+      })
+    ).toMatchObject({ current_relationships: [] });
+  });
+
+  test('relationships stored sorted and without repeats are not edited, but a missing one is', () => {
+    const source = { ...stakeholder, current_relationships: ['INVESTOR', 'ADVISOR', 'INVESTOR'] };
+
+    expect(
+      replicationEdits('stakeholder', source, { ...stakeholder, current_relationships: ['ADVISOR', 'INVESTOR'] })
+    ).toBe(0);
+    expect(replicationEdits('stakeholder', source, { ...stakeholder, current_relationships: ['INVESTOR'] })).toBe(1);
+  });
+
+  test('a contradicting option_grant_type is refused, and INTL is stored as a plain option', () => {
+    const grant = {
+      object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
+      id: 'grant-1',
+      date: '2024-01-15',
+      security_id: 'security-1',
+      custom_id: 'O-1',
+      stakeholder_id: 'stakeholder-1',
+      security_law_exemptions: [],
+      quantity: '100',
+      exercise_price: { amount: '1', currency: 'USD' },
+      expiration_date: null,
+      termination_exercise_windows: [],
+    };
+
+    expect(() =>
+      writeToLedgerData('equityCompensationIssuance', {
+        ...grant,
+        compensation_type: 'OPTION_ISO',
+        option_grant_type: 'NSO',
+      })
+    ).toThrow('conflicts with compensation_type');
+
+    const readBack = expectConvergentRoundTrip('equityCompensationIssuance', {
+      ...grant,
+      compensation_type: 'OPTION',
+      option_grant_type: 'INTL',
+    });
+    expect(readBack).toMatchObject({ compensation_type: 'OPTION' });
+    expect(readBack).not.toHaveProperty('option_grant_type');
   });
 });
