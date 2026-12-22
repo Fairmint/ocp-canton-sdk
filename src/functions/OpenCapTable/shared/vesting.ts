@@ -22,7 +22,10 @@ function isZeroDecimal(amount: string): boolean {
   return !/[1-9]/.test(digitsOnly);
 }
 
-/** Validate every vesting row, then filter zero-value placeholders while retaining original indexes. */
+/**
+ * Validate every vesting row, then drop the zero-amount ones, whose indexes still count in error paths. The v34
+ * contract refuses a zero amount, and such a row adds nothing to the schedule.
+ */
 export function filterAndMapVestingsToDaml(
   vestings: readonly VestingInput[] | null | undefined,
   basePath: string

@@ -3,6 +3,7 @@
  */
 
 import {
+  deepNormalizeNumericStrings,
   isPlanSecurityEntityType,
   isPlanSecurityObjectType,
   normalizeEntityType,
@@ -711,10 +712,10 @@ describe('PlanSecurity alias utilities', () => {
       expect(result).not.toHaveProperty('split_transaction_id');
     });
 
-    describe('normalizeOcfData - numeric string normalization', () => {
-      describe('trailing zero stripping', () => {
+    describe('numeric-looking strings', () => {
+      describe('deepNormalizeNumericStrings trailing zero stripping', () => {
         it('strips trailing zeros from nested monetary amount', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             investment_amount: { amount: '100000.00', currency: 'USD' },
@@ -723,7 +724,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes "0.00" to "0"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             some_rate: '0.00',
@@ -732,7 +733,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes "0.10" to "0.1"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             some_rate: '0.10',
@@ -741,7 +742,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes "1.00" to "1"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             value: '1.00',
@@ -750,7 +751,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes "123.4500" to "123.45"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             value: '123.4500',
@@ -759,7 +760,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes negative decimal "-100.00" to "-100"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             value: '-100.00',
@@ -768,7 +769,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes negative decimal "-0.10" to "-0.1"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             value: '-0.10',
@@ -777,7 +778,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes "0.0" to "0"', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             value: '0.0',
@@ -825,6 +826,17 @@ describe('PlanSecurity alias utilities', () => {
       });
 
       describe('non-numeric strings not touched', () => {
+        it('does not touch an id or a comment that reads as a decimal', () => {
+          const input = {
+            object_type: 'TX_STOCK_ISSUANCE',
+            id: '10.10',
+            security_id: '2.50',
+            custom_id: '1.10',
+            comments: ['1.0'],
+          };
+          expect(normalizeOcfData(input)).toEqual(input);
+        });
+
         it('does not touch IDs or names', () => {
           const result = normalizeOcfData({
             object_type: 'STAKEHOLDER',
@@ -865,9 +877,9 @@ describe('PlanSecurity alias utilities', () => {
         });
       });
 
-      describe('nested object and array normalization', () => {
+      describe('deepNormalizeNumericStrings on nested objects and arrays', () => {
         it('normalizes nested monetary amount but leaves currency', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             investment_amount: { amount: '100000.00', currency: 'USD' },
@@ -878,7 +890,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes values inside arrays of objects', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             items: [{ rate: '0.10' }, { rate: '5.00' }],
@@ -889,7 +901,7 @@ describe('PlanSecurity alias utilities', () => {
         });
 
         it('normalizes values three levels deep', () => {
-          const result = normalizeOcfData({
+          const result = deepNormalizeNumericStrings({
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'x',
             conversion_triggers: [
@@ -914,7 +926,7 @@ describe('PlanSecurity alias utilities', () => {
       });
 
       describe('real-world OCF object scenarios', () => {
-        it('normalizes a convertible issuance with nested interest rates', () => {
+        it('leaves numerics at every depth as the source gave them', () => {
           const input = {
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'ci-001',
@@ -940,7 +952,7 @@ describe('PlanSecurity alias utilities', () => {
 
           const result = normalizeOcfData(input);
 
-          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000');
+          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000.00');
           const triggers = result.conversion_triggers as Array<Record<string, unknown>>;
           const right = requireFirst(triggers, 'normalized conversion trigger').conversion_right as Record<
             string,
@@ -950,9 +962,9 @@ describe('PlanSecurity alias utilities', () => {
           const rates = mechanism.interest_rates as Array<Record<string, unknown>>;
           const firstRate = requireDefined(rates[0], 'first normalized interest rate');
           const secondRate = requireDefined(rates[1], 'second normalized interest rate');
-          expect(firstRate.rate).toBe('0');
+          expect(firstRate.rate).toBe('0.00');
           expect(firstRate.accrual_start_date).toBe('2024-01-15');
-          expect(secondRate.rate).toBe('0.1');
+          expect(secondRate.rate).toBe('0.10');
           expect(secondRate.accrual_start_date).toBe('2024-06-15');
           expect(result.date).toBe('2024-01-15');
           expect(result.id).toBe('ci-001');

@@ -661,8 +661,8 @@ function hasTrailingDecimalZeros(value: string): boolean {
  * "0.10" -> "0.1") so semantically equivalent values compare as equal regardless
  * of source formatting.
  *
- * Only modifies string values that are decimal numbers ending in '0'.
- * Non-numeric strings (IDs, dates, enums, names) are never touched.
+ * It looks only at the text, so an id or a comment that reads as a decimal ending in '0' is rewritten too. Apply it
+ * only to values known to be Numerics; `normalizeOcfData` does not.
  */
 export function deepNormalizeNumericStrings(value: string): string;
 export function deepNormalizeNumericStrings(value: readonly unknown[]): readonly unknown[];
@@ -704,7 +704,9 @@ export function deepNormalizeNumericStrings(value: unknown): unknown {
  * - Canonicalizing StockClassSplit legacy ratio fields
  * - Canonicalizing StockClassConversionRatioAdjustment legacy ratio fields
  * - Normalizing capitalization_definition_rules booleans for convertible issuances
- * - Normalizing numeric string formatting (strips trailing zeros from decimals)
+ *
+ * Numeric strings are left as given: the converters canonicalize each Numeric field, and `ocfCompare` compares
+ * numbers by value. A rewrite here could not tell a Numeric from an id or a comment that looks like one (`"1.10"`).
  *
  * @param data - The OCF data object that may contain an object_type field
  * @returns The normalized data, preserving unchanged references where possible
@@ -778,8 +780,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   result = normalizeVestingTermsDefaults(result);
 
   result = normalizeCapitalizationDefinitionRules(result);
-
-  result = deepNormalizeNumericStrings(result);
 
   return result;
 }

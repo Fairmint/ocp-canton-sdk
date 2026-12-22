@@ -20,6 +20,24 @@ export function stripLeadingIntegerZeros(value: string): string {
   return value.replace(/^([+-]?)0+(?=\d)/, '$1');
 }
 
+/** Compare two fixed-point decimal strings exactly: negative, zero or positive as `a` is below, equal to or above `b`. */
+export function compareDecimalStrings(a: string, b: string): number {
+  const scale = Math.max(fractionLength(a), fractionLength(b));
+  const difference = scaledDecimal(a, scale) - scaledDecimal(b, scale);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
+function fractionLength(value: string): number {
+  const point = value.indexOf('.');
+  return point < 0 ? 0 : value.length - point - 1;
+}
+
+function scaledDecimal(value: string, scale: number): bigint {
+  const negative = value.startsWith('-');
+  const digits = value.replace(/^[+-]/, '').replace('.', '') + '0'.repeat(scale - fractionLength(value));
+  return negative ? -BigInt(digits) : BigInt(digits);
+}
+
 function failure(message: string): Numeric10Result {
   return { ok: false, message };
 }

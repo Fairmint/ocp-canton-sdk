@@ -131,4 +131,62 @@ describe('ledger round trip', () => {
       ],
     });
   });
+
+  test('ids and text that read as decimals are written exactly, while Numerics are canonicalized', () => {
+    const identifiers = {
+      id: '10.10',
+      security_id: '2.50',
+      stakeholder_id: '7.0',
+      custom_id: '1.10',
+      comments: ['1.0'],
+    };
+    const source = {
+      ...stockIssuance,
+      ...identifiers,
+      quantity: '100.00',
+      cost_basis: { amount: '1.50', currency: 'USD' },
+      share_numbers_issued: [{ starting_share_number: '1.0', ending_share_number: '100.00' }],
+    };
+
+    expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({
+      ...identifiers,
+      quantity: '100',
+      cost_basis: { amount: '1.5', currency: 'USD' },
+      share_numbers_issued: [{ starting_share_number: '1', ending_share_number: '100' }],
+    });
+  });
+
+  test('a zero-value share number range is dropped by value and does not cause an edit', () => {
+    const readBack = expectConvergentRoundTrip('stockIssuance', {
+      ...stockIssuance,
+      share_numbers_issued: [
+        { starting_share_number: '0.0', ending_share_number: '+0' },
+        { starting_share_number: '1', ending_share_number: '100' },
+      ],
+    });
+
+    expect(readBack.share_numbers_issued).toEqual([{ starting_share_number: '1', ending_share_number: '100' }]);
+  });
+
+  test.each([
+    ['0', '100', 'starting_share_number'],
+    ['-1', '100', 'starting_share_number'],
+    ['9', '3', 'ending_share_number'],
+    ['0', '-1', 'starting_share_number'],
+  ])('a share number range %s-%s is refused by its source index', (start, end, field) => {
+    expect(() =>
+      writeToLedgerData('stockIssuance', {
+        ...stockIssuance,
+        share_numbers_issued: [
+          { starting_share_number: '0', ending_share_number: '0' },
+          { starting_share_number: start, ending_share_number: end },
+        ],
+      })
+    ).toThrow(
+      expect.objectContaining({
+        name: 'OcpValidationError',
+        fieldPath: `stockIssuance.share_numbers_issued[1].${field}`,
+      })
+    );
+  });
 });
