@@ -247,6 +247,61 @@ describe('warrants', () => {
     ).toEqual(['warrant_second_exercise?']);
   });
 
+  it('hold no more after an exercise than before it', () => {
+    const exercised = (fields: OcfJson, ...later: OcfJson[]) =>
+      findings([
+        warrant('w', fields),
+        warrantExercise('x', 'w', ['s']),
+        stock('s', { date: D, quantity: '30' }),
+        ...later,
+      ]);
+    const cancelled = (quantity: string, balance?: string, fields: OcfJson = {}) =>
+      exercised(
+        fields,
+        warrantCancellation('y', 'w', quantity, {
+          date: LATER,
+          ...(balance === undefined ? {} : { balance_security_id: 'b' }),
+        }),
+        ...(balance === undefined ? [] : [warrant('b', { date: LATER, quantity: balance })])
+      );
+    const UNCERTAIN = ['quantity_mismatch_uncertain?'];
+    // OCF does not say how many of the 100 were exercised, so any part of them may be left.
+    for (const quantity of ['1', '70', '100']) expect(cancelled(quantity)).toEqual([]);
+    for (const quantity of ['101', '1050']) expect(cancelled(quantity)).toEqual(UNCERTAIN);
+    expect(cancelled('1050', undefined, { quantity_source: 'INSTRUMENT_MAX' })).toEqual(UNCERTAIN);
+    expect(cancelled('50', '20')).toEqual([]);
+    expect(cancelled('50', '50')).toEqual([]);
+    expect(cancelled('50', '51')).toEqual(UNCERTAIN);
+    expect(
+      exercised(
+        {},
+        tx('TX_WARRANT_TRANSFER', 'y', {
+          security_id: 'w',
+          quantity: '1050',
+          resulting_security_ids: ['v'],
+          date: LATER,
+        }),
+        warrant('v', { date: LATER, quantity: '1050', stakeholder_id: 'bob' })
+      )
+    ).toEqual(UNCERTAIN);
+  });
+
+  it('hold what splits make of them after an exercise', () => {
+    const cancelled = (quantity: string, date = LATER) =>
+      findings([
+        warrant('w'),
+        warrantExercise('x', 'w', ['s']),
+        stock('s', { date: D, quantity: '30' }),
+        stockSplit('split', '3', '1', { date: '2021-06-01' }),
+        authorize('a', '30000000', { date: '2021-06-01' }),
+        warrantCancellation('y', 'w', quantity, { date }),
+      ]);
+    expect(cancelled('300')).toEqual([]);
+    expect(cancelled('301')).toEqual(['quantity_mismatch_uncertain?']);
+    expect(cancelled('300', '2021-06-01')).toEqual([]);
+    expect(cancelled('300', '2021-05-31')).toEqual(['quantity_mismatch_uncertain?']);
+  });
+
   it('may grow by their own terms, but do not shrink', () => {
     expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['quantity_mismatch_uncertain?']);
     expect(findings([warrant('w'), warrantCancellation('x', 'w', '80')])).toEqual(['partial_without_balance']);

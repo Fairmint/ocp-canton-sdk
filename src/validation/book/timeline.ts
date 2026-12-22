@@ -50,7 +50,10 @@ export interface SecurityStep {
   readonly endedBy: SecurityStep | undefined;
   /** What the security held before the event, or `undefined` when that is unknown. */
   readonly before: readonly QuantityReading[] | undefined;
-  /** Only when both the holding and the event's quantity are known, and the event is not a repeat after the end. */
+  /**
+   * Only when both the holding and the event's quantity are known, and the event is not a repeat after the end. For a
+   * warrant that was exercised before, only when the event does not even fit what it held until then.
+   */
   readonly draw: Draw | undefined;
   /** Why a mismatch is not certain to be an error. Absent for numbers that not even that reason explains. */
   readonly uncertainty: string | undefined;
@@ -120,7 +123,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
   const ordered = orderEvents(input, issuedOn);
 
   let holding = issued === undefined || issued.units < 0n ? undefined : issuedHolding(input, issued.units, issuedOn);
-  /** Stock units as they were before their first release. A payout explains any number that is left, up to these. */
+  /**
+   * Stock units before their first release, or a warrant before its first exercise. A payout, or an exercise of a
+   * quantity that OCF does not record, explains any number that is left, up to these.
+   */
   let target: Holding | undefined;
   let { uncertainty } = input;
   let end: SecurityStep | undefined;
@@ -154,6 +160,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
             ? 'splits on the days of several events allow too many readings to follow'
             : 'performance units may have paid out more or less than their target before';
       }
+    } else if (family === 'warrant' && terminal && target !== undefined && quantity !== undefined) {
+      // What an exercise left is unknown, but it is no more than there was.
+      const left = leftBy(event, input, date);
+      if (!mayBeTrue(target, true, quantity, left, splits)) draw = drawTerminal(target, quantity, left, splits);
     }
     const step: SecurityStep = { event, date, endedBy: undefined, before: before?.readings, draw, uncertainty: doubt };
     steps.push(step);
@@ -164,7 +174,10 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
       intervals.set(date, 0n);
     } else {
       holding = before === undefined || quantity === undefined ? undefined : remaining(before, quantity, splits);
-      if (family === 'warrant') uncertainty ??= 'the warrant was exercised before, by a quantity OCF does not record';
+      if (family === 'warrant') {
+        target ??= before;
+        uncertainty ??= 'the warrant was exercised before, by a quantity OCF does not record';
+      }
       if (event.action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU') target ??= before;
       intervals.set(date, holding?.readings[0]?.units);
     }
