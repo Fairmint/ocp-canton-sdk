@@ -38,6 +38,7 @@ import { equityCompensationTransferDataToDaml } from '../equityCompensationTrans
 import { financingDataToDaml } from '../financing/financingDataToDaml';
 import { issuerDataToDaml } from '../issuer/createIssuer';
 import { issuerAuthorizedSharesAdjustmentDataToDaml } from '../issuerAuthorizedSharesAdjustment/createIssuerAuthorizedSharesAdjustment';
+import { assertV34CanStore } from '../shared/v34Storability';
 import { stakeholderDataToDaml } from '../stakeholder/stakeholderDataToDaml';
 import { stakeholderRelationshipChangeEventDataToDaml } from '../stakeholderRelationshipChangeEvent/stakeholderRelationshipChangeEventDataToDaml';
 import { stakeholderStatusChangeEventDataToDaml } from '../stakeholderStatusChangeEvent/stakeholderStatusChangeEventDataToDaml';
@@ -76,6 +77,8 @@ import { warrantTransferDataToDaml } from '../warrantTransfer/warrantTransferDat
  * @param type - The OCF entity type
  * @param data - The native OCF data object
  * @returns The DAML-formatted data object
+ * @throws OcpValidationError naming the field when a value is not valid OCF, or is valid OCF that the v34 contract
+ *   refuses to store
  */
 export function convertToDaml(...args: OcfEntityArguments): Record<string, unknown> {
   const [type, data] = args;
@@ -88,8 +91,12 @@ export function convertOperationToDaml(operation: OcfCreateOperation | OcfEditOp
 }
 
 function convertEntityToDaml(type: OcfEntityType, data: OcfDataTypeFor<OcfEntityType>): Record<string, unknown> {
-  const d = parseOcfEntityInput(type, data);
+  const damlData = convertParsedEntityToDaml(type, parseOcfEntityInput(type, data));
+  assertV34CanStore(type, damlData);
+  return damlData;
+}
 
+function convertParsedEntityToDaml(type: OcfEntityType, d: OcfDataTypeFor<OcfEntityType>): Record<string, unknown> {
   switch (type) {
     case 'stakeholder':
       return stakeholderDataToDaml(d as OcfDataTypeFor<'stakeholder'>);

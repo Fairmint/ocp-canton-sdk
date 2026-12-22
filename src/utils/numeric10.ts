@@ -22,8 +22,13 @@ export function stripLeadingIntegerZeros(value: string): string {
 
 /** Compare two fixed-point decimal strings exactly: negative, zero or positive as `a` is below, equal to or above `b`. */
 export function compareDecimalStrings(a: string, b: string): number {
-  const scale = Math.max(fractionLength(a), fractionLength(b));
-  const difference = scaledDecimal(a, scale) - scaledDecimal(b, scale);
+  return compareDecimalSum([a], b);
+}
+
+/** Compare the exact sum of fixed-point decimal strings with another, as {@link compareDecimalStrings} does. */
+export function compareDecimalSum(values: readonly string[], b: string): number {
+  const scale = Math.max(fractionLength(b), ...values.map(fractionLength));
+  const difference = values.reduce((total, value) => total + scaledDecimal(value, scale), 0n) - scaledDecimal(b, scale);
   return difference < 0n ? -1 : difference > 0n ? 1 : 0;
 }
 

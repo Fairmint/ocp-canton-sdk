@@ -14,6 +14,7 @@ import {
   initialSharesAuthorizedToDaml,
   optionalString,
 } from '../../../utils/typeConversions';
+import { assertV34CanStore } from '../shared/v34Storability';
 import type { CreateIssuerParams, IssuerDataInput } from './types';
 
 function emailToDaml(email: OcfIssuer['email']): Fairmint.OpenCapTable.Types.Contact.OcfEmail | null {
@@ -112,7 +113,7 @@ function issuerDataToDamlInternal(
  *
  * @param params - IssuerAuthorization disclosed contract, signing party, and OCF issuer payload
  * @returns Exercise command plus disclosed contracts for the authorization template
- * @throws OcpValidationError if issuer data fails schema or entity validation
+ * @throws OcpValidationError if issuer data fails schema or entity validation, or holds a value the v34 contract refuses
  *
  * @example
  * ```typescript
@@ -125,8 +126,10 @@ function issuerDataToDamlInternal(
  * ```
  */
 export function buildCreateIssuerCommand(params: CreateIssuerParams): CommandWithDisclosedContracts {
+  const issuerData = issuerDataToDaml(params.issuerData);
+  assertV34CanStore('issuer', issuerData);
   const choiceArguments: Fairmint.OpenCapTable.IssuerAuthorization.CreateCapTable = {
-    issuer_data: issuerDataToDaml(params.issuerData),
+    issuer_data: issuerData,
   };
 
   // Use the templateId from the ledger (issuerAuthorizationContractDetails) to avoid
