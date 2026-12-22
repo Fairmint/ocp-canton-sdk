@@ -1,8 +1,7 @@
-import { OcpValidationError, type OcfFinancing } from '../../../src';
-import { resolveUpdateInputs } from '../../../src/register/inputs';
+import type { OcfFinancing } from '../../../src';
+import { checkUpdate } from '../../../src/register/checks';
 import { createIntegrationTestSuite } from '../setup';
 import {
-  anchorOf,
   applyOperations,
   generateDateString,
   generateTestId,
@@ -55,11 +54,10 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
     );
   });
 
-  test('leaves missing issuance reference rejection to the ledger', async () => {
+  /** OCF does not say that a financing's issuances are in the book, so the contract stores it; the SDK's check does. */
+  test('stores a missing issuance reference that the off-ledger check refuses', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
-    const stock = await setupStockSecurity(book);
-
     const financing: OcfFinancing = {
       object_type: 'FINANCING',
       id: generateTestId('invalid-financing'),
@@ -67,26 +65,11 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
       issuance_ids: [generateTestId('missing-issuance')],
       date: generateDateString(),
     };
+    const operation = { kind: 'record', type: 'financing', data: financing } as const;
 
-    // The SDK refuses the write before it is submitted, with the ledger's message
-    await expect(applyOperations(book, [{ kind: 'record', type: 'financing', data: financing }])).rejects.toThrow(
-      OcpValidationError
-    );
+    expect(() => checkUpdate(book.index, [operation])).toThrow(financing.issuance_ids[0]);
 
-    // Bypassing the preflight (inputs taken from a valid financing of the same ID) reaches the ledger, which refuses it
-    const valid = { ...financing, issuance_ids: [stock.stockIssuanceId] };
-    const { inputs } = resolveUpdateInputs(book.index, [{ kind: 'record', type: 'financing', data: valid }]);
-    const built = ctx.ocp.OpenCapTable.capTable
-      .update({ ...anchorOf(book), inputs })
-      .create('financing', financing)
-      .build();
-
-    await expect(
-      ctx.ocp.ledger.submitAndWaitForTransaction({
-        commands: [built.command],
-        actAs: built.actAs,
-        disclosedContracts: built.disclosedContracts,
-      })
-    ).rejects.toThrow(`Financing issuance not found: ${financing.issuance_ids[0]}`);
+    await applyOperations(book, [operation]);
+    expect((await readTestBook(book)).record('financing', financing.id)?.data).toEqual(financing);
   });
 });
