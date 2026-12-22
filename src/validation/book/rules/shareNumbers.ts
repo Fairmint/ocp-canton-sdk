@@ -1,4 +1,4 @@
-import type { Book } from '../book';
+import type { Book, SuccessorClaim } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
 import { compareText, groupBy } from '../collections';
 import type { BookEvent } from '../events';
@@ -26,7 +26,8 @@ export function checkShareNumbers(book: Book, report: Reporter): void {
 
   const securities = [...numbered.keys()].flatMap((id) => book.securities.get(id) ?? []);
   for (const lots of groupBy(securities, ({ classId }) => classId).values()) checkReuse(lots, numbered, report);
-  for (const event of book.events) checkSuccessors(event, numbered, book, report);
+  const shared = readSharedResults(numbered, book);
+  for (const event of book.events) checkSuccessors(event, numbered, shared, book, report);
 }
 
 /** Reads the ranges of an issuance and reports the bad ones. Returns the usable ones in order, adjacent ones joined. */
@@ -58,18 +59,7 @@ function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, 
     else ranges.push({ start: start / ONE, end: end / ONE });
   });
 
-  ranges.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
-  const merged: NumberRange[] = [];
-  const overlapping: string[] = [];
-  for (const range of ranges) {
-    const last = merged[merged.length - 1];
-    if (last === undefined || range.start > last.end + 1n) {
-      merged.push(range);
-      continue;
-    }
-    if (range.start <= last.end) overlapping.push(`${range.start}-${range.end}`);
-    if (range.end > last.end) merged[merged.length - 1] = { start: last.start, end: range.end };
-  }
+  const { merged, overlapping } = mergeRanges(ranges);
   if (overlapping.length > 0) {
     report.add('share_ranges_overlap', {
       record,
@@ -92,6 +82,22 @@ function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, 
     details: { listed: formatUnits(count), quantity: formatUnits(issued.units) },
   });
   return merged;
+}
+
+/** Puts ranges in order and joins those that touch or overlap. Names the ones that overlap an earlier one. */
+function mergeRanges(ranges: readonly NumberRange[]): { merged: NumberRange[]; overlapping: string[] } {
+  const merged: NumberRange[] = [];
+  const overlapping: string[] = [];
+  for (const range of [...ranges].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0))) {
+    const last = merged[merged.length - 1];
+    if (last === undefined || range.start > last.end + 1n) {
+      merged.push(range);
+      continue;
+    }
+    if (range.start <= last.end) overlapping.push(`${range.start}-${range.end}`);
+    if (range.end > last.end) merged[merged.length - 1] = { start: last.start, end: range.end };
+  }
+  return { merged, overlapping };
 }
 
 /** An ordered set of numbered slots, each empty or not, that finds the last one in use up to a position. */
@@ -201,10 +207,51 @@ function numbersEndOn({ end, splits, issuedOn }: SecurityTimeline): string | und
   return end.date;
 }
 
+/** Whether a split between two securities gave every share a new number. */
+const isRenumbered = ({ splits, issuedOn }: SecurityTimeline, next: SecurityTimeline): boolean =>
+  splits.countBefore(issuedOn) < splits.countThrough(next.issuedOn);
+
+/**
+ * Whether each security that several events result in has numbers that none of its sources had. Each is read once,
+ * because thousands of events can share one certificate.
+ */
+function readSharedResults(
+  numbered: ReadonlyMap<string, readonly NumberRange[]>,
+  book: Book
+): ReadonlyMap<string, boolean> {
+  const shared = new Map<string, boolean>();
+  for (const [securityId, claims] of book.claims) {
+    const [security, ranges] = [book.securities.get(securityId), numbered.get(securityId)];
+    if (claims.length < 2 || security === undefined || ranges === undefined) continue;
+    const held = heldBySources(security, claims, numbered, book);
+    shared.set(securityId, held !== undefined && hasOthers(ranges, held));
+  }
+  return shared;
+}
+
+/** The numbers of everything that was transferred into a security, or `undefined` when some of its own may be new. */
+function heldBySources(
+  security: SecurityTimeline,
+  claims: readonly SuccessorClaim[],
+  numbered: ReadonlyMap<string, readonly NumberRange[]>,
+  book: Book
+): NumberRange[] | undefined {
+  const held: NumberRange[] = [];
+  for (const { event } of claims) {
+    const source = book.securities.get(event.sourceIds[0] ?? '');
+    const ranges = source === undefined ? undefined : numbered.get(source.securityId);
+    if (event.action !== 'transfer' || source === undefined || ranges === undefined) return undefined;
+    if (source.classId !== security.classId || isRenumbered(source, security)) return undefined;
+    for (const range of ranges) held.push(range);
+  }
+  return mergeRanges(held).merged;
+}
+
 /** A balance is part of its source, and so is a transferred lot. A new certificate may still carry new numbers. */
 function checkSuccessors(
   event: BookEvent,
   numbered: ReadonlyMap<string, readonly NumberRange[]>,
+  shared: ReadonlyMap<string, boolean>,
   book: Book,
   report: Reporter
 ): void {
@@ -218,10 +265,7 @@ function checkSuccessors(
     .filter((id) => id !== sourceId)
     .flatMap((id) => book.securities.get(id) ?? [])
     .filter(({ family, classId }) => family === 'stock' && classId === source.classId);
-  // A split gives every share a new number.
-  const { splits, issuedOn } = source;
-  const isSplit = successors.some((next) => splits.countBefore(issuedOn) < splits.countThrough(next.issuedOn));
-  if (successors.length === 0 || isSplit) return;
+  if (successors.length === 0 || successors.some((next) => isRenumbered(source, next))) return;
 
   if (!successors.some(({ securityId }) => numbered.has(securityId))) {
     report.add('share_numbers_lost', {
@@ -231,8 +275,10 @@ function checkSuccessors(
     });
     return;
   }
-  const strangers = successors.filter(({ securityId }) =>
-    (numbered.get(securityId) ?? []).some((range) => !isWithin(range, held))
+  // A balance comes from this event alone, whatever else claims it.
+  const strangers = successors.filter(
+    ({ securityId }) =>
+      (securityId === balanceId ? undefined : shared.get(securityId)) ?? hasOthers(numbered.get(securityId) ?? [], held)
   );
   if (strangers.length === 0) return;
   report.add('successor_share_numbers', {
@@ -241,6 +287,10 @@ function checkSuccessors(
     securityIds: [source.securityId, ...strangers.map(({ securityId }) => securityId)],
   });
 }
+
+/** Whether some of the ranges are not within the merged, ordered ones. */
+const hasOthers = (ranges: readonly NumberRange[], held: readonly NumberRange[]): boolean =>
+  ranges.some((range) => !isWithin(range, held));
 
 /** Whether one of the merged, ordered ranges contains another range. */
 function isWithin(range: NumberRange, held: readonly NumberRange[]): boolean {

@@ -10,6 +10,7 @@ import {
   stock,
   stockClass,
   stockPlan,
+  stockTransfer,
   tx,
   warrant,
   type OcfJson,
@@ -123,6 +124,31 @@ describe('one list for thousands of events', () => {
       'the claims on a certificate of one share too many',
       (count) => exercised(count, count * 100 + 1),
       ['exercise_output_exceeds', 'successor_shared?'],
+    ],
+    [
+      'the share numbers of a certificate for many transfers',
+      (count) => {
+        const numbers = (index: number) => ({
+          starting_share_number: `${2 * index + 1}`,
+          ending_share_number: `${2 * index + 1}`,
+        });
+        const ofAll = Array.from({ length: count }, (_, index) => numbers(index));
+        return [
+          stockClass('b', authorized),
+          ...each(count, (index) => [
+            stock(`s${index}`, { stock_class_id: 'b', quantity: '1', share_numbers_issued: [numbers(index)] }),
+            stockTransfer(`x${index}`, `s${index}`, '1', ['m']),
+          ]),
+          stock('m', {
+            stock_class_id: 'b',
+            stakeholder_id: 'bob',
+            date: '2021-01-01',
+            quantity: `${count}`,
+            share_numbers_issued: ofAll,
+          }),
+        ];
+      },
+      ['successor_shared?'],
     ],
     [
       'the conversion ratios of a class',

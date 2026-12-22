@@ -500,6 +500,48 @@ describe('share numbers', () => {
     ).toEqual([]);
   });
 
+  describe('of one certificate for several transfers', () => {
+    const joined = (result: OcfJson, others: OcfJson[] = []) =>
+      findings([
+        stock('s', numbers([1, 100])),
+        stockTransfer('x', 's', '100', ['m']),
+        stock('m', { date: D, stakeholder_id: 'bob', ...result }),
+        ...(others.length > 0 ? others : [stock('t', numbers([101, 200])), stockTransfer('y', 't', '100', ['m'])]),
+      ]).filter((rule) => rule !== 'successor_shared?');
+
+    it('come from all the sources together', () => {
+      expect(joined(numbers([1, 200]))).toEqual([]);
+      expect(joined(numbers([1, 100], [101, 200]))).toEqual([]);
+      expect(joined(numbers([2, 201]))).toEqual(['successor_share_numbers?', 'successor_share_numbers?']);
+      expect(joined({ quantity: '200' })).toEqual(['share_numbers_lost?', 'share_numbers_lost?']);
+    });
+
+    it('may be new when a source has none, another event had a part in it or a split came between', () => {
+      const all = numbers([1, 200]);
+      expect(joined(all, [stock('t'), stockTransfer('y', 't', '100', ['m'])])).toEqual([]);
+      expect(joined(all, [option('t'), optionExercise('y', 't', '100', ['m'], { date: D })])).not.toContain(
+        'successor_share_numbers?'
+      );
+      expect(
+        joined({ ...numbers([1, 100], [1001, 1050]) }, [
+          stock('t', { ...numbers([101, 200]), date: '2019-01-01' }),
+          stockSplit('split', '1', '2', { date: '2019-06-01' }),
+          stockTransfer('y', 't', '50', ['m']),
+        ])
+      ).toEqual([]);
+    });
+
+    it('do not excuse a balance, which has only its own source', () => {
+      expect(
+        joined(numbers([1, 160]), [
+          stock('t', numbers([101, 200])),
+          stockTransfer('y', 't', '60', ['m'], { balance_security_id: 'b' }),
+          stock('b', { ...numbers([61, 100]), date: D }),
+        ])
+      ).toEqual(expect.arrayContaining(['successor_share_numbers?']));
+    });
+  });
+
   it('are compared between all lots of a class as a direct comparison would', () => {
     // A fixed linear congruential generator, so that every run has the same lots.
     let seed = 7;
