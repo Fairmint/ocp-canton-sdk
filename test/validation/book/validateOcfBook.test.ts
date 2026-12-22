@@ -613,6 +613,6 @@ describe('the order of the input', () => {
 
 it('does not hold a passed expiration against part of a book, which may lack its source', () => {
   const late = [option('b', { date: '2022-01-01', expiration_date: '2021-06-01' })];
-  expect(findings(late, { scope: 'partial' })).toEqual(['not_writable?']);
-  expect(findings(late)).toEqual(['expiration_before_issuance', 'not_writable?']);
+  expect(findings(late, { scope: 'partial' })).toEqual([]);
+  expect(findings(late)).toEqual(['expiration_before_issuance']);
 });

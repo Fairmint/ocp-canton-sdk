@@ -7,15 +7,15 @@ const SRC_ROOT = path.resolve(__dirname, '../../src');
 const OPEN_CAP_TABLE_SEGMENT = `${path.sep}functions${path.sep}OpenCapTable${path.sep}`;
 
 const DATE_CONVERTERS = new Set([
-  'dateStringToDAMLTime',
-  'damlTimeToDateString',
-  'optionalDateStringToDAMLTime',
-  'nullableDateStringToDAMLTime',
-  'optionalDamlTimeToDateString',
-  'nullableDamlTimeToDateString',
+  'dateStringToDAMLDate',
+  'damlDateToDateString',
+  'optionalDateStringToDAMLDate',
+  'nullableDateStringToDAMLDate',
+  'optionalDamlDateToDateString',
+  'nullableDamlDateToDateString',
 ]);
 
-const REQUIRED_DATE_CONVERTERS = new Set(['dateStringToDAMLTime', 'damlTimeToDateString']);
+const REQUIRED_DATE_CONVERTERS = new Set(['dateStringToDAMLDate', 'damlDateToDateString']);
 const TRIGGER_FIELD_CONVERTERS = new Set(['triggerFieldsToDaml', 'triggerFieldsFromDaml']);
 const DISCRIMINATED_TRIGGER_DATE_FIELDS = new Set(['trigger_date', 'start_date', 'end_date']);
 const TRIGGER_FIELDS_HELPER = `${path.sep}shared${path.sep}triggerFields.ts`;
@@ -83,7 +83,7 @@ describe('array diagnostic path classification', () => {
 });
 
 describe('date boundary source invariants', () => {
-  test('validates shared vesting rows before filtering and routes every writer through that boundary', () => {
+  test('validates shared vesting rows, keeps every one, and routes every writer through that boundary', () => {
     const helperSource = ts.createSourceFile(
       VESTING_HELPER_FILE,
       fs.readFileSync(VESTING_HELPER_FILE, 'utf8'),
@@ -93,11 +93,11 @@ describe('date boundary source invariants', () => {
     );
     let dateValidationPosition: number | undefined;
     let amountValidationPosition: number | undefined;
-    let filterPosition: number | undefined;
+    let filters = false;
 
     function visitHelper(node: ts.Node): void {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        if (node.expression.text === 'dateStringToDAMLTime') dateValidationPosition = node.getStart(helperSource);
+        if (node.expression.text === 'dateStringToDAMLDate') dateValidationPosition = node.getStart(helperSource);
         if (node.expression.text === 'normalizeNumericString') amountValidationPosition = node.getStart(helperSource);
       }
       if (
@@ -105,7 +105,7 @@ describe('date boundary source invariants', () => {
         ts.isPropertyAccessExpression(node.expression) &&
         node.expression.name.text === 'filter'
       ) {
-        filterPosition = node.expression.name.getStart(helperSource);
+        filters = true;
       }
       ts.forEachChild(node, visitHelper);
     }
@@ -113,9 +113,8 @@ describe('date boundary source invariants', () => {
 
     expect(dateValidationPosition).toBeDefined();
     expect(amountValidationPosition).toBeDefined();
-    expect(filterPosition).toBeDefined();
-    expect(dateValidationPosition).toBeLessThan(filterPosition as number);
-    expect(amountValidationPosition).toBeLessThan(filterPosition as number);
+    // The contract stores a row of zero, so no row is dropped.
+    expect(filters).toBe(false);
 
     for (const relativeFile of VESTING_WRITER_FILES) {
       const file = path.join(SRC_ROOT, 'functions', 'OpenCapTable', relativeFile);
@@ -130,11 +129,18 @@ describe('date boundary source invariants', () => {
 
       function visitWriter(node: ts.Node): void {
         if (
+          ts.isCallExpression(node) &&
+          ts.isIdentifier(node.expression) &&
+          node.expression.text === 'equityCompensationIssuanceLikeDataToDaml'
+        ) {
+          delegatesVestings = true;
+        }
+        if (
           ts.isPropertyAssignment(node) &&
           node.name.getText(sourceFile) === 'vestings' &&
           ts.isCallExpression(node.initializer) &&
           ts.isIdentifier(node.initializer.expression) &&
-          node.initializer.expression.text === 'filterAndMapVestingsToDaml'
+          node.initializer.expression.text === 'vestingsToDaml'
         ) {
           delegatesVestings = true;
         }
@@ -204,7 +210,7 @@ describe('date boundary source invariants', () => {
             }
             if (
               field === 'expiration_date' &&
-              !['nullableDateStringToDAMLTime', 'nullableDamlTimeToDateString'].includes(node.expression.text)
+              !['nullableDateStringToDAMLDate', 'nullableDamlDateToDateString'].includes(node.expression.text)
             ) {
               violations.push(
                 `${location(sourceFile, node)} required-nullable expiration_date must use a nullable date converter`

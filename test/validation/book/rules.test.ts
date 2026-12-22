@@ -1078,7 +1078,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o', { expiration_date: '2201-01-01' })]
   ),
 
-  not_writable: book([], [stakeholder('carol', { primary_contact: { name: { legal_name: 'Carol' }, emails: [] } })]),
+  not_writable: book(
+    [stockClass('b')],
+    [stockClass('b', { price_per_share: { amount: `1${'0'.repeat(28)}`, currency: 'USD' } })]
+  ),
   empty_text: book([stock('s', { comments: ['Paid', ' '] })], [stock('s', { comments: ['Paid', ''] })]),
   option_grant_type_conflict: book(
     [option('o', { option_grant_type: 'NSO' })],

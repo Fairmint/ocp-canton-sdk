@@ -22,10 +22,10 @@ interface VestingGraphEdge {
  * references by condition, then the edges that close a cycle.
  *
  * OCF models `next_condition_ids` as directed graph edges and requires condition IDs to identify nodes within the
- * containing VestingTerms object. The rules are the ones the v34 contract enforces: unique IDs, references to
+ * containing VestingTerms object. The contract stores any graph, so the writer checks it: unique IDs, references to
  * conditions that exist, no relative trigger on itself, and no cycle once each relative trigger is an edge from its
- * target. The OCF explainer adds that a relative target "has already been met", but neither the schema nor the contract
- * says so, and a schedule may run from a condition on another branch, so such a target is accepted.
+ * target. The OCF explainer adds that a relative target "has already been met", but the schema does not say
+ * so, and a schedule may run from a condition on another branch, so such a target is accepted.
  */
 export function findVestingGraphIssues(conditions: readonly VestingCondition[]): VestingGraphIssue[] {
   const issues: VestingGraphIssue[] = [];
@@ -139,7 +139,7 @@ export function findVestingGraphIssues(conditions: readonly VestingCondition[]):
   return issues;
 }
 
-/** The first of {@link findVestingGraphIssues}, for a reader or writer that stops at one error. */
+/** The first of {@link findVestingGraphIssues}, for a writer that stops at one error. */
 export function findVestingGraphIssue(conditions: readonly VestingCondition[]): VestingGraphIssue | undefined {
   return findVestingGraphIssues(conditions)[0];
 }

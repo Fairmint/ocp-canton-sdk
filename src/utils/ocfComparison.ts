@@ -35,7 +35,6 @@ export const DEFAULT_INTERNAL_FIELDS = [
  * entity type.
  */
 export const DEFAULT_DEPRECATED_FIELDS = [
-  'option_grant_type', // Deprecated in favor of compensation_type
   'current_relationship', // Deprecated in favor of current_relationships (Stakeholder)
   'stock_class_id', // Deprecated in favor of stock_class_ids (StockPlan)
 ] as const;
@@ -194,7 +193,6 @@ function isSameNumberAcrossTypes(a: unknown, b: unknown): boolean {
  * - Empty strings, which the writer drops; a string of spaces is stored, so it counts as a value
  * - Empty arrays or arrays where all elements are undefined-like
  * - Empty objects or objects where all values are undefined-like
- * - ShareNumberRange objects with 0-0 range (placeholder)
  *
  * @param value - Value to check
  * @returns True if value should be treated as undefined
@@ -205,30 +203,18 @@ function isUndefinedLike(value: unknown): boolean {
 
   if (value === '') return true;
 
-  // Helper: detect a ShareNumberRange object with both start/end equal to zero
-  const isZero = (v: unknown): boolean => v === 0 || (typeof v === 'string' && canonicalDecimal(v) === '0');
-  const isZeroShareRange = (v: unknown): boolean => {
-    if (!v || typeof v !== 'object') return false;
-    const obj = v as Record<string, unknown>;
-    return isZero(obj['starting_share_number']) && isZero(obj['ending_share_number']);
-  };
-
   // Arrays: treat as undefined-like if empty or every element is undefined-like
-  // Also treat arrays composed entirely of 0-0 share number ranges as undefined-like placeholders
   if (Array.isArray(value)) {
     if (value.length === 0) return true;
     if (value.every((v) => isUndefinedLike(v))) return true;
-    if (value.every((v) => isZeroShareRange(v))) return true;
     return false;
   }
 
   // Objects: treat as undefined-like if empty or every property is undefined-like
-  // Also treat a single 0-0 ShareNumberRange object as undefined-like placeholder
   if (typeof value === 'object') {
     const obj = value as Record<string, unknown>;
     const keys = Object.keys(obj);
     if (keys.length === 0) return true;
-    if (isZeroShareRange(value)) return true;
     return keys.every((k) => isUndefinedLike(obj[k]));
   }
 
@@ -236,8 +222,8 @@ function isUndefinedLike(value: unknown): boolean {
 }
 
 /**
- * Pair up two arrays for comparison. When one is longer only by undefined-like elements (an empty comment, a 0-0 share
- * number range), which the writer drops, those are left out wherever they stand so the remaining elements line up.
+ * Pair up two arrays for comparison. When one is longer only by undefined-like elements (an empty comment),
+ * which the writer drops, those are left out wherever they stand so the remaining elements line up.
  */
 function alignArrays(a: readonly unknown[], b: readonly unknown[]): [readonly unknown[], readonly unknown[]] {
   if (a.length === b.length) return [a, b];
@@ -304,15 +290,6 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
       (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
   },
   {
-    id: 'pps-mechanism-discount-false-default',
-    description:
-      'OCF SharePriceBasedConversionMechanism.discount is optional, and the schema admits its absence only when no ' +
-      'discount is given. The DAML field is required, so an omitted discount is stored and read back as false.',
-    match: { kind: 'suffix', path: 'conversion_mechanism.discount' },
-    isEquivalent: (valA, valB) =>
-      (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
-  },
-  {
     id: 'stakeholder-relationships-unordered',
     description:
       'OCF gives the order and the repeats of a stakeholder current_relationships array no meaning, so two arrays ' +
@@ -321,10 +298,10 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
     isEquivalent: (valA, valB) => haveSameMembers(valA, valB),
   },
   {
-    id: 'vestings-unordered-without-zero-rows',
+    id: 'vestings-unordered',
     description:
-      'OCF gives the order of a vestings array no meaning, and the writer drops a row whose amount is zero, which the ' +
-      'contract cannot store. Two arrays with the same other rows are equivalent.',
+      'OCF gives the order of a vestings array no meaning, so two arrays with the same rows, repeats included, are ' +
+      'equivalent.',
     match: { kind: 'suffix', path: 'vestings' },
     isEquivalent: (valA, valB) => haveSameVestings(valA, valB),
   },
@@ -358,7 +335,7 @@ function haveSameMembers(valA: unknown, valB: unknown): boolean {
   return membersA.size === membersB.size && [...membersA].every((member) => membersB.has(member));
 }
 
-/** The rows of a vestings array that the ledger stores, as sortable keys, or `undefined` when it is not well formed. */
+/** The rows of a vestings array, as sortable keys, or `undefined` when it is not well formed. */
 function vestingKeys(value: unknown): string[] | undefined {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) return undefined;
@@ -371,7 +348,7 @@ function vestingKeys(value: unknown): string[] | undefined {
       typeof amount === 'number' ? canonicalNumber(amount) : typeof amount === 'string' && canonicalDecimal(amount);
     if (day === null || typeof decimal !== 'string' || !Object.values(rest).every((item) => item === undefined))
       return undefined;
-    if (decimal !== '0') keys.push(`${day} ${decimal}`);
+    keys.push(`${day} ${decimal}`);
   }
   return keys.sort();
 }

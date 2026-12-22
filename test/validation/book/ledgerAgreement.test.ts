@@ -31,12 +31,7 @@ const violationsOf = (object: OcfRecord): readonly OcfBookViolation[] =>
   validateOcfBook([object], { scope: 'partial' }).violations;
 
 /** The rules that tell of a value that the ledger does not keep. */
-const LOSSES: ReadonlySet<string> = new Set([
-  'empty_text',
-  'option_grant_type_conflict',
-  'placeholder_share_range',
-  'zero_vesting_amount',
-]);
+const LOSSES: ReadonlySet<string> = new Set(['empty_text']);
 
 /** Another way to write the same: a number, an empty list, or a default. */
 function isSameValue(written: unknown, read: unknown): boolean {
@@ -76,7 +71,12 @@ function inCurrentSpelling(object: OcfRecord): OcfRecord {
     result.current_relationships = isListed ? listed : [...listed, result.current_relationship];
     delete result.current_relationship;
   }
-  delete result.option_grant_type;
+  if (objectType === 'DOCUMENT' && Array.isArray(result.related_objects)) {
+    result.related_objects = (result.related_objects as Array<{ object_type: string }>).map((reference) => ({
+      ...reference,
+      object_type: normalizeObjectType(reference.object_type),
+    }));
+  }
   if (objectType === 'TX_WARRANT_ISSUANCE') {
     if ('quantity' in result) result.quantity_source ??= 'UNSPECIFIED';
     else if (result.quantity_source === 'UNSPECIFIED') delete result.quantity_source;

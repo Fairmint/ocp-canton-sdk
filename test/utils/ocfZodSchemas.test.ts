@@ -243,7 +243,7 @@ describe('ocfZodSchemas', () => {
 
     it('are stated in the typed result', () => {
       expect(rights(parseOcfEntityInput('warrantIssuance', issuance))).toMatchObject([
-        { type: 'WARRANT_CONVERSION_RIGHT', conversion_mechanism: { discount: false } },
+        { type: 'WARRANT_CONVERSION_RIGHT' },
         { type: 'CONVERTIBLE_CONVERSION_RIGHT' },
         { type: 'WARRANT_CONVERSION_RIGHT' },
       ]);

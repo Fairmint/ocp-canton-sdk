@@ -1,6 +1,6 @@
 import type { CompensationType } from '../types/native';
 import { mergeStakeholderRelationships } from './stakeholderRelationships';
-import { normalizeNumericString } from './typeConversions';
+import { isRecord, normalizeNumericString } from './typeConversions';
 import { normalizeZeroUuidReferences } from './zeroUuidNormalization';
 
 /**
@@ -119,7 +119,6 @@ export function normalizeObjectType<T extends string>(objectType: T): Normalized
   return objectType as NormalizedObjectType<T>;
 }
 
-type OptionGrantType = 'NSO' | 'ISO' | 'INTL';
 type PlanSecurityType = 'OPTION' | 'RSU' | 'OTHER';
 
 function isNonEmptyString(value: unknown): value is string {
@@ -149,17 +148,6 @@ function hasStockPlanPayloadShape(value: Record<string, unknown>): boolean {
   );
 }
 
-function mapOptionGrantTypeToCompensationType(optionGrantType: OptionGrantType): CompensationType {
-  switch (optionGrantType) {
-    case 'NSO':
-      return 'OPTION_NSO';
-    case 'ISO':
-      return 'OPTION_ISO';
-    case 'INTL':
-      return 'OPTION';
-  }
-}
-
 function mapPlanSecurityTypeToCompensationType(planSecurityType: PlanSecurityType): CompensationType | undefined {
   switch (planSecurityType) {
     case 'OPTION':
@@ -176,64 +164,25 @@ function isObjectTypeEquityCompensationIssuance(objectType: unknown): boolean {
 }
 
 /**
- * Canonicalize deprecated `option_grant_type` to `compensation_type`.
+ * Give an issuance that has only the deprecated `option_grant_type` the `compensation_type` OCF requires.
  *
- * `INTL` loses its meaning here: OCF has no international compensation type, so the grant is stored as a plain
- * `OPTION`, and the v34 issuance has no `option_grant_type` field to keep the original in. Reading the contract back
- * cannot recover it. The grant is still accepted, because refusing it would lose more than the label.
- *
- * Behavior:
- * - If only `option_grant_type` exists, derive `compensation_type`.
- * - If both exist and are compatible, keep canonical `compensation_type`.
- * - If both exist and conflict, throw.
- * - Always strip deprecated `option_grant_type` from canonical output.
+ * OCF defines the two as independent properties and the ledger stores each as given, so `option_grant_type` stays in
+ * the record, and an issuance that has both is left alone even when they disagree. `validateOcfBook` reports that
+ * disagreement. OCF has no international compensation type, so `INTL` alone gives a plain `OPTION`.
  */
 function normalizeOptionGrantType(data: Record<string, unknown>): Record<string, unknown> {
   if (!isObjectTypeEquityCompensationIssuance(data.object_type)) return data;
-
-  const optionGrantTypeValue = data.option_grant_type;
-  if (optionGrantTypeValue === undefined || optionGrantTypeValue === null) return data;
-  if (typeof optionGrantTypeValue !== 'string') {
-    throw new Error(`Invalid option_grant_type: expected string, got ${typeof optionGrantTypeValue}`);
+  if (data.compensation_type !== undefined && data.compensation_type !== null) return data;
+  switch (data.option_grant_type) {
+    case 'NSO':
+      return { ...data, compensation_type: 'OPTION_NSO' };
+    case 'ISO':
+      return { ...data, compensation_type: 'OPTION_ISO' };
+    case 'INTL':
+      return { ...data, compensation_type: 'OPTION' };
+    default:
+      return data;
   }
-
-  const normalizedOptionGrantType = optionGrantTypeValue.trim().toUpperCase();
-  if (
-    normalizedOptionGrantType !== 'NSO' &&
-    normalizedOptionGrantType !== 'ISO' &&
-    normalizedOptionGrantType !== 'INTL'
-  ) {
-    throw new Error(`Invalid option_grant_type: unsupported value "${optionGrantTypeValue}"`);
-  }
-
-  const derivedCompensationType = mapOptionGrantTypeToCompensationType(normalizedOptionGrantType);
-  const compensationTypeValue = data.compensation_type;
-  if (compensationTypeValue !== undefined && compensationTypeValue !== null) {
-    if (typeof compensationTypeValue !== 'string') {
-      throw new Error(`Invalid compensation_type: expected string, got ${typeof compensationTypeValue}`);
-    }
-
-    const normalizedCompensationType = compensationTypeValue.trim().toUpperCase();
-
-    // Allow generic OPTION with ISO/NSO to be upgraded to specific option type.
-    const canonicalCompensationType =
-      normalizedCompensationType === 'OPTION' &&
-      (normalizedOptionGrantType === 'NSO' || normalizedOptionGrantType === 'ISO')
-        ? derivedCompensationType
-        : normalizedCompensationType;
-
-    if (canonicalCompensationType !== derivedCompensationType) {
-      throw new Error(
-        `Deprecated option_grant_type "${normalizedOptionGrantType}" conflicts with compensation_type "${compensationTypeValue}"`
-      );
-    }
-  }
-
-  const { option_grant_type: _, ...rest } = data;
-  return {
-    ...rest,
-    compensation_type: derivedCompensationType,
-  };
 }
 
 /**
@@ -360,6 +309,23 @@ function stripDocumentNonDamlFields(data: Record<string, unknown>): Record<strin
 }
 
 /**
+ * Name the types of a document's related objects canonically, as the writer does: the ledger's object types have no
+ * `TX_PLAN_SECURITY_*` alias, so a reference that uses one is read back with its `TX_EQUITY_COMPENSATION_*` type.
+ */
+function normalizeRelatedObjectTypes(data: Record<string, unknown>): Record<string, unknown> {
+  if (data.object_type !== 'DOCUMENT' || !Array.isArray(data.related_objects)) return data;
+  const isAlias = (reference: unknown): reference is { object_type: PlanSecurityObjectType } =>
+    isRecord(reference) && typeof reference.object_type === 'string' && isPlanSecurityObjectType(reference.object_type);
+  if (!data.related_objects.some(isAlias)) return data;
+  return {
+    ...data,
+    related_objects: data.related_objects.map((reference: unknown) =>
+      isAlias(reference) ? { ...reference, object_type: normalizeObjectType(reference.object_type) } : reference
+    ),
+  };
+}
+
+/**
  * Normalize Stakeholder relationship fields for consistent comparison.
  *
  * OCF deprecated `current_relationship` in favor of `current_relationships`.
@@ -396,8 +362,9 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
       `Invalid stakeholder current_relationship: expected string, got ${typeof data.current_relationship}`
     );
   }
+
   if (typeof data.current_relationship !== 'string') return data;
-  const legacyRelationship = data.current_relationship.trim();
+  const legacyRelationship = data.current_relationship;
   if (legacyRelationship.length === 0) {
     throw new Error('Invalid stakeholder current_relationship: empty string');
   }
@@ -424,7 +391,7 @@ function normalizeStakeholderRelationships(data: Record<string, unknown>): Recor
  * - Apply only to StockPlan objects.
  * - If `stock_class_ids` is an array, keep it authoritative.
  * - If `stock_class_ids` is missing and legacy `stock_class_id` is
- *   a non-empty string, map it to `stock_class_ids: [value]`.
+ *   a string, map it to `stock_class_ids: [value]`.
  */
 function normalizeStockPlanClassIds(data: Record<string, unknown>): Record<string, unknown> {
   const isStockPlanObject = data.object_type === 'STOCK_PLAN' || hasStockPlanPayloadShape(data);
@@ -698,10 +665,13 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   // Strip Document fields that DAML cannot store (e.g. `date`)
   result = stripDocumentNonDamlFields(result);
 
+  // Name the types of a document's related objects canonically
+  result = normalizeRelatedObjectTypes(result);
+
   // Canonicalize deprecated plan_security_type to compensation_type
   result = normalizePlanSecurityType(result);
 
-  // Canonicalize deprecated option_grant_type to compensation_type
+  // Derive a missing compensation_type from the deprecated option_grant_type
   result = normalizeOptionGrantType(result);
 
   // Canonicalize deprecated/current stakeholder relationship fields
@@ -725,7 +695,7 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   // Canonicalize stock reissuance optional fields exported as explicit nulls
   result = normalizeStockReissuanceSplitTransactionId(result);
 
-  result = normalizeVestingTermsDefaults(result);
+  result = normalizeVestingTermsComments(result);
 
   result = normalizeCapitalizationDefinitionRules(result);
 
@@ -809,35 +779,9 @@ function normalizeCapitalizationDefinitionRules(data: Record<string, unknown>): 
   return { ...data, conversion_triggers: normalizedTriggers };
 }
 
-/**
- * Strip OCF schema-default values from VESTING_TERMS objects so that both DB-sourced
- * and Canton-sourced manifests compare identically after normalization.
- *
- * - `portion.remainder` defaults to `false` in the OCF schema; omitting it is equivalent.
- * - `comments` defaults to absent; an empty array is equivalent to omission.
- */
-function normalizeVestingTermsDefaults(data: Record<string, unknown>): Record<string, unknown> {
-  if (data.object_type !== 'VESTING_TERMS') return data;
-  const result = { ...data };
-
-  if (Array.isArray(result.comments) && (result.comments as unknown[]).length === 0) {
-    delete result.comments;
-  }
-
-  if (Array.isArray(result.vesting_conditions)) {
-    result.vesting_conditions = (result.vesting_conditions as Array<Record<string, unknown>>).map((vc) => {
-      const condition = { ...vc };
-      const { portion } = condition;
-      if (portion && typeof portion === 'object' && !Array.isArray(portion)) {
-        const p = { ...(portion as Record<string, unknown>) };
-        if (p.remainder === false) {
-          delete p.remainder;
-        }
-        condition.portion = p;
-      }
-      return condition;
-    });
-  }
-
-  return result;
+/** Leave an empty `comments` out of a VESTING_TERMS object: it says the same as none. */
+function normalizeVestingTermsComments(data: Record<string, unknown>): Record<string, unknown> {
+  if (data.object_type !== 'VESTING_TERMS' || !Array.isArray(data.comments) || data.comments.length > 0) return data;
+  const { comments: _, ...rest } = data;
+  return rest;
 }

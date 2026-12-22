@@ -16,37 +16,60 @@ export * from './types/branded';
 export * from './types/common';
 export * from './types/native';
 export * from './types/output';
+export * from './types/register';
+export * from './types/setup';
 
-export type { ArchiveCapTableParams, ArchiveCapTableResult } from './functions/OpenCapTable/capTable/archiveCapTable';
-export type { CapTableCapacityOptions } from './functions/OpenCapTable/capTable/capacity';
-export {
-  CapTableBatch,
-  buildUpdateCapTableCommand,
-  type BatchItemDetails,
-  type BatchItemMeta,
-  type CapTableBatchCapacityCheck,
-  type CapTableBatchParams,
-} from './functions/OpenCapTable/capTable/CapTableBatch';
+export * as register from './register';
+
 export * from './functions/OpenCapTable/capTable/entityTypes';
-export type {
-  CapTableState,
-  CapTableWithArchiveContext,
-  IssuerCapTableClassification,
-  IssuerCapTableStatus,
-} from './functions/OpenCapTable/capTable/getCapTableState';
 
+// The CapTable anchor's choices: builders, result readers and the delivered terms of a settlement
+export type { CapTableAnchorRef } from './functions/OpenCapTable/capTable/anchorCommand';
 export {
-  buildCreateIssuerCommand,
-  type CreateIssuerParams,
-  type IssuerDataInput,
-} from './functions/OpenCapTable/issuer/api';
-export { authorizeIssuer } from './functions/OpenCapTable/issuerAuthorization/authorizeIssuer';
-export type {
-  AuthorizeIssuerParams,
-  AuthorizeIssuerResult,
-  WithdrawAuthorizationParams,
-  WithdrawAuthorizationResult,
-} from './functions/OpenCapTable/issuerAuthorization/types';
-export { withdrawAuthorization } from './functions/OpenCapTable/issuerAuthorization/withdrawAuthorization';
+  buildBeginBatchCommand,
+  buildEndBatchCommand,
+  readBeginBatchResult,
+  readEndBatchResult,
+  type BatchParams,
+} from './functions/OpenCapTable/capTable/batch';
+export {
+  buildCancelHoldsCommand,
+  buildPlaceHoldsCommand,
+  readCancelHoldsResult,
+  readPlaceHoldsResult,
+  type CancelHoldsParams,
+  type PlaceHoldsParams,
+} from './functions/OpenCapTable/capTable/holds';
+export {
+  buildSettleCommand,
+  findSettleResults,
+  readSettleResult,
+  type SettleParams,
+} from './functions/OpenCapTable/capTable/settle';
+export {
+  buildBeginTeardownCommand,
+  buildCloseCommand,
+  buildPurgeCommand,
+  readBeginTeardownResult,
+  readCloseResult,
+  type BeginTeardownParams,
+  type CloseParams,
+  type PurgeParams,
+} from './functions/OpenCapTable/capTable/teardown';
+export {
+  CapTableUpdate,
+  buildUpdateCommand,
+  readUpdateResult,
+  type BuildUpdateCommandParams,
+  type CapTableUpdateParams,
+  type CreateRecordArguments,
+  type EditRecordArguments,
+} from './functions/OpenCapTable/capTable/update';
+
+export type { IssuerDataInput } from './functions/OpenCapTable/issuer/types';
+export {
+  withdrawAuthorization,
+  type WithdrawAuthorizationParams,
+} from './functions/OpenCapTable/issuerAuthorization/withdrawAuthorization';
 
 export * from './validation/book';

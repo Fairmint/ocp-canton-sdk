@@ -1,16 +1,16 @@
-import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
+import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { PkgStockIssuanceOcfData, PkgStockIssuanceType } from '../../../types/daml';
 import type { OcfStockIssuance, StockIssuanceType } from '../../../types/native';
+import { damlEnumConstructor } from '../../../utils/damlEnums';
 import {
   cleanComments,
-  dateStringToDAMLTime,
+  dateStringToDAMLDate,
   monetaryToDaml,
   normalizeNumericString,
-  optionalDateStringToDAMLTime,
+  optionalDateStringToDAMLDate,
   optionalString,
 } from '../../../utils/typeConversions';
-import { shareNumberRangesToDaml } from '../shared/shareNumberRanges';
-import { filterAndMapVestingsToDaml } from '../shared/vesting';
+import { vestingsToDaml } from '../shared/vesting';
 
 /**
  * Convert native StockIssuanceType to DAML enum value.
@@ -21,17 +21,7 @@ import { filterAndMapVestingsToDaml } from '../shared/vesting';
  */
 function getIssuanceType(t: StockIssuanceType | undefined): PkgStockIssuanceType | null {
   if (!t) return null;
-  switch (t) {
-    case 'RSA':
-      return 'OcfStockIssuanceRSA';
-    case 'FOUNDERS_STOCK':
-      return 'OcfStockIssuanceFounders';
-    default:
-      throw new OcpParseError(`Unknown stock issuance type: ${String(t)}`, {
-        source: 'stockIssuance.issuance_type',
-        code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-      });
-  }
+  return damlEnumConstructor('OcfStockIssuanceType', t, 'stockIssuance.issuance_type');
 }
 
 /**
@@ -53,9 +43,9 @@ export function stockIssuanceDataToDaml(d: OcfStockIssuance): PkgStockIssuanceOc
     custom_id: d.custom_id,
     stakeholder_id: d.stakeholder_id,
     stock_class_id: d.stock_class_id,
-    date: dateStringToDAMLTime(d.date, 'stockIssuance.date'),
-    board_approval_date: optionalDateStringToDAMLTime(d.board_approval_date, 'stockIssuance.board_approval_date'),
-    stockholder_approval_date: optionalDateStringToDAMLTime(
+    date: dateStringToDAMLDate(d.date, 'stockIssuance.date'),
+    board_approval_date: optionalDateStringToDAMLDate(d.board_approval_date, 'stockIssuance.board_approval_date'),
+    stockholder_approval_date: optionalDateStringToDAMLDate(
       d.stockholder_approval_date,
       'stockIssuance.stockholder_approval_date'
     ),
@@ -65,11 +55,20 @@ export function stockIssuanceDataToDaml(d: OcfStockIssuance): PkgStockIssuanceOc
       jurisdiction: e.jurisdiction,
     })),
     stock_plan_id: optionalString(d.stock_plan_id),
-    share_numbers_issued: shareNumberRangesToDaml(d.share_numbers_issued, 'stockIssuance.share_numbers_issued'),
+    share_numbers_issued: (d.share_numbers_issued ?? []).map((range, index) => {
+      const rangePath = `stockIssuance.share_numbers_issued[${index}]`;
+      return {
+        starting_share_number: normalizeNumericString(
+          range.starting_share_number,
+          `${rangePath}.starting_share_number`
+        ),
+        ending_share_number: normalizeNumericString(range.ending_share_number, `${rangePath}.ending_share_number`),
+      };
+    }),
     share_price: monetaryToDaml(d.share_price, 'stockIssuance.share_price'),
     quantity: normalizeNumericString(d.quantity, 'stockIssuance.quantity'),
     vesting_terms_id: optionalString(d.vesting_terms_id),
-    vestings: filterAndMapVestingsToDaml(d.vestings, 'stockIssuance.vestings'),
+    vestings: vestingsToDaml(d.vestings, 'stockIssuance.vestings'),
     cost_basis: d.cost_basis ? monetaryToDaml(d.cost_basis, 'stockIssuance.cost_basis') : null,
     stock_legend_ids: d.stock_legend_ids,
     issuance_type: getIssuanceType(d.issuance_type),

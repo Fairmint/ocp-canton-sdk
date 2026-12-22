@@ -110,21 +110,22 @@ describe('ocfDeepEqual', () => {
     expect(ocfDeepEqual({ amount: 0.3 }, { amount: '0.30000001' })).toBe(false);
   });
 
-  test('compares vestings as a set of dated rows, without zero rows', () => {
+  test('compares vestings as a set of dated rows', () => {
     const rows = [
       { date: '2024-02-01', amount: '5' },
       { date: '2024-03-01', amount: '7' },
+      { date: '2024-04-01', amount: '0' },
     ];
     const same = [{ date: '2024-03-01T00:00:00Z', amount: 7 }, { date: '2024-04-01', amount: '0.0' }, rows[0]];
     expect(ocfDeepEqual({ vestings: rows }, { vestings: same })).toBe(true);
     expect(diffOcfObjects({ vestings: same }, { vestings: rows })).toEqual([]);
-    expect(ocfDeepEqual({ vestings: [{ date: '2024-04-01', amount: '0' }] }, {})).toBe(true);
+    expect(ocfDeepEqual({ vestings: [{ date: '2024-04-01', amount: '0' }] }, {})).toBe(false);
 
     for (const other of [
-      [rows[0]],
+      [rows[0], rows[1]],
       [rows[0], rows[0], rows[1]],
-      [rows[0], { date: '2025-03-01', amount: '7' }],
-      [rows[0], { date: '2024-03-01', amount: '7.0000000001' }],
+      [rows[0], rows[2], { date: '2025-03-01', amount: '7' }],
+      [rows[0], rows[2], { date: '2024-03-01', amount: '7.0000000001' }],
       undefined,
     ]) {
       expect(ocfDeepEqual({ vestings: rows }, { vestings: other }, { ignoredFields: DEFAULT_INTERNAL_FIELDS })).toBe(
@@ -134,9 +135,9 @@ describe('ocfDeepEqual', () => {
   });
 
   test('takes a property set to undefined in a vestings row as absent, as the writer does', () => {
-    const none = { date: '2024-02-01', amount: '0', note: undefined };
-    expect(ocfDeepEqual({ vestings: [none] }, {})).toBe(true);
-    expect(ocfDeepEqual({ vestings: [{ ...none, amount: '5' }] }, {})).toBe(false);
+    const row = { date: '2024-02-01', amount: '5' };
+    expect(ocfDeepEqual({ vestings: [{ ...row, note: undefined }] }, { vestings: [row] })).toBe(true);
+    expect(ocfDeepEqual({ vestings: [{ ...row, note: 'x' }] }, { vestings: [row] })).toBe(false);
   });
 
   test('does not let an ignored field of a row hide that two vestings arrays are the same', () => {
@@ -145,7 +146,6 @@ describe('ocfDeepEqual', () => {
       { date: '2024-03-01', amount: '7' },
     ];
     const source = [
-      { _id: 'row-3', date: '2024-04-01', amount: '0' },
       { _id: 'row-2', date: '2024-03-01', amount: '7' },
       { _id: 'row-1', date: '2024-02-01', amount: '5' },
     ];
@@ -154,7 +154,7 @@ describe('ocfDeepEqual', () => {
     expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, options)).toBe(true);
     expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, { deprecatedFields: ['_id'] })).toBe(true);
     expect(ocfDeepEqual({ vestings: source }, { vestings: stored })).toBe(false);
-    expect(ocfDeepEqual({ vestings: source.slice(1) }, { vestings: stored.slice(1) }, options)).toBe(false);
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored.slice(1) }, options)).toBe(false);
   });
 
   test('returns false for different values', () => {
@@ -206,13 +206,13 @@ describe('ocfDeepEqual', () => {
     expect(ocfDeepEqual(a, b)).toBe(true);
   });
 
-  test('handles zero share ranges as undefined-like', () => {
+  test('takes a share number range of 0 to 0 as a value, which the ledger keeps', () => {
     expect(
       ocfDeepEqual(
         { share_numbers: [{ starting_share_number: 0, ending_share_number: 0 }] },
         { share_numbers: undefined }
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test('treats omitted remainder and false as equivalent', () => {

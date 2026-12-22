@@ -6,57 +6,30 @@
  *
  * ```typescript
  * import {
+ *   buildOcfManifest,
  *   extractCantonOcfManifest,
  *   computeReplicationDiff,
  *   ocfCompare,
  * } from '@open-captable-protocol/canton/replication';
  * ```
  *
- * Symbols that are part of the core SDK surface (OcpClient, CapTableBatch, entity
+ * The register reader and its key index (`readRegister`, `RegisterIndex`) are on the root's `register` namespace;
+ * `buildOcfManifest` turns a key index into a manifest, and `RegisterIndex.toRecordIndex()` gives the
+ * `CantonRecordIndex` that `computeReplicationDiff` takes.
+ *
+ * Symbols that are part of the core SDK surface (OcpClient, entity
  * types, environment, errors, etc.) remain on the root import
  * `@open-captable-protocol/canton` and are NOT re-exported from this subpath.
  * Consumers that need both should import each symbol from its canonical home.
  */
 
-// ── Cap table lifecycle ─────────────────────────────────────────────────────
+// ── Registry constants (DAML-registry-derived, consumer-visible) ───────────
 
-export { archiveCapTable } from './functions/OpenCapTable/capTable/archiveCapTable';
-export { getSystemOperatorPartyId } from './functions/OpenCapTable/capTable/archiveFullCapTable';
-export { classifyIssuerCapTables, getCapTableState } from './functions/OpenCapTable/capTable/getCapTableState';
+export { ENTITY_OBJECT_TYPE_MAP } from './functions/OpenCapTable/capTable/batchTypes';
 
-// ── Size and batches of a write (OpenCapTable-v34 only) ─────────────────────
+// ── Record index ────────────────────────────────────────────────────────────
 
-export {
-  V34_MAX_OBJECTS,
-  V34_MAX_VIEW_BYTES,
-  V34_WARN_OBJECTS,
-  assertCapTableCapacity,
-  assessCapTableCapacity,
-  countCapTableObjects,
-  type CapTableCapacity,
-  type CapTableChange,
-} from './functions/OpenCapTable/capTable/capacity';
-export {
-  planCapTableCreateBatches,
-  type PlanCreateBatchesOptions,
-  type PlannedCreateBatch,
-} from './functions/OpenCapTable/capTable/planCreateBatches';
-
-// ── Batch / registry constants (DAML-registry-derived, consumer-visible) ───
-
-export {
-  ENTITY_OBJECT_TYPE_MAP,
-  FIELD_TO_ENTITY_TYPE,
-  SECURITY_ID_FIELD_TO_ENTITY_TYPE,
-} from './functions/OpenCapTable/capTable/batchTypes';
-
-// ── Canton factory ──────────────────────────────────────────────────────────
-
-export {
-  createFactory,
-  type CreateFactoryParams,
-  type CreateFactoryResult,
-} from './functions/OpenCapTable/factory/createFactory';
+export type { CantonRecordIndex, CantonSecurityHolder } from './functions/OpenCapTable/capTable/types';
 
 // ── Replication diff ────────────────────────────────────────────────────────
 
@@ -80,15 +53,13 @@ export {
 // ── OCF manifest extraction ─────────────────────────────────────────────────
 
 export {
+  buildOcfManifest,
   countManifestObjects,
   extractCantonOcfManifest,
-  extractCantonOcfManifestWithReport,
   sortTransactions,
+  type BuildOcfManifestOptions,
   type ExtractCantonOcfOptions,
-  type ExtractionProgress,
-  type OcfExtractionReport,
   type OcfManifest,
-  type SkippedCantonObject,
 } from './utils/cantonOcfExtractor';
 
 // ── OCF comparison and diff ─────────────────────────────────────────────────

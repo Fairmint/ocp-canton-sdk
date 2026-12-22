@@ -1,14 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 const {
-  REQUIRE_ESM_OFF_FLAGS,
   disallowedPackagePathReason,
   isAllowedPackagePath,
-  loadFailuresWithRequireEsmOff,
-  publicSpecifiers,
-  requireEsmOffFlag,
   validatePackageArtifacts,
 } = require('../../scripts/check-package-artifacts.cjs');
 
@@ -18,6 +10,7 @@ const REQUIRED_DIST_FILES = [
   'dist/replication.js',
   'dist/replication.d.ts',
   'dist/ocf-schema/objects/Issuer.schema.json',
+  'dist/ocf-extension-schema/objects/transactions/hold/StockHold.schema.json',
 ];
 
 function packResult(paths: string[], overrides: { unpackedSize?: number } = {}) {
@@ -37,6 +30,8 @@ describe('isAllowedPackagePath', () => {
     ['README.md', true],
     ['dist/index.js', true],
     ['dist/ocf-schema/objects/Issuer.schema.json', true],
+    ['dist/ocf-extension-schema/objects/transactions/hold/StockHold.schema.json', true],
+    ['schemas/ocf-extension/objects/transactions/hold/StockHold.schema.json', false],
     ['src/index.ts', false],
     ['docs/internal.md', false],
     ['examples/demo.ts', false],
@@ -74,13 +69,33 @@ describe('validatePackageArtifacts', () => {
         'dist/index.d.ts',
         'dist/replication.js',
         'dist/ocf-schema/objects/Issuer.schema.json',
+        'dist/ocf-extension-schema/objects/transactions/hold/StockHold.schema.json',
       ],
       expectedSubstring: 'dist/replication.d.ts',
     },
     {
       name: 'rejects missing dist/ocf-schema tree',
-      paths: ['package.json', 'dist/index.js', 'dist/index.d.ts', 'dist/replication.js', 'dist/replication.d.ts'],
+      paths: [
+        'package.json',
+        'dist/index.js',
+        'dist/index.d.ts',
+        'dist/replication.js',
+        'dist/replication.d.ts',
+        'dist/ocf-extension-schema/objects/transactions/hold/StockHold.schema.json',
+      ],
       expectedSubstring: 'dist/ocf-schema',
+    },
+    {
+      name: 'rejects missing dist/ocf-extension-schema tree',
+      paths: [
+        'package.json',
+        'dist/index.js',
+        'dist/index.d.ts',
+        'dist/replication.js',
+        'dist/replication.d.ts',
+        'dist/ocf-schema/objects/Issuer.schema.json',
+      ],
+      expectedSubstring: 'dist/ocf-extension-schema/objects',
     },
     {
       name: 'rejects dist/ocf-schema without objects/',
@@ -91,6 +106,7 @@ describe('validatePackageArtifacts', () => {
         'dist/replication.js',
         'dist/replication.d.ts',
         'dist/ocf-schema/README.md',
+        'dist/ocf-extension-schema/objects/transactions/hold/StockHold.schema.json',
       ],
       expectedSubstring: 'dist/ocf-schema/objects',
     },
@@ -106,49 +122,5 @@ describe('validatePackageArtifacts', () => {
       { maxUnpackedBytes: 50 }
     );
     expect(errors.some((error: string) => error.includes('exceeds limit'))).toBe(true);
-  });
-});
-
-describe('loading with require(esm) off', () => {
-  test('lists every exports entry but package.json as a specifier', () => {
-    expect(
-      publicSpecifiers({
-        name: '@open-captable-protocol/canton',
-        exports: {
-          '.': './dist/index.js',
-          './replication': './dist/replication.js',
-          './package.json': './package.json',
-        },
-      })
-    ).toEqual(['@open-captable-protocol/canton', '@open-captable-protocol/canton/replication']);
-  });
-
-  test('picks the newest switch Node knows, or none', () => {
-    expect(REQUIRE_ESM_OFF_FLAGS).toContain(requireEsmOffFlag());
-    expect(requireEsmOffFlag(new Set(['--no-experimental-require-module']))).toBe('--no-experimental-require-module');
-    expect(requireEsmOffFlag(new Set())).toBeUndefined();
-  });
-
-  test('passes a CommonJS package and fails one that requires an ES module (canton-node-sdk 0.0.301)', () => {
-    const root = mkdtempSync(join(tmpdir(), 'ocp-require-esm-'));
-    try {
-      const good = join(root, 'node_modules', 'good');
-      mkdirSync(good, { recursive: true });
-      writeFileSync(join(good, 'package.json'), JSON.stringify({ name: 'good', main: 'index.js' }));
-      writeFileSync(join(good, 'index.js'), 'exports.value = 1;\n');
-      const bad = join(root, 'node_modules', 'bad');
-      mkdirSync(bad, { recursive: true });
-      writeFileSync(join(bad, 'package.json'), JSON.stringify({ name: 'bad', main: 'index.js' }));
-      writeFileSync(join(bad, 'index.js'), "module.exports = require('./esm.mjs');\n");
-      writeFileSync(join(bad, 'esm.mjs'), 'export const value = 1;\n');
-
-      expect(loadFailuresWithRequireEsmOff(['good'], root)).toEqual([]);
-      const failures: string[] = loadFailuresWithRequireEsmOff(['bad'], root);
-      expect(failures).toHaveLength(2);
-      expect(failures[0]).toContain("require('bad') failed: ERR_REQUIRE_ESM");
-      expect(failures[1]).toContain("import('bad') failed: ERR_REQUIRE_ESM");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
   });
 });

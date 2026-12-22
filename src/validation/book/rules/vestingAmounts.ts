@@ -58,7 +58,7 @@ function checkVestings(security: SecurityTimeline, vestings: StatedVestings, boo
     report.add('zero_vesting_amount', {
       record,
       path: indexPath('vestings', zero),
-      message: `${record.subject} has ${zero.length} vesting(s) with an amount of zero, which the ledger does not keep`,
+      message: `${record.subject} has ${zero.length} vesting(s) with an amount of zero`,
       securityIds,
       details: { indexes: zero },
     });

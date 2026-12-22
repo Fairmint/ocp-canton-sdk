@@ -1,10 +1,11 @@
 /**
  * Replication must submit an edit exactly when the ledger record would change. An edit too few hides a difference; one
- * too many aborts the whole batch, because the v34 contract refuses an edit that changes nothing.
+ * too many aborts the whole batch, because the contract refuses an edit that changes nothing.
  */
 
 import { isDeepStrictEqual } from 'util';
 import { ENTITY_OBJECT_TYPE_MAP } from '../../src/functions/OpenCapTable/capTable/batchTypes';
+import { isOcfEditableEntityType, type OcfEntityType } from '../../src/functions/OpenCapTable/capTable/entityTypes';
 import { loadFixtureRecords, tryWriteToLedgerData, type OcfRecord } from '../utils/fixtureRecords';
 import { readFromLedgerData, replicationEdits } from '../utils/ledgerRoundTrip';
 
@@ -52,8 +53,9 @@ function replaceAt(value: unknown, [head, ...rest]: LeafPath, replacement: strin
 
 const RECORDS = loadFixtureRecords();
 
-test('the fixtures cover every entity type', () => {
-  expect([...RECORDS.keys()].sort()).toEqual(Object.keys(ENTITY_OBJECT_TYPE_MAP).sort());
+test('the fixtures cover every entity type that replication writes', () => {
+  const written = (Object.keys(ENTITY_OBJECT_TYPE_MAP) as OcfEntityType[]).filter(isOcfEditableEntityType);
+  expect([...RECORDS.keys()].sort()).toEqual(written.sort());
 });
 
 test.each([...RECORDS])(

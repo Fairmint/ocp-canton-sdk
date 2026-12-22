@@ -227,38 +227,29 @@ describe('ledger round trip', () => {
     });
   });
 
-  test('a zero-value share number range is dropped by value and does not cause an edit', () => {
-    const readBack = expectConvergentRoundTrip('stockIssuance', {
+  test('every share number range is kept as written, and only a changed one is an edit', () => {
+    const range = (start: string, end: string) => ({ starting_share_number: start, ending_share_number: end });
+    const source = {
       ...stockIssuance,
       share_numbers_issued: [
-        { starting_share_number: '0.0', ending_share_number: '+0' },
-        { starting_share_number: '1', ending_share_number: '100' },
+        range('0.0', '+0'),
+        range('0', '100'),
+        range('9', '3'),
+        range('-1', '100'),
+        range('0.5', '1'),
       ],
-    });
+    };
+    const readBack = expectConvergentRoundTrip('stockIssuance', source);
 
-    expect(readBack.share_numbers_issued).toEqual([{ starting_share_number: '1', ending_share_number: '100' }]);
-  });
-
-  test.each([
-    ['0', '100', 'starting_share_number'],
-    ['-1', '100', 'starting_share_number'],
-    ['9', '3', 'ending_share_number'],
-    ['0', '-1', 'starting_share_number'],
-  ])('a share number range %s-%s is refused by its source index', (start, end, field) => {
-    expect(() =>
-      writeToLedgerData('stockIssuance', {
-        ...stockIssuance,
-        share_numbers_issued: [
-          { starting_share_number: '0', ending_share_number: '0' },
-          { starting_share_number: start, ending_share_number: end },
-        ],
-      })
-    ).toThrow(
-      expect.objectContaining({
-        name: 'OcpValidationError',
-        fieldPath: `stockIssuance.share_numbers_issued[1].${field}`,
-      })
-    );
+    expect(readBack.share_numbers_issued).toEqual([
+      range('0', '0'),
+      range('0', '100'),
+      range('9', '3'),
+      range('-1', '100'),
+      range('0.5', '1'),
+    ]);
+    const without = { ...source, share_numbers_issued: source.share_numbers_issued.slice(1) };
+    expect(replicationEdits('stockIssuance', without, readBack)).toBe(1);
   });
 
   test.each([
@@ -338,19 +329,14 @@ describe('ledger round trip', () => {
     ).toMatchObject({ conversion_rights: [{ type: 'STOCK_CLASS_CONVERSION_RIGHT' }] });
   });
 
-  test('a convertible trigger holding another kind of right names the field and the contract limit', () => {
-    expect(() =>
-      writeToLedgerData(
-        'convertibleIssuance',
-        convertibleWithRight({ conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' } })
-      )
-    ).toThrow(
-      expect.objectContaining({
-        name: 'OcpValidationError',
-        fieldPath: 'convertibleIssuance.conversion_triggers[0].conversion_right.type',
-        classification: 'v34_contract_limit',
-      })
-    );
+  test('a convertible trigger may hold another kind of right', () => {
+    const conversion_right = {
+      type: 'WARRANT_CONVERSION_RIGHT',
+      conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round', discount: false },
+    };
+    expect(expectConvergentRoundTrip('convertibleIssuance', convertibleWithRight(conversion_right))).toMatchObject({
+      conversion_triggers: [{ conversion_right }],
+    });
   });
 
   test.each([
@@ -379,21 +365,19 @@ describe('ledger round trip', () => {
     });
   });
 
-  test('an omitted warrant share-price discount is written as false', () => {
-    expect(
-      expectConvergentRoundTrip(
-        'warrantIssuance',
-        warrantWithRight({
-          type: 'WARRANT_CONVERSION_RIGHT',
-          conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' },
-        })
-      )
-    ).toMatchObject({
-      exercise_triggers: [{ conversion_right: { conversion_mechanism: { discount: false } } }],
-    });
+  test('an omitted warrant share-price discount stays absent', () => {
+    const readBack = expectConvergentRoundTrip(
+      'warrantIssuance',
+      warrantWithRight({
+        type: 'WARRANT_CONVERSION_RIGHT',
+        conversion_mechanism: { type: 'PPS_BASED_CONVERSION', description: 'Next round' },
+      })
+    );
+    const [trigger] = readBack.exercise_triggers as Array<{ conversion_right: { conversion_mechanism: object } }>;
+    expect(trigger?.conversion_right.conversion_mechanism).not.toHaveProperty('discount');
   });
 
-  test('empty trigger texts on a warrant are written as absent, which is all the contract can store', () => {
+  test('empty trigger texts on a warrant are written as absent', () => {
     const source = warrantWithRight({
       type: 'WARRANT_CONVERSION_RIGHT',
       conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'As agreed' },
@@ -440,38 +424,35 @@ describe('ledger round trip', () => {
   ])('vestings of a %s survive in any order, and only a changed one is an edit', (entityType, issuance) => {
     const first = { date: '2024-02-01', amount: '40.50' };
     const second = { date: '2024-03-01', amount: '9.5' };
+    const none = { date: '2024-04-01', amount: '0' };
     const withVestings = (vestings: unknown) => ({ ...issuance, vestings });
 
-    const ledgerObject = expectConvergentRoundTrip(
-      entityType,
-      withVestings([second, { date: '2024-04-01', amount: '0' }, first])
-    );
-    expect(ledgerObject.vestings).toEqual([second, { ...first, amount: '40.5' }]);
+    const ledgerObject = expectConvergentRoundTrip(entityType, withVestings([second, none, first]));
+    expect(ledgerObject.vestings).toEqual([second, none, { ...first, amount: '40.5' }]);
 
-    expect(replicationEdits(entityType, withVestings([first, second]), ledgerObject)).toBe(0);
-    expect(replicationEdits(entityType, withVestings([first]), ledgerObject)).toBe(1);
-    expect(replicationEdits(entityType, withVestings([{ ...first, date: '2025-02-01' }, second]), ledgerObject)).toBe(
-      1
-    );
+    expect(replicationEdits(entityType, withVestings([first, second, none]), ledgerObject)).toBe(0);
+    for (const changed of [
+      [first, second],
+      [first, none],
+      [{ ...first, date: '2025-02-01' }, second, none],
+    ]) {
+      expect(replicationEdits(entityType, withVestings(changed), ledgerObject)).toBe(1);
+    }
     expect(replicationEdits(entityType, issuance, ledgerObject)).toBe(1);
   });
 
-  test('a contradicting option_grant_type is refused, and INTL is stored as a plain option', () => {
-    expect(() =>
-      writeToLedgerData('equityCompensationIssuance', {
-        ...equityCompensationIssuance,
-        compensation_type: 'OPTION_ISO',
-        option_grant_type: 'NSO',
-      })
-    ).toThrow('conflicts with compensation_type');
-
-    const readBack = expectConvergentRoundTrip('equityCompensationIssuance', {
-      ...equityCompensationIssuance,
-      compensation_type: 'OPTION',
-      option_grant_type: 'INTL',
-    });
-    expect(readBack).toMatchObject({ compensation_type: 'OPTION' });
-    expect(readBack).not.toHaveProperty('option_grant_type');
+  test.each([
+    ['OPTION_ISO', 'NSO'],
+    ['OPTION', 'ISO'],
+    ['OPTION', 'INTL'],
+    ['RSU', 'NSO'],
+  ])('a grant keeps compensation_type %s beside option_grant_type %s', (compensation_type, option_grant_type) => {
+    const source = { ...equityCompensationIssuance, compensation_type, option_grant_type };
+    const readBack = expectConvergentRoundTrip('equityCompensationIssuance', source);
+    expect(readBack).toMatchObject({ compensation_type, option_grant_type });
+    expect(replicationEdits('equityCompensationIssuance', { ...source, option_grant_type: undefined }, readBack)).toBe(
+      1
+    );
   });
 
   test('the older OCF spellings of a stock plan and of a plan security are written as the canonical ones', () => {
@@ -495,7 +476,7 @@ describe('ledger round trip', () => {
     ).toMatchObject({ object_type: 'TX_EQUITY_COMPENSATION_ACCEPTANCE' });
   });
 
-  test('a comment of spaces is kept, and an empty one, which the contract cannot store, does not cause an edit', () => {
+  test('a comment of spaces is kept, and an empty one, which the writer leaves out, does not cause an edit', () => {
     const source = { ...stockIssuance, comments: ['', '   ', 'Board note'] };
     expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({ comments: ['   ', 'Board note'] });
 

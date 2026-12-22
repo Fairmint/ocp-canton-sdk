@@ -16,7 +16,7 @@ import {
   requireGeneratedStringArray,
 } from '../../../utils/generatedDamlValidation';
 import { canonicalizeNumeric10 } from '../../../utils/numeric10';
-import { damlAddressToNative, damlTimeToDateString, isRecord } from '../../../utils/typeConversions';
+import { damlAddressToNative, damlDateToDateString, isRecord } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
 function damlEmailToNative(damlEmail: Fairmint.OpenCapTable.Types.Contact.OcfEmail): OcfIssuerInput['email'] {
@@ -33,14 +33,13 @@ function damlPhoneToNative(phone: Fairmint.OpenCapTable.Types.Contact.OcfPhone):
   };
 }
 
-function readOptionalSubdivision(value: unknown, field: string, kind: 'code' | 'name'): string | undefined {
+/** Read an optional subdivision code or name as the ledger holds it. The name is free text, which may be empty. */
+function readOptionalSubdivision(value: unknown, field: string): string | undefined {
   if (value === null || value === undefined) return undefined;
-  const valid = typeof value === 'string' && (kind === 'code' ? /^[A-Z0-9]{1,3}$/.test(value) : value.length > 0);
-  if (!valid) {
-    const expected = kind === 'code' ? 'a 1-3 character uppercase alphanumeric code' : 'a non-empty string';
-    throw new OcpParseError(`Issuer contract field ${field} must be ${expected} when provided`, {
+  if (typeof value !== 'string') {
+    throw new OcpParseError(`Issuer contract field ${field} must be a string when provided`, {
       source: `getIssuerAsOcf.${field}`,
-      code: typeof value === 'string' ? OcpErrorCodes.INVALID_FORMAT : OcpErrorCodes.SCHEMA_MISMATCH,
+      code: OcpErrorCodes.SCHEMA_MISMATCH,
       context: { receivedValue: value },
     });
   }
@@ -219,13 +218,11 @@ export function damlIssuerDataToNative(damlData: Fairmint.OpenCapTable.OCF.Issue
   }
   const subdivisionCode = readOptionalSubdivision(
     decoded.country_subdivision_of_formation,
-    'country_subdivision_of_formation',
-    'code'
+    'country_subdivision_of_formation'
   );
   const subdivisionName = readOptionalSubdivision(
     decoded.country_subdivision_name_of_formation,
-    'country_subdivision_name_of_formation',
-    'name'
+    'country_subdivision_name_of_formation'
   );
   if (subdivisionCode !== undefined && subdivisionName !== undefined) {
     throw new OcpParseError('Issuer contract contains both subdivision code and subdivision name', {
@@ -244,7 +241,7 @@ export function damlIssuerDataToNative(damlData: Fairmint.OpenCapTable.OCF.Issue
     id: dataWithId.id,
     legal_name: decoded.legal_name,
     country_of_formation: decoded.country_of_formation,
-    formation_date: damlTimeToDateString(decoded.formation_date, 'issuer.formation_date'),
+    formation_date: damlDateToDateString(decoded.formation_date, 'issuer.formation_date'),
     ...subdivision,
     tax_ids: [],
     comments: [],
@@ -282,7 +279,7 @@ export async function getIssuerAsOcf(
   });
   const argumentPath = 'Issuer.createArgument';
   const issuerData = extractGeneratedCreateArgumentData(createArgument, argumentPath, {
-    dataField: 'issuer_data',
+    dataField: 'ocf_data',
   }) as unknown as Fairmint.OpenCapTable.OCF.Issuer.IssuerOcfData;
   const native = damlIssuerDataToNative(issuerData);
 

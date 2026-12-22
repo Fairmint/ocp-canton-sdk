@@ -414,7 +414,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(() => normalizeOcfData(input)).toThrow('Invalid stakeholder current_relationship: expected string');
     });
 
-    it('throws when stakeholder current_relationship is an empty string', () => {
+    it('refuses a stakeholder current_relationship that is not one of the enum', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -423,7 +423,7 @@ describe('PlanSecurity alias utilities', () => {
         current_relationship: '   ',
       };
 
-      expect(() => normalizeOcfData(input)).toThrow('Invalid stakeholder current_relationship: empty string');
+      await expect(validateOcfObject(normalizeOcfData(input))).rejects.toThrow(/current_relationship/);
     });
 
     it('maps stock plan stock_class_id to stock_class_ids and removes deprecated field', async () => {
@@ -544,7 +544,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(normalizeOcfData(input)).toMatchObject({ stock_class_ids: [stockClassId] });
     });
 
-    it('canonicalizes deprecated option_grant_type to compensation_type', async () => {
+    it('derives a missing compensation_type from the deprecated option_grant_type, and keeps both', async () => {
       const input = {
         object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
         id: 'eq-1',
@@ -558,15 +558,13 @@ describe('PlanSecurity alias utilities', () => {
         expiration_date: null,
         termination_exercise_windows: [],
         security_law_exemptions: [],
-        compensation_type: 'OPTION',
         option_grant_type: 'NSO',
       };
 
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result.compensation_type).toBe('OPTION_NSO');
-      expect(result).not.toHaveProperty('option_grant_type');
+      expect(result).toMatchObject({ compensation_type: 'OPTION_NSO', option_grant_type: 'NSO' });
     });
 
     it('canonicalizes deprecated plan_security_type to compensation_type', async () => {
@@ -613,7 +611,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(() => normalizeOcfData(input)).toThrow("plan_security_type 'OTHER' is not supported");
     });
 
-    it('throws when option_grant_type conflicts with compensation_type', () => {
+    it('keeps an option_grant_type that disagrees with the compensation_type', () => {
       const input = {
         object_type: 'TX_EQUITY_COMPENSATION_ISSUANCE',
         id: 'eq-1',
@@ -626,7 +624,7 @@ describe('PlanSecurity alias utilities', () => {
         option_grant_type: 'ISO',
       };
 
-      expect(() => normalizeOcfData(input)).toThrow('conflicts with compensation_type');
+      expect(normalizeOcfData(input)).toEqual(input);
     });
 
     it('canonicalizes stock consolidation resulting_security_ids to resulting_security_id', async () => {
@@ -1002,35 +1000,11 @@ describe('PlanSecurity alias utilities', () => {
       ...overrides,
     });
 
-    it('strips remainder: false from vesting condition portions', () => {
-      const result = normalizeOcfData(makeVestingTerms());
-      const conditions = result.vesting_conditions as Array<{ portion?: Record<string, unknown> }>;
-      const cliffPortion = requireDefined(
-        requireDefined(conditions[1], 'cliff vesting condition').portion,
-        'cliff vesting portion'
-      );
-      const monthlyPortion = requireDefined(
-        requireDefined(conditions[2], 'monthly vesting condition').portion,
-        'monthly vesting portion'
-      );
-      expect('remainder' in cliffPortion).toBe(false);
-      expect('remainder' in monthlyPortion).toBe(false);
-    });
-
-    it('preserves remainder: true', () => {
-      const input = makeVestingTerms({
-        vesting_conditions: [
-          {
-            id: 'vc-1',
-            portion: { numerator: '1', denominator: '4', remainder: true },
-            trigger: { type: 'VESTING_START_DATE' },
-            next_condition_ids: [],
-          },
-        ],
-      });
-      const result = normalizeOcfData(input);
-      const conditions = result.vesting_conditions as Array<{ portion?: Record<string, unknown> }>;
-      expect(requireFirst(conditions, 'normalized vesting condition').portion?.remainder).toBe(true);
+    it('keeps the remainder of a portion as written', () => {
+      const conditions = normalizeOcfData(makeVestingTerms()).vesting_conditions as Array<{
+        portion?: Record<string, unknown>;
+      }>;
+      expect(conditions.slice(1).map(({ portion }) => portion?.remainder)).toEqual([false, false]);
     });
 
     it('strips empty comments array', () => {

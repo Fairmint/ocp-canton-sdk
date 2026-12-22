@@ -6,18 +6,20 @@
  * - Canonical typed issuer input acceptance
  */
 
-import type { DisclosedContract, LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
-import {
-  buildCreateIssuerCommand,
-  issuerDataToDaml,
-  normalizeIssuerData,
-} from '../../src/functions/OpenCapTable/issuer/createIssuer';
+import { issuerDataToDaml, normalizeIssuerData } from '../../src/functions/OpenCapTable/issuer/createIssuer';
 import { damlIssuerDataToNative, getIssuerAsOcf } from '../../src/functions/OpenCapTable/issuer/getIssuerAsOcf';
 import type { OcfIssuer } from '../../src/types/native';
+import { TEST_REGISTER_SIGNATORIES } from '../utils/registerEvents';
 
-const GENERATED_CONTEXT = { issuer: 'issuer::party', system_operator: 'system-operator::party' } as const;
+const GENERATED_CONTEXT = {
+  issuer: 'issuer::party',
+  system_operator: 'system-operator::party',
+  transfer_agent: 'transfer-agent::party',
+  cap_table_id: 'cap-table-1',
+} as const;
 
 function captureValidationError(action: () => unknown): OcpValidationError {
   try {
@@ -98,14 +100,7 @@ describe('Issuer Converters', () => {
     });
   });
 
-  describe('buildCreateIssuerCommand', () => {
-    const mockDisclosedContract: DisclosedContract = {
-      templateId: 'test:IssuerAuthorization:1.0.0',
-      contractId: 'contract-123',
-      createdEventBlob: 'blob',
-      synchronizerId: 'sync-1',
-    };
-
+  describe('issuerDataToDaml tax_ids boundary', () => {
     const baseIssuerData = {
       id: 'issuer-001',
       legal_name: 'Test Corporation',
@@ -114,17 +109,13 @@ describe('Issuer Converters', () => {
     };
 
     test('rejects explicit null tax_ids at the typed boundary', () => {
-      const params = {
-        issuerAuthorizationContractDetails: mockDisclosedContract,
-        issuerParty: 'party-1',
-        issuerData: {
-          ...baseIssuerData,
-          tax_ids: null,
-          object_type: 'ISSUER' as const,
-        } as unknown as OcfIssuer,
-      };
+      const issuerData = {
+        ...baseIssuerData,
+        tax_ids: null,
+        object_type: 'ISSUER' as const,
+      } as unknown as OcfIssuer;
 
-      const error = captureValidationError(() => buildCreateIssuerCommand(params));
+      const error = captureValidationError(() => issuerDataToDaml(issuerData));
       expect(error).toMatchObject({
         name: OcpValidationError.name,
         code: OcpErrorCodes.INVALID_FORMAT,
@@ -134,57 +125,27 @@ describe('Issuer Converters', () => {
     });
 
     test('accepts issuer data with undefined tax_ids', () => {
-      const params = {
-        issuerAuthorizationContractDetails: mockDisclosedContract,
-        issuerParty: 'party-1',
-        issuerData: {
-          ...baseIssuerData,
-          // tax_ids is undefined
-          object_type: 'ISSUER' as const,
-        },
-      };
+      // tax_ids is undefined
+      const result = issuerDataToDaml({ ...baseIssuerData, object_type: 'ISSUER' as const });
 
-      // Should not throw
-      const result = buildCreateIssuerCommand(params);
-
-      expect(result.command).toBeDefined();
-      expect(result.disclosedContracts).toBeDefined();
+      expect(result.id).toBe('issuer-001');
+      expect(result.tax_ids).toEqual([]);
     });
 
     test('accepts issuer data with empty tax_ids array', () => {
-      const params = {
-        issuerAuthorizationContractDetails: mockDisclosedContract,
-        issuerParty: 'party-1',
-        issuerData: {
-          ...baseIssuerData,
-          tax_ids: [],
-          object_type: 'ISSUER' as const,
-        },
-      };
+      const result = issuerDataToDaml({ ...baseIssuerData, tax_ids: [], object_type: 'ISSUER' as const });
 
-      // Should not throw
-      const result = buildCreateIssuerCommand(params);
-
-      expect(result.command).toBeDefined();
-      expect(result.disclosedContracts).toBeDefined();
+      expect(result.tax_ids).toEqual([]);
     });
 
     test('accepts issuer data with populated tax_ids array', () => {
-      const params = {
-        issuerAuthorizationContractDetails: mockDisclosedContract,
-        issuerParty: 'party-1',
-        issuerData: {
-          ...baseIssuerData,
-          tax_ids: [{ country: 'US', tax_id: '12-3456789' }],
-          object_type: 'ISSUER' as const,
-        },
-      };
+      const result = issuerDataToDaml({
+        ...baseIssuerData,
+        tax_ids: [{ country: 'US', tax_id: '12-3456789' }],
+        object_type: 'ISSUER' as const,
+      });
 
-      // Should not throw
-      const result = buildCreateIssuerCommand(params);
-
-      expect(result.command).toBeDefined();
-      expect(result.disclosedContracts).toBeDefined();
+      expect(result.tax_ids).toEqual([{ country: 'US', tax_id: '12-3456789' }]);
     });
   });
 
@@ -237,7 +198,7 @@ describe('Issuer Converters', () => {
       legal_name: 'Invalid Issuer',
       country_of_formation: 'US',
       dba: null,
-      formation_date: '2026-01-01T00:00:00.000Z',
+      formation_date: '2026-01-01',
       country_subdivision_of_formation: null,
       country_subdivision_name_of_formation: null,
       tax_ids: [],
@@ -259,41 +220,23 @@ describe('Issuer Converters', () => {
       expect(() => damlIssuerDataToNative(damlIssuer)).toThrow('both subdivision code and subdivision name');
     });
 
-    test.each([
-      ['subdivision code', { country_subdivision_of_formation: '' }, 'country_subdivision_of_formation'],
-      ['subdivision name', { country_subdivision_name_of_formation: '' }, 'country_subdivision_name_of_formation'],
-      [
-        'both subdivisions',
-        { country_subdivision_of_formation: '', country_subdivision_name_of_formation: '' },
-        'country_subdivision_of_formation',
-      ],
-    ])('rejects empty ledger %s', (_case, subdivisionFields, expectedField) => {
+    test('reads an empty ledger subdivision name, which the contract stores', () => {
       const damlIssuer = {
         ...baseDamlIssuer,
-        ...subdivisionFields,
+        country_subdivision_name_of_formation: '',
       } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
 
-      expect(() => damlIssuerDataToNative(damlIssuer)).toThrow(OcpParseError);
-      expect(() => damlIssuerDataToNative(damlIssuer)).toThrow(expectedField);
+      expect(damlIssuerDataToNative(damlIssuer).country_subdivision_name_of_formation).toBe('');
     });
 
-    test.each(['abcd', 'de', 'D-', ' ', '\t', 'ABCD'])('rejects invalid ledger subdivision code %p', (code) => {
+    // The reader returns what the ledger holds and leaves the pattern of a code to the contract and the writers.
+    test.each(['de', 'D-', ' ', '\t'])('reads a ledger subdivision code %p as the ledger holds it', (code) => {
       const damlIssuer = {
         ...baseDamlIssuer,
         country_subdivision_of_formation: code,
       } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
 
-      try {
-        damlIssuerDataToNative(damlIssuer);
-        throw new Error('Expected subdivision parsing to fail');
-      } catch (error) {
-        expect(error).toBeInstanceOf(OcpParseError);
-        expect(error).toMatchObject({
-          code: OcpErrorCodes.INVALID_FORMAT,
-          source: 'getIssuerAsOcf.country_subdivision_of_formation',
-          context: expect.objectContaining({ receivedValue: code }),
-        });
-      }
+      expect(damlIssuerDataToNative(damlIssuer).country_subdivision_of_formation).toBe(code);
     });
 
     test.each(['A', 'D3', 'USA'])('accepts exact ledger subdivision code %p', (code) => {
@@ -312,20 +255,6 @@ describe('Issuer Converters', () => {
       } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
 
       expect(damlIssuerDataToNative(damlIssuer).country_subdivision_name_of_formation).toBe(name);
-    });
-
-    test('rejects an empty ledger subdivision name, which the contract cannot hold', () => {
-      const damlIssuer = {
-        ...baseDamlIssuer,
-        country_subdivision_name_of_formation: '',
-      } as unknown as Parameters<typeof damlIssuerDataToNative>[0];
-
-      expect(() => damlIssuerDataToNative(damlIssuer)).toThrow(
-        expect.objectContaining({
-          code: OcpErrorCodes.INVALID_FORMAT,
-          source: 'getIssuerAsOcf.country_subdivision_name_of_formation',
-        })
-      );
     });
 
     test.each([
@@ -424,10 +353,11 @@ describe('Issuer Converters', () => {
       const getEventsByContractId = jest.fn().mockResolvedValue({
         created: {
           createdEvent: {
+            signatories: TEST_REGISTER_SIGNATORIES,
             templateId: Fairmint.OpenCapTable.OCF.Issuer.Issuer.templateId,
             createArgument: {
               context: GENERATED_CONTEXT,
-              issuer_data: {
+              ocf_data: {
                 ...baseDamlIssuer,
                 initial_shares_authorized: {
                   tag: 'OcfInitialSharesEnum',
@@ -454,10 +384,11 @@ describe('Issuer Converters', () => {
       const getEventsByContractId = jest.fn().mockResolvedValue({
         created: {
           createdEvent: {
+            signatories: TEST_REGISTER_SIGNATORIES,
             templateId: Fairmint.OpenCapTable.OCF.Issuer.Issuer.templateId,
             createArgument: {
               context: GENERATED_CONTEXT,
-              issuer_data: { ...baseDamlIssuer, comments: 42 },
+              ocf_data: { ...baseDamlIssuer, comments: 42 },
             },
           },
         },

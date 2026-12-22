@@ -1,0 +1,8 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "$id": "https://raw.githubusercontent.com/Fairmint/open-captable-protocol-daml/main/ocf-extension/schema/enums/HoldType.schema.json",
+  "title": "Enum - Hold Type",
+  "description": "REGISTER_SETTLEMENT earmarks a quantity of shares for a trade that has not settled. STOP_TRANSFER blocks every terminal transaction on the whole security.",
+  "type": "string",
+  "enum": ["REGISTER_SETTLEMENT", "STOP_TRANSFER"]
+}

@@ -12,15 +12,7 @@ export function checkFieldConflicts(book: Book, report: Reporter): void {
     const securityId = textOf(record.data, 'security_id');
     report.add('option_grant_type_conflict', {
       record,
-      message: `${record.subject} has the option_grant_type ${granted}, but the compensation_type ${compensation}${
-        granted !== 'INTL'
-          ? compensation === 'OPTION'
-            ? `; the ledger keeps OPTION_${granted}`
-            : ''
-          : compensation === 'OPTION'
-            ? '; the ledger keeps only OPTION, so that the option is international is lost'
-            : '; the SDK takes INTL only with OPTION, and the ledger does not keep it'
-      }`,
+      message: `${record.subject} has the option_grant_type ${granted}, but the compensation_type ${compensation}`,
       securityIds: securityId === undefined ? [] : [securityId],
       details: { optionGrantType: granted, compensationType: compensation },
     });

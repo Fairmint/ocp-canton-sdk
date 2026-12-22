@@ -50,8 +50,7 @@ function readRanges({ issuance: record, securityId, issued }: SecurityTimeline, 
     const [start, end] = [unitsOf(range, 'starting_share_number'), unitsOf(range, 'ending_share_number')];
     if (start === undefined || end === undefined) return;
     const text = `${formatUnits(start)}-${formatUnits(end)}`;
-    if (start === 0n && end === 0n)
-      add('placeholder_share_range', index, text, 'name no share, and the ledger does not keep them');
+    if (start === 0n && end === 0n) add('placeholder_share_range', index, text, 'name no share');
     else if (hasFraction(start) || hasFraction(end))
       add('share_range_not_integer', index, text, 'have a fraction, but a number names one share');
     else if (end < start) add('share_range_reversed', index, text, 'end before they start');

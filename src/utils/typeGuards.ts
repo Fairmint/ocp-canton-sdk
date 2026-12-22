@@ -166,6 +166,8 @@ export function isOcfStockLegendTemplate(value: unknown): value is OcfStockLegen
  */
 export function isOcfStockPlan(value: unknown): value is OcfStockPlan {
   try {
+    // parseOcfEntityInput rejects proxies, accessors and other non-JSON shapes before any property inspection, so
+    // the check below never runs a hostile trap.
     parseOcfEntityInput('stockPlan', value);
     return isObject(value) && Array.isArray(value.stock_class_ids);
   } catch {

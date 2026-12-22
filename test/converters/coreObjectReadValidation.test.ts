@@ -48,13 +48,6 @@ describe('core DAML read converter required fields', () => {
 
   test.each([
     ['stakeholder id', () => damlStakeholderDataToNative(asDamlStakeholder({ ...minimalStakeholder, id: '' }))],
-    [
-      'stakeholder legal name',
-      () =>
-        damlStakeholderDataToNative(
-          asDamlStakeholder({ ...minimalStakeholder, name: { ...minimalStakeholder.name, legal_name: '' } })
-        ),
-    ],
     ['document id', () => damlDocumentDataToNative(asDamlDocument({ ...minimalDocument, id: '' }))],
   ])('rejects a missing %s instead of synthesizing an empty required field', (_field, convert) => {
     expect(convert).toThrow(OcpValidationError);
@@ -63,10 +56,22 @@ describe('core DAML read converter required fields', () => {
   test.each([
     ['neither location', { ...minimalDocument, path: null, uri: null }],
     ['both locations', { ...minimalDocument, path: './document.pdf', uri: 'https://example.com/document.pdf' }],
-    ['an empty path', { ...minimalDocument, path: '', uri: null }],
-    ['an empty uri', { ...minimalDocument, path: null, uri: '' }],
   ])('rejects a document with %s', (_case, document) => {
     expect(() => damlDocumentDataToNative(asDamlDocument(document))).toThrow(OcpValidationError);
+  });
+
+  test('reads a required free text that is empty, which OCF allows and the contract stores', () => {
+    const name = { ...minimalStakeholder.name, legal_name: '' };
+    expect(damlStakeholderDataToNative(asDamlStakeholder({ ...minimalStakeholder, name })).name).toMatchObject({
+      legal_name: '',
+    });
+    for (const [path, uri] of [
+      ['', null],
+      [null, ''],
+    ]) {
+      const document = damlDocumentDataToNative(asDamlDocument({ ...minimalDocument, path, uri }));
+      expect(document).toMatchObject(path === null ? { uri: '' } : { path: '' });
+    }
   });
 
   test.each([

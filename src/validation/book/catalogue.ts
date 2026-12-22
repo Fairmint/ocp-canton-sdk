@@ -265,7 +265,7 @@ export const OCF_BOOK_RULES = {
   ),
   vestings_below_quantity: warning('accounting', 'The vestings of a security add up to less than its quantity.'),
   vestings_rounding: warning('accounting', 'The vestings of a security miss its quantity by less than a share.'),
-  zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero, which is not kept on the ledger.'),
+  zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero.'),
   vestings_and_terms_differ: warning(
     'accounting',
     'The vestings and the vesting terms of a security vest different totals.'
@@ -298,10 +298,7 @@ export const OCF_BOOK_RULES = {
     'accounting',
     'The share numbers of an issuance do not match its quantity, which has a fraction of a share.'
   ),
-  placeholder_share_range: warning(
-    'prose',
-    'A range of share numbers is 0 to 0, which names no share and is not kept on the ledger.'
-  ),
+  placeholder_share_range: warning('prose', 'A range of share numbers is 0 to 0, which names no share.'),
   share_numbers_reused: warning('prose', 'Two outstanding securities of a stock class have the same share number.'),
   successor_share_numbers: warning('prose', 'A successor has share numbers that its source did not have.'),
   share_numbers_lost: warning('prose', 'A source has share numbers, but none of its successors has any.'),
@@ -328,7 +325,7 @@ export const OCF_BOOK_RULES = {
   // Fields that contradict each other
   option_grant_type_conflict: warning(
     'prose',
-    'An option_grant_type is not what the compensation_type says. INTL never is, and is not kept on the ledger.'
+    'An option_grant_type is not what the compensation_type says. INTL never is, as there is no such compensation_type.'
   ),
   relationship_conflict: warning(
     'prose',

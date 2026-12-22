@@ -1,0 +1,279 @@
+import { encodeFields, objectClaimId } from '../../src/register/ids';
+import {
+  describeMissingInput,
+  resolveCancelHoldsInputs,
+  resolvePlaceHoldsInputs,
+  resolveSettleInputs,
+  resolveUpdateInputs,
+} from '../../src/register/inputs';
+import type { UpdateOperation } from '../../src/types/register';
+import {
+  baseBook,
+  initialShardOf,
+  objectShard,
+  stakeholder,
+  stockAcceptance,
+  stockClass,
+  stockClassSplit,
+  stockIssuance,
+  stockState,
+  stockTransfer,
+  TestBook,
+  vestingStart,
+  warrantIssuance,
+} from './bookFixtures';
+import { split } from './registerFixtures';
+
+function sorted(ids: Iterable<string>): string[] {
+  return [...new Set(ids)].sort();
+}
+
+function recordIds(records: ReadonlyArray<{ contractId: string }>): string[] {
+  return sorted(records.map((record) => record.contractId));
+}
+
+const TRANSFER: UpdateOperation = {
+  kind: 'stockTransfer',
+  transfer: stockTransfer({ quantity: '100', balance_security_id: 'S-A2' }),
+  resulting: [
+    stockIssuance({ id: 'ISS-B1', security_id: 'S-B1', stakeholder_id: 'SH-B', date: '2024-03-01', quantity: '100' }),
+  ],
+  balance: stockIssuance({ id: 'ISS-A2', security_id: 'S-A2', date: '2024-03-01', quantity: '500' }),
+};
+
+describe('resolveUpdateInputs: new records', () => {
+  it('gives an issuance its class epoch, the records it names and the shards of the IDs it claims', () => {
+    const { inputs, missing } = resolveUpdateInputs(baseBook().index(), [
+      { kind: 'record', type: 'stockIssuance', data: stockIssuance({ id: 'ISS-A2', security_id: 'S-A2' }) },
+    ]);
+
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual([]);
+    expect(inputs.epochs).toEqual(['epoch-CLS-A']);
+    expect(recordIds(inputs.records)).toEqual(['cid-CLS-A', 'cid-SH-A']);
+    expect(sorted(inputs.shards)).toEqual(
+      sorted([objectShard('TX_STOCK_ISSUANCE', 'ISS-A2'), initialShardOf('security', 'S-A2')])
+    );
+  });
+
+  it('needs no input for what the update creates, in either order', () => {
+    const { inputs, missing } = resolveUpdateInputs(new TestBook().index(), [
+      {
+        kind: 'record',
+        type: 'stockIssuance',
+        data: stockIssuance({ id: 'ISS-N', security_id: 'S-N', stakeholder_id: 'SH-N', stock_class_id: 'CLS-N' }),
+      },
+      { kind: 'record', type: 'stakeholder', data: stakeholder('SH-N') },
+      { kind: 'record', type: 'stockClass', data: stockClass('CLS-N') },
+      { kind: 'record', type: 'stockAcceptance', data: stockAcceptance('ACC-N', 'S-N') },
+    ]);
+    expect(missing).toEqual([]);
+    expect(inputs).toMatchObject({ states: [], epochs: [], records: [] });
+  });
+
+  it('names what neither the book nor the update holds, once, at the operation that needs it', () => {
+    const { missing } = resolveUpdateInputs(new TestBook().index(), [
+      { kind: 'record', type: 'stakeholder', data: stakeholder('SH-N') },
+      { kind: 'record', type: 'stockIssuance', data: stockIssuance() },
+    ]);
+    expect(missing.map(describeMissingInput)).toEqual([
+      'operation 1 needs stakeholder SH-A',
+      'operation 1 needs stockClass CLS-A',
+      'operation 1 needs stock class CLS-A',
+    ]);
+  });
+
+  it('gives a transfer its source’s state, and claims every output and the mark of what it wrote', () => {
+    const { inputs, missing } = resolveUpdateInputs(baseBook().index(), [TRANSFER]);
+
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual(['state-S-A1']);
+    expect(inputs.epochs).toEqual(['epoch-CLS-A']);
+    expect(recordIds(inputs.records)).toEqual(['cid-CLS-A', 'cid-SH-A', 'cid-SH-B']);
+    expect(sorted(inputs.shards)).toEqual(
+      sorted([
+        objectShard('TX_STOCK_TRANSFER', 'TR-1'),
+        objectShard('TX_STOCK_ISSUANCE', 'ISS-B1'),
+        objectShard('TX_STOCK_ISSUANCE', 'ISS-A2'),
+        initialShardOf('security', 'S-B1'),
+        initialShardOf('security', 'S-A2'),
+        initialShardOf('written_output', 'S-B1'),
+        initialShardOf('written_output', 'S-A2'),
+      ])
+    );
+  });
+
+  it('marks how a lot that was ever held ended, at the seq the update leaves it at', () => {
+    const book = baseBook({ seq: 3, hold_events_through: '2024-02-10' }).index();
+    const { inputs } = resolveUpdateInputs(book, [
+      { kind: 'record', type: 'stockAcceptance', data: stockAcceptance('ACC-1', 'S-A1') },
+      TRANSFER,
+    ]);
+    for (const seq of ['4', '5']) {
+      expect(inputs.shards).toContain(initialShardOf('hold_history_end', encodeFields(['S-A1', seq, '2024-02-10'])));
+    }
+  });
+
+  it('marks a balance the event names without writing it', () => {
+    const { inputs, missing } = resolveUpdateInputs(baseBook().index(), [
+      {
+        kind: 'stockCancellation',
+        cancellation: {
+          object_type: 'TX_STOCK_CANCELLATION',
+          id: 'CX-1',
+          date: '2024-03-01',
+          security_id: 'S-A1',
+          quantity: '100',
+          reason_text: 'Repriced',
+          balance_security_id: 'S-GONE',
+        },
+        balance: null,
+      },
+    ]);
+    expect(missing).toEqual([]);
+    expect(inputs.shards).toContain(
+      initialShardOf('unwritten_balance', objectClaimId({ objectType: 'TX_STOCK_CANCELLATION', objectId: 'CX-1' }))
+    );
+  });
+
+  it('writes a vesting record on a lot through its state, on a warrant through its issuance', () => {
+    const index = baseBook().record('warrantIssuance', warrantIssuance('WI-1', 'W-1')).index();
+    const onLot = resolveUpdateInputs(index, [
+      { kind: 'record', type: 'vestingStart', data: vestingStart('VS-1', 'S-A1') },
+    ]);
+    expect(onLot.inputs).toMatchObject({ states: ['state-S-A1'], epochs: ['epoch-CLS-A'], records: [] });
+    const onWarrant = resolveUpdateInputs(index, [
+      { kind: 'record', type: 'vestingStart', data: vestingStart('VS-2', 'W-1') },
+    ]);
+    expect(onWarrant.inputs.states).toEqual([]);
+    expect(recordIds(onWarrant.inputs.records)).toEqual(['cid-WI-1']);
+  });
+
+  it('shows what became of an ended lot to a record on it', () => {
+    const index = new TestBook()
+      .record('stakeholder', stakeholder('SH-A'))
+      .record('stockClass', stockClass('CLS-A'))
+      .epoch('CLS-A')
+      .record('stockIssuance', stockIssuance())
+      .record('stockTransfer', stockTransfer())
+      .record('stockIssuance', stockIssuance({ id: 'ISS-B1', security_id: 'S-B1', date: '2024-03-01' }))
+      .state(stockState({ security_id: 'S-B1', origin_transaction_id: 'ISS-B1' }))
+      .index();
+    const { inputs, missing } = resolveUpdateInputs(index, [
+      { kind: 'record', type: 'stockAcceptance', data: stockAcceptance('ACC-1', 'S-A1') },
+    ]);
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual([]);
+    expect(recordIds(inputs.records)).toEqual(['cid-ISS-A1', 'cid-ISS-B1', 'cid-TR-1']);
+  });
+});
+
+describe('resolveUpdateInputs: corrections', () => {
+  it('gives an edited issuance its record, its lot, its epoch and the marks on its security', () => {
+    const { inputs, missing } = resolveUpdateInputs(baseBook().index(), [
+      { kind: 'edit', type: 'stockIssuance', data: stockIssuance({ stakeholder_id: 'SH-B' }) },
+    ]);
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual(['state-S-A1']);
+    expect(recordIds(inputs.records)).toEqual(['cid-CLS-A', 'cid-ISS-A1', 'cid-SH-B']);
+    for (const mark of ['hold_history', 'settlement_history', 'written_output', 'retired_output'] as const) {
+      expect(inputs.shards).toContain(initialShardOf(mark, 'S-A1'));
+    }
+  });
+
+  it('releases a deleted record’s claim', () => {
+    const { inputs } = resolveUpdateInputs(baseBook().index(), [
+      { kind: 'delete', type: 'stakeholder', objectId: 'SH-B' },
+    ]);
+    expect(recordIds(inputs.records)).toEqual(['cid-SH-B']);
+    expect(inputs.shards).toEqual([objectShard('STAKEHOLDER', 'SH-B')]);
+  });
+
+  it('gives a withdrawn split its record, found through the class’s open window', () => {
+    const index = new TestBook()
+      .record('stockClass', stockClass('CLS-A'))
+      .epoch('CLS-A', {
+        frozen: true,
+        splits: [split('SPLIT-1', '2025-01-10', '2', '1')],
+        split_window: { split_id: 'SPLIT-1', converted: false },
+      })
+      .record('stockClassSplit', stockClassSplit('SPLIT-1', 'CLS-A', '2025-01-10'))
+      .index();
+    const { inputs, missing } = resolveUpdateInputs(index, [{ kind: 'withdrawSplit', stockClassId: 'CLS-A' }]);
+    expect(missing).toEqual([]);
+    expect(inputs.epochs).toEqual(['epoch-CLS-A']);
+    expect(recordIds(inputs.records)).toEqual(['cid-SPLIT-1']);
+    expect(inputs.shards).toEqual([objectShard('TX_STOCK_CLASS_SPLIT', 'SPLIT-1')]);
+  });
+
+  it('settles a lot’s units with its state, its origin and the split’s claims and offset mark', () => {
+    const index = new TestBook()
+      .record('stakeholder', stakeholder('SH-A'))
+      .record('stockClass', stockClass('CLS-A'))
+      .epoch('CLS-A', {
+        frozen: true,
+        splits: [split('SPLIT-1', '2024-01-01', '2', '3')],
+        split_window: { split_id: 'SPLIT-1', converted: false },
+      })
+      .record('stockIssuance', stockIssuance())
+      .state(stockState())
+      .index();
+    const { inputs, missing } = resolveUpdateInputs(index, [
+      { kind: 'splitUnitsState', splitId: 'SPLIT-1', securityId: 'S-A1', offset: '100' },
+    ]);
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual(['state-S-A1']);
+    const claim = ['TX_STOCK_ISSUANCE', 'ISS-A1', 'SPLIT-1'];
+    expect(sorted(inputs.shards)).toEqual(
+      sorted([
+        initialShardOf('split_scaled', encodeFields(claim)),
+        initialShardOf('split_stated', encodeFields(claim)),
+        initialShardOf('split_offset', encodeFields([...claim, '1.0'])),
+      ])
+    );
+  });
+
+  it('names a shard to pre-split by its prefix', () => {
+    const index = baseBook().index();
+    expect(resolveUpdateInputs(index, [{ kind: 'preSplitShard', prefix: '00000000' }]).inputs.shards).toEqual([
+      'shard-00000000',
+    ]);
+    expect(resolveUpdateInputs(index, [{ kind: 'preSplitShard', prefix: '000000000' }]).missing).toEqual([
+      { kind: 'shard', operationIndex: 0, id: '000000000' },
+    ]);
+  });
+});
+
+describe('the inputs of holds and settlements', () => {
+  it('marks a lot’s first hold, and its class’s first settlement hold', () => {
+    const placed = resolvePlaceHoldsInputs(baseBook().index(), 'REGISTER_SETTLEMENT', [{ security_id: 'S-A1' }]);
+    expect(placed.missing).toEqual([]);
+    expect(placed.inputs.states).toEqual(['state-S-A1']);
+    expect(sorted(placed.inputs.shards)).toEqual(
+      sorted([
+        initialShardOf('hold_history', 'S-A1'),
+        initialShardOf('settlement_history', 'S-A1'),
+        initialShardOf('class_settlement_history', 'CLS-A'),
+      ])
+    );
+    const held = baseBook({ hold_events_through: '2024-02-01', settlement_history: true }).index();
+    expect(resolvePlaceHoldsInputs(held, 'REGISTER_SETTLEMENT', [{ security_id: 'S-A1' }]).inputs.shards).toEqual([]);
+  });
+
+  it('cancels and settles through each lot’s state, claiming only a new buyer', () => {
+    const index = baseBook().index();
+    expect(resolveCancelHoldsInputs(index, [{ security_id: 'S-A1' }]).inputs).toMatchObject({
+      states: ['state-S-A1'],
+      epochs: ['epoch-CLS-A'],
+      shards: [],
+    });
+    expect(resolveCancelHoldsInputs(index, [{ security_id: 'S-X' }]).missing).toEqual([
+      { kind: 'state', operationIndex: 0, id: 'S-X' },
+    ]);
+    const lots = [{ kind: 'release' as const, hold: { security_id: 'S-A1', hold_id: 'H-1' } }];
+    const buyer = { kind: 'new' as const, stakeholder: stakeholder('SH-NEW') };
+    expect(resolveSettleInputs(index, buyer, lots as never).inputs.shards).toEqual([
+      objectShard('STAKEHOLDER', 'SH-NEW'),
+    ]);
+  });
+});

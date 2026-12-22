@@ -5,7 +5,8 @@
 
 import type { OcfEntityType } from '../../src/functions/OpenCapTable/capTable/batchTypes';
 import { convertToOcf, decodeDamlEntityData } from '../../src/functions/OpenCapTable/capTable/damlToOcf';
-import { buildOcfEditData } from '../../src/functions/OpenCapTable/capTable/generatedBatchOperations';
+import type { OcfEditableEntityType } from '../../src/functions/OpenCapTable/capTable/entityTypes';
+import { convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import { diffOcfObjects } from '../../src/utils/ocfComparison';
 import { normalizeOcfData } from '../../src/utils/planSecurityAliases';
 import { computeReplicationDiff } from '../../src/utils/replicationHelpers';
@@ -14,8 +15,7 @@ type OcfRecord = Record<string, unknown>;
 
 /** The DAML record the SDK would submit for this object. */
 export function writeToLedgerData(entityType: OcfEntityType, source: OcfRecord): OcfRecord {
-  const operation = buildOcfEditData(...([entityType, source] as unknown as Parameters<typeof buildOcfEditData>));
-  return operation.value;
+  return convertToDamlData(entityType as OcfEditableEntityType, source as never);
 }
 
 /** The OCF object the SDK reads for a DAML record. */
@@ -29,8 +29,6 @@ export function replicationEdits(entityType: OcfEntityType, source: OcfRecord, l
   const diff = computeReplicationDiff(
     [{ entityType, data: source }],
     {
-      capTableContractId: 'cap-table',
-      issuerContractId: 'issuer',
       entities: new Map([[entityType, new Set([id])]]),
       contractIds: new Map(),
       securityIds: new Map(),

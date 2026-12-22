@@ -1,6 +1,9 @@
 import { OcpValidationError } from '../../../errors/OcpValidationError';
-import type { OcfEntityArguments } from '../../../functions/OpenCapTable/capTable/batchTypes';
-import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../../../functions/OpenCapTable/capTable/entityTypes';
+import {
+  isOcfEditableEntityType,
+  mapOcfObjectTypeToEntityType,
+  type OcfEditableEntityType,
+} from '../../../functions/OpenCapTable/capTable/entityTypes';
 import { convertToDaml } from '../../../functions/OpenCapTable/capTable/ocfToDaml';
 import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
@@ -16,7 +19,7 @@ import { indexPath, type Reporter } from '../report';
 export function checkLedger(book: Book, report: Reporter): void {
   for (const record of book.allRecords) {
     const entityType = mapOcfObjectTypeToEntityType(record.type);
-    if (!record.isValid || entityType === null) continue;
+    if (!record.isValid || entityType === null || !isOcfEditableEntityType(entityType)) continue;
     const refusal = refusalOf(entityType, record);
     if (refusal !== undefined) {
       report.add('not_writable', {
@@ -39,9 +42,12 @@ export function checkLedger(book: Book, report: Reporter): void {
   }
 }
 
-function refusalOf(entityType: OcfEntityType, { source }: BookRecord): { path: string; reason: string } | undefined {
+function refusalOf(
+  entityType: OcfEditableEntityType,
+  { source }: BookRecord
+): { path: string; reason: string } | undefined {
   try {
-    convertToDaml(...([entityType, source] as unknown as OcfEntityArguments));
+    convertToDaml(entityType, source as never);
     return undefined;
   } catch (error) {
     // `ocfObject` stands for the whole object.

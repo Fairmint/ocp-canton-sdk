@@ -26,7 +26,7 @@ describe('normalizePercentageString', () => {
         name: 'OcpValidationError',
         fieldPath: 'warrantIssuance.discount',
         code: 'OUT_OF_RANGE',
-        classification: 'v34_contract_limit',
+        classification: 'contract_limit',
         message: expect.stringContaining('empty OCF Percentage') as unknown,
       })
     );

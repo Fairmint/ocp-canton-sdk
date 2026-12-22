@@ -34,16 +34,14 @@ export function resolveConversionRightType(right: Readonly<Record<string, unknow
 }
 
 /**
- * Copy a stock class or issuance with the values its conversion rights leave out: the `type` of a right, and
- * `discount: false` of a price-per-share mechanism, which OCF lets out only when there is no discount.
+ * Copy a stock class or issuance with the `type` its conversion rights leave out.
  */
-export function withStatedConversionDefaults<T>(value: T): T {
-  if (Array.isArray(value)) return value.map(withStatedConversionDefaults) as T;
+export function withStatedConversionRightTypes<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withStatedConversionRightTypes) as T;
   if (value === null || typeof value !== 'object') return value;
   const copy = Object.fromEntries(
-    Object.entries(value).map(([field, item]) => [field, withStatedConversionDefaults(item)])
+    Object.entries(value).map(([field, item]) => [field, withStatedConversionRightTypes(item)])
   );
-  if (copy.type === 'PPS_BASED_CONVERSION') copy.discount ??= false;
   const impliedType = copy.type === undefined ? impliedConversionRightType(copy) : undefined;
   return (impliedType === undefined ? copy : { type: impliedType, ...copy }) as T;
 }

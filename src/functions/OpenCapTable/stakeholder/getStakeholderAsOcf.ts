@@ -36,8 +36,7 @@ function damlPhoneToNative(phone: Fairmint.OpenCapTable.Types.Contact.OcfPhone):
 }
 
 function damlContactInfoToNative(damlInfo: Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfo): ContactInfo {
-  // Validate required field
-  if (!damlInfo.name.legal_name) {
+  if (typeof damlInfo.name.legal_name !== 'string') {
     throw new OcpValidationError('contactInfo.name.legal_name', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: damlInfo.name.legal_name,
@@ -89,7 +88,8 @@ export function damlStakeholderDataToNative(
     });
   }
   const legalName = (nameData as Record<string, unknown>).legal_name;
-  if (typeof legalName !== 'string' || legalName.length === 0) {
+  // OCF allows an empty name, and the ledger stores one.
+  if (typeof legalName !== 'string') {
     throw new OcpValidationError('stakeholder.name.legal_name', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: legalName,
@@ -166,14 +166,9 @@ export async function getStakeholderAsOcf(
 
   function hasStakeholderData(
     arg: unknown
-  ): arg is { stakeholder_data: Fairmint.OpenCapTable.OCF.Stakeholder.StakeholderOcfData } {
+  ): arg is { ocf_data: Fairmint.OpenCapTable.OCF.Stakeholder.StakeholderOcfData } {
     const record = arg as Record<string, unknown>;
-    return (
-      typeof arg === 'object' &&
-      arg !== null &&
-      'stakeholder_data' in record &&
-      typeof record.stakeholder_data === 'object'
-    );
+    return typeof arg === 'object' && arg !== null && 'ocf_data' in record && typeof record.ocf_data === 'object';
   }
 
   if (!hasStakeholderData(createArgument)) {
@@ -183,7 +178,7 @@ export async function getStakeholderAsOcf(
     });
   }
 
-  const stakeholder = damlStakeholderDataToNative(createArgument.stakeholder_data);
+  const stakeholder = damlStakeholderDataToNative(createArgument.ocf_data);
 
   return { stakeholder, contractId: params.contractId };
 }

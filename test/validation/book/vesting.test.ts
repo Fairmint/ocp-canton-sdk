@@ -400,8 +400,8 @@ describe('explicit vestings', () => {
         condition('start', ON_START, ['end'], fixed('60')),
         condition('end', ON_EVENT, [], part('1', '2')),
       ];
-      expect(vested('110', chain, '100')).toEqual(['vestings_exceed_quantity', 'not_writable?']);
-      expect(vested('100', chain, '80')).toEqual(['vestings_exceed_quantity', 'not_writable?']);
+      expect(vested('110', chain, '100')).toEqual(['vestings_exceed_quantity']);
+      expect(vested('100', chain, '80')).toEqual(['vestings_exceed_quantity']);
       expect(vested('60', chain, '60')).toEqual(['vestings_and_terms_differ?']);
     });
 
@@ -519,7 +519,7 @@ describe('explicit vestings', () => {
   it('of an estimated warrant say little', () => {
     const estimated = { quantity_source: 'HUMAN_ESTIMATED' };
     expect(findings([warrant('w', { ...estimated, ...tranches([D, '150']) })])).toEqual(['vestings_exceed_uncertain?']);
-    expect(findings([warrant('w', tranches([D, '150']))])).toEqual(['vestings_exceed_quantity', 'not_writable?']);
+    expect(findings([warrant('w', tranches([D, '150']))])).toEqual(['vestings_exceed_quantity']);
   });
 
   it('scale with splits', () => {

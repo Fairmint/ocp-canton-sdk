@@ -466,10 +466,9 @@ describe('convertibles', () => {
 describe('events of zero', () => {
   it('change nothing and are suspicious only as such', () => {
     const nothing = stockCancellation('x', 's', '0');
-    expect(findings([stock('s'), nothing])).toEqual(['zero_quantity?', 'not_writable?']);
+    expect(findings([stock('s'), nothing])).toEqual(['zero_quantity?']);
     expect(findings([stock('s'), nothing, stockCancellation('y', 's', '100', { date: LATER })])).toEqual([
       'zero_quantity?',
-      'not_writable?',
     ]);
   });
 });

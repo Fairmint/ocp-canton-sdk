@@ -10,12 +10,12 @@ type StockLegendTemplateCreateArgument = Fairmint.OpenCapTable.OCF.StockLegendTe
 type DamlStockLegendTemplateOcfData = Fairmint.OpenCapTable.OCF.StockLegendTemplate.StockLegendTemplateOcfData;
 
 export function damlStockLegendTemplateDataToNative(damlData: DamlStockLegendTemplateOcfData): OcfStockLegendTemplate {
-  if (!damlData.name) {
+  if (typeof damlData.name !== 'string') {
     throw new OcpValidationError('stockLegendTemplate.name', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
     });
   }
-  if (!damlData.text) {
+  if (typeof damlData.text !== 'string') {
     throw new OcpValidationError('stockLegendTemplate.text', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
     });
@@ -45,7 +45,7 @@ export async function getStockLegendTemplateAsOcf(
     expectedTemplateId: Fairmint.OpenCapTable.OCF.StockLegendTemplate.StockLegendTemplate.templateId,
   });
   const contract = createArgument as StockLegendTemplateCreateArgument;
-  const stockLegendTemplate = damlStockLegendTemplateDataToNative(contract.template_data);
+  const stockLegendTemplate = damlStockLegendTemplateDataToNative(contract.ocf_data);
 
   return { stockLegendTemplate, contractId: params.contractId };
 }

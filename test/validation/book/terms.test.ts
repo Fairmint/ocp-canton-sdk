@@ -1,4 +1,4 @@
-import { OcpValidationError, validateOcfBook } from '../../../src';
+import { OcpValidationError, validateOcfBook, type OcfBookRuleId } from '../../../src';
 import { addPeriod } from '../../../src/validation/book/dates';
 import { findings } from './bookFindings';
 import {
@@ -474,8 +474,7 @@ describe('expiration', () => {
         }),
         warrant('v', { date: LATER, stakeholder_id: 'bob', warrant_expiration_date: D }),
       ])
-      // Legal OCF, but the contract refuses an expiration before the issuance.
-    ).toEqual(['not_writable?']);
+    ).toEqual([]);
   });
 });
 
@@ -756,18 +755,6 @@ describe('what the ledger does not keep', () => {
   it.each<[string, OcfJson, string, RegExp]>([
     ['an empty comment', stock('s', { comments: ['', 'Paid', ''] }), 'TX_STOCK_ISSUANCE:iss-s/comments[0,2]', /ledger/],
     [
-      'an international option',
-      option('o', { option_grant_type: 'INTL', compensation_type: 'OPTION' }),
-      'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o',
-      /ledger keeps only OPTION/,
-    ],
-    [
-      'an option whose type is only in the deprecated field',
-      option('o', { option_grant_type: 'ISO', compensation_type: 'OPTION' }),
-      'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o',
-      /ledger keeps OPTION_ISO/,
-    ],
-    [
       'an empty optional text',
       stakeholder('carol', { name: { legal_name: 'Carol', first_name: '' } }),
       'STAKEHOLDER:carol/name.first_name',
@@ -779,6 +766,14 @@ describe('what the ledger does not keep', () => {
       'TX_STOCK_ISSUANCE:iss-s/vesting_terms_id',
       /ledger does not keep/,
     ],
+  ])('is reported: %s', (_name, record, subject, message) => {
+    expect(validateOcfBook([...definitions(), record]).violations).toMatchObject([
+      { severity: 'warning', subject, message: expect.stringMatching(message) },
+    ]);
+  });
+
+  it.each<[string, OcfJson, OcfBookRuleId]>([
+    ['an international option', option('o', { option_grant_type: 'INTL' }), 'option_grant_type_conflict'],
     [
       'a vesting of zero',
       stock('s', {
@@ -787,27 +782,17 @@ describe('what the ledger does not keep', () => {
           { date: D, amount: '0' },
         ],
       }),
-      'TX_STOCK_ISSUANCE:iss-s/vestings[1]',
-      /ledger does not keep/,
+      'zero_vesting_amount',
     ],
     [
       'the share numbers 0 to 0',
       stock('s', { share_numbers_issued: [{ starting_share_number: '0', ending_share_number: '0' }] }),
-      'TX_STOCK_ISSUANCE:iss-s/share_numbers_issued[0]',
-      /ledger does not keep/,
+      'placeholder_share_range',
     ],
-  ])('is reported: %s', (_name, record, subject, message) => {
-    expect(validateOcfBook([...definitions(), record]).violations).toMatchObject([
-      { severity: 'warning', subject, message: expect.stringMatching(message) },
-    ]);
-  });
-
-  it('is reported with the refusal of the writers: an international option of another type', () => {
-    const subject = 'TX_EQUITY_COMPENSATION_ISSUANCE:iss-o';
-    expect(validateOcfBook([...definitions(), option('o', { option_grant_type: 'INTL' })]).violations).toMatchObject([
-      { rule: 'option_grant_type_conflict', subject, message: expect.stringMatching(/takes INTL only with OPTION/) },
-      { rule: 'not_writable', subject, message: expect.stringMatching(/"INTL" conflicts with .* "OPTION_NSO"/) },
-    ]);
+  ])('is not %s: that is reported without a word about the ledger', (_name, record, rule) => {
+    const { violations } = validateOcfBook([...definitions(), record]);
+    expect(violations).toMatchObject([{ severity: 'warning', rule }]);
+    expect(violations[0]?.message).not.toMatch(/ledger/);
   });
 
   it('is not a relationship that its list lacks, which contradicts the list', () => {
