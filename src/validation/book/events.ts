@@ -1,5 +1,5 @@
 import { objectOf, textOf, textsOf, unitsOf, type BookRecord } from './records';
-import type { Units } from './units';
+import { ONE, type Units } from './units';
 
 export type SecurityFamily = 'stock' | 'equity_compensation' | 'warrant' | 'convertible';
 
@@ -105,17 +105,28 @@ export function resultsMayChangeFamily(action: EventAction): boolean {
 
 /**
  * Order of one security's events within a day: the day's paperwork first, then what draws on it, then what may take only
- * part of it, then its end.
+ * part of it, then its end. The quantity of a converted convertible need not say whether that was all, so it comes last
+ * among those that may leave something.
  */
 export function rankWithinDay(event: BookEvent): number {
-  const { action, quantity, families } = event;
+  const { action, quantity } = event;
+  if (action === 'return_to_pool') return 6;
   if (isTerminal(action)) {
-    const isWhole = quantity === undefined || (action === 'conversion' && families.includes('convertible'));
-    return mayLeaveRest(event) && !isWhole ? 3 : 4;
+    if (!mayLeaveRest(event) || quantity === undefined || isWholeNote(event)) return 5;
+    return countsOtherUnits(event) ? 4 : 3;
   }
   if (action === 'exercise' || action === 'release') return 2;
-  if (action === 'repricing') return 1;
-  return action === 'return_to_pool' ? 5 : 0;
+  return action === 'repricing' ? 1 : 0;
+}
+
+/** Whether a converted quantity need not count the money that the convertible holds. */
+export function countsOtherUnits({ action, families }: BookEvent): boolean {
+  return action === 'conversion' && families.includes('convertible');
+}
+
+/** Whether the event converts one unit of a convertible and names no balance: that is the whole note. */
+export function isWholeNote(event: BookEvent): boolean {
+  return countsOtherUnits(event) && event.quantity?.units === ONE && event.balanceId === undefined;
 }
 
 /** A quantity of shares, or an amount of money for convertibles. */

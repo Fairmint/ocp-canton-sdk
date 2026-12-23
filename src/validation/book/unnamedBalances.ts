@@ -27,18 +27,15 @@ const keyOf = ({ family, stakeholderId, classId }: SecurityTimeline, date: strin
 /**
  * Finds the issuances that no event claims and that look like what a partial event left: of the same holder, class and
  * day, and with the same quantity. Nothing tells whether such an issuance is the balance or another security, so its
- * shares and those that stayed in the source are only counted once. Each stands for one step.
+ * shares and those that stayed in the source are only counted once. Each stands for one step, and rather for the last
+ * one of a security than for one after which the security was still used.
  */
 export function findUnnamedBalances(
   securities: Iterable<SecurityTimeline>,
   claims: ReadonlyMap<string, readonly SuccessorClaim[]>
 ): UnnamedBalanceIndex {
   const all = [...securities];
-  const partial = all.flatMap((source) =>
-    source.steps.flatMap((step, index) =>
-      leavesRest(step) && step.event.balanceId === undefined ? [{ source, step, index }] : []
-    )
-  );
+  const partial = all.map(partialSteps).filter((steps) => steps.length > 0);
   const of = new Map<SecurityTimeline, UnnamedBalances>();
   const afterStep = new Map<SecurityStep, SecurityTimeline>();
   const sourceOf = new Map<string, SecurityTimeline>();
@@ -50,8 +47,8 @@ export function findUnnamedBalances(
     if (issued === undefined || claims.has(securityId) || end?.event.action === 'retraction') continue;
     pushTo(candidates, keyOf(security, issuedOn, issued.units), security);
   }
-  const found = new Map<SecurityTimeline, Array<{ balance: SecurityTimeline; step: SecurityStep; index: number }>>();
-  for (const { source, step, index } of partial) {
+  const lastFirst = partial.flat().sort((a, b) => Number(a.isUsedLater) - Number(b.isUsedLater));
+  for (const { source, step } of lastFirst) {
     const group = candidates.get(keyOf(source, step.date, step.draw?.remainder ?? 0n));
     // The first one that is left. A security is not its own balance.
     const place = group?.[group.length - 1] === source ? group.length - 2 : (group?.length ?? 0) - 1;
@@ -59,17 +56,30 @@ export function findUnnamedBalances(
     if (balance === undefined) continue;
     afterStep.set(step, balance);
     sourceOf.set(balance.securityId, source);
-    pushTo(found, source, { step, balance, index });
   }
-  for (const [source, entries] of found) {
-    const last = entries[entries.length - 1];
-    const isUsedLater = source.steps
-      .slice((last?.index ?? 0) + 1)
-      .some(({ event }) => event.action !== 'return_to_pool');
-    of.set(source, {
-      balances: entries.map(({ balance }) => balance),
-      replacedOn: isUsedLater ? undefined : last?.step.date,
+  for (const steps of partial) {
+    const found = steps.flatMap(({ source, step, isUsedLater }) => {
+      const balance = afterStep.get(step);
+      return balance === undefined ? [] : [{ source, balance, replacedOn: isUsedLater ? undefined : step.date }];
     });
+    const last = found[found.length - 1];
+    if (last === undefined) continue;
+    of.set(last.source, { balances: found.map(({ balance }) => balance), replacedOn: last.replacedOn });
   }
   return { of, afterStep, sourceOf };
+}
+
+interface PartialStep {
+  readonly source: SecurityTimeline;
+  readonly step: SecurityStep;
+  readonly isUsedLater: boolean;
+}
+
+/** The steps of a security that took part of it and named no balance, in their order. */
+function partialSteps(source: SecurityTimeline): PartialStep[] {
+  const uses = source.steps.filter(({ event }) => event.action !== 'return_to_pool');
+  const last = uses[uses.length - 1];
+  return uses
+    .filter((step) => leavesRest(step) && step.event.balanceId === undefined)
+    .map((step) => ({ source, step, isUsedLater: step !== last }));
 }

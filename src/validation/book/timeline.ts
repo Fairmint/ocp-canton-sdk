@@ -1,8 +1,10 @@
 import { countPrefix } from './collections';
 import { laterDate } from './dates';
 import {
+  countsOtherUnits,
   issuedQuantity,
   isTerminal,
+  isWholeNote,
   mayLeaveRest,
   rankWithinDay,
   type BookEvent,
@@ -166,7 +168,7 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
     target = target === undefined ? undefined : advance(target, input, date);
     const quantity = usableQuantity(event, issued);
     const use: Use = { event, date, before, target, quantity };
-    const rest = movesNothing(event) ? undefined : restOf(use, nextUses[index], input, issued);
+    const rest = movesNothing(event) ? undefined : restOf(use, nextUses[index] ?? [], input, issued);
     let draw: Draw | undefined;
     let doubt = uncertainty;
     if (before !== undefined && quantity !== undefined) {
@@ -259,14 +261,15 @@ export function takesSomething({ action }: BookEvent): boolean {
   return isTerminal(action) || action === 'exercise' || action === 'release';
 }
 
-/** For each event, the next one that takes something of the security. */
-function findNextUses(events: readonly DatedEvent[]): Array<DatedEvent | undefined> {
-  const next = new Array<DatedEvent | undefined>(events.length);
-  let use: DatedEvent | undefined;
+/** For each event, the next one that takes something of the security, and the next one that reprices it. */
+function findNextUses(events: readonly DatedEvent[]): Array<readonly DatedEvent[]> {
+  const next = new Array<readonly DatedEvent[]>(events.length);
+  let [taking, repricing]: Array<DatedEvent | undefined> = [];
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    next[index] = use;
+    next[index] = [taking, repricing].filter((entry) => entry !== undefined);
     const entry = events[index];
-    if (entry !== undefined && takesSomething(entry.event) && !movesNothing(entry.event)) use = entry;
+    if (entry?.event.action === 'repricing') repricing = entry;
+    else if (entry !== undefined && takesSomething(entry.event) && !movesNothing(entry.event)) taking = entry;
   }
   return next;
 }
@@ -283,10 +286,6 @@ interface Rest {
   readonly target: Holding | undefined;
 }
 
-/** Whether a converted quantity need not count the money that the convertible holds. */
-const countsOtherUnits = ({ action, families }: BookEvent): boolean =>
-  action === 'conversion' && families.includes('convertible');
-
 /**
  * What stays in the security after an event that ends others, or `undefined` when this one ends it. An event that names
  * no balance leaves what it does not take. When the numbers can also be read as taking everything, the next use of the
@@ -294,12 +293,12 @@ const countsOtherUnits = ({ action, families }: BookEvent): boolean =>
  */
 function restOf(
   { event, before, target, quantity }: Use,
-  next: DatedEvent | undefined,
+  nextUses: readonly DatedEvent[],
   input: TimelineInput,
   issued: StatedQuantity | undefined
 ): Rest | undefined {
   if (!isTerminal(event.action) || !mayLeaveRest(event) || quantity === undefined) return undefined;
-  const { splits, family, issuance } = input;
+  const { splits, issuance } = input;
   const draws = before === undefined ? [] : waysToEnd(before, quantity, splits).filter(isCovered);
   const mayTakeAll = draws.some(takesEverything);
   const isPart = draws.some((draw) => !takesEverything(draw));
@@ -313,25 +312,24 @@ function restOf(
     target: targetLeft,
   };
   if (before === undefined ? targetLeft !== undefined && hasSome(targetLeft) : isPart && !mayTakeAll) return rest;
-  if (next === undefined) return undefined;
 
-  const holdings = [rest.holding, rest.target].flatMap((holding) =>
-    holding === undefined ? [] : [advance(holding, input, next.date)]
-  );
-  const taken = usableQuantity(next.event, issued);
-  const isOpen =
-    taken === undefined ||
-    (family === 'convertible' && countsOtherUnits(next.event)) ||
-    (next.event.action === 'release' && isPerformanceUnit(issuance));
   const isRounded = draws.some((draw) => takesEverything(draw) && draw.remainder !== 0n);
-  const fits = holdings.some((holding) =>
-    isOpen
-      ? hasSome(holding) || (isRounded && mayHoldShare(holding))
-      : waysToDraw(holding, taken, splits).some(
-          (draw) => isCovered(draw) && (draw.reading.units > 0n || draw.reading.tolerance > 0n)
-        )
-  );
-  return fits ? rest : undefined;
+  const isLeftFor = (next: DatedEvent): boolean => {
+    const taken = usableQuantity(next.event, issued);
+    const isOpen =
+      taken === undefined ||
+      countsOtherUnits(next.event) ||
+      (next.event.action === 'release' && isPerformanceUnit(issuance));
+    return [rest.holding, rest.target].some((left) => {
+      if (left === undefined) return false;
+      const holding = advance(left, input, next.date);
+      if (isOpen) return hasSome(holding) || (isRounded && mayHoldShare(holding));
+      return waysToDraw(holding, taken, splits).some(
+        (draw) => isCovered(draw) && (draw.reading.units > 0n || draw.reading.tolerance > 0n)
+      );
+    });
+  };
+  return nextUses.some(isLeftFor) ? rest : undefined;
 }
 
 /** Whether some reading of a holding is more than rounding. */
@@ -344,7 +342,10 @@ function mayHoldShare({ readings }: Holding): boolean {
   return readings.some(({ units, tolerance }) => units + tolerance > ONE);
 }
 
-/** Why something may be left after an event that takes everything as far as the numbers tell. */
+/**
+ * Why something may be left after an event that takes everything as far as the numbers tell. A converted quantity is no
+ * reason: {@link restOf} lets the security go on whenever the next event takes no more than it can have held.
+ */
 function doubtOfEnd(
   { event, date, before, target, quantity }: Use,
   input: TimelineInput,
@@ -361,9 +362,7 @@ function doubtOfEnd(
   if (before === undefined && target === undefined) return 'the quantity of the security is not known';
   const doubt = input.mayHoldMore(date) ?? splitsDoubt;
   if (doubt !== undefined || before === undefined) return doubt;
-  if (before.isIncomplete) return TOO_MANY_READINGS;
-  const isAll = waysToEnd(before, quantity, input.splits).some((draw) => isCovered(draw) && takesEverything(draw));
-  return countsOtherUnits(event) && !isAll ? CONVERTED_UNITS : undefined;
+  return before.isIncomplete ? TOO_MANY_READINGS : undefined;
 }
 
 /**
@@ -449,13 +448,9 @@ function orderEvents(input: TimelineInput, issuedOn: string): DatedEvent[] {
 function usableQuantity(event: BookEvent, issued: StatedQuantity | undefined): Units | undefined {
   const { quantity } = event;
   if (quantity === undefined || quantity.units < 0n) return undefined;
-  if (event.action === 'conversion') {
-    // A converted quantity of a convertible is in security units, not money. One unit with no balance is the whole note.
-    // Any other number is compared all the same, because the finding is only ever a warning.
-    const isWholeNote =
-      event.families.includes('convertible') && quantity.units === ONE && event.balanceId === undefined;
-    return isWholeNote ? undefined : quantity.units;
-  }
+  // A converted quantity of a convertible is in security units, not money. Unless it says that the note was converted as
+  // a whole, it is compared all the same, because the finding is only ever a warning.
+  if (event.action === 'conversion') return isWholeNote(event) ? undefined : quantity.units;
   return quantity.currency === issued?.currency ? quantity.units : undefined;
 }
 

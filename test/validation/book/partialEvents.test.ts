@@ -224,6 +224,66 @@ describe('an event that takes part of a security and names no balance', () => {
     expect(history('100', '200', '10')).toEqual(['quantity_mismatch_uncertain?']);
   });
 
+  it('may be a conversion, which never says how much money is left', () => {
+    const safe300 = safe('s', { investment_amount: usd('300') });
+    const convert = (id: string, date: string, fields: OcfJson = {}) => [
+      tx('TX_CONVERTIBLE_CONVERSION', id, {
+        security_id: 's',
+        reason_text: 'Round',
+        trigger_id: 'c1',
+        quantity_converted: '500',
+        resulting_security_ids: [`to-${id}`],
+        date,
+        ...fields,
+      }),
+      stock(`to-${id}`, { date, quantity: '500' }),
+    ];
+    const errors = (...history: OcfJson[][]) =>
+      findings([safe300, ...history.flat()]).filter((rule) => !rule.endsWith('?'));
+    expect(errors(convert('x', D), convert('y', NEXT), [cancelSafe('z', 's', '300', { date: LATER })])).toEqual([]);
+    // But no more than the security ever held.
+    expect(errors(convert('x', D), [cancelSafe('z', 's', '301', { date: LATER })])).toEqual(['two_terminal_events']);
+    expect(
+      errors([cancelSafe('w', 's', '100')], convert('x', NEXT), [cancelSafe('z', 's', '201', { date: LATER })])
+    ).toEqual(['two_terminal_events']);
+
+    // On one day it comes before what ends the security, whatever the ids say.
+    const named = { balance_security_id: 'b' };
+    const balance = safe('b', { date: D, investment_amount: usd('50') });
+    for (const [first, second] of [
+      ['x', 'y'],
+      ['y', 'x'],
+    ] as const) {
+      expect(errors(convert(first, D), [cancelSafe(second, 's', '100', named), balance])).toEqual([]);
+      expect(errors(convert(first, D), convert(second, D, named), [balance])).toEqual([]);
+      expect(errors(convert(first, D), convert(second, D, { quantity_converted: undefined }))).toEqual([]);
+    }
+  });
+
+  it('is not excused by the interest of a balance', () => {
+    const note = safe('b', { date: D, investment_amount: usd('10'), convertible_type: 'NOTE' });
+    const history = [safe('s'), note, cancelSafe('x', 's', '101', { balance_security_id: 'b' })];
+    expect(findings(history)).toContain('overdraw');
+  });
+
+  it('left something when the security is repriced afterwards', () => {
+    const reprice = tx('TX_EQUITY_COMPENSATION_REPRICING', 'z', {
+      security_id: 'o',
+      new_exercise_price: usd('2'),
+      date: LAST,
+    });
+    // One share is a third of the grant after the split, or all of a grant that the split did not adjust.
+    const history = (taken: string) =>
+      findings([
+        option('o', { quantity: '1' }),
+        stockSplit('split', '3', '1', { date: NEXT }),
+        optionCancellation('x', 'o', taken, { date: LATER }),
+        reprice,
+      ]).filter((rule) => !rule.endsWith('?'));
+    expect(history('1')).toEqual([]);
+    expect(history('3')).toEqual(['event_after_end']);
+  });
+
   it('may name its own security, which is wrong but says the same', () => {
     const own = { balance_security_id: 's' };
     const rest = findings([
@@ -278,6 +338,30 @@ describe('what stays in a security', () => {
     }
   });
 
+  it('is rather replaced by an issuance when nothing else happens to the security', () => {
+    // Both leave 200 on one day. The rest of `s` is used later, so the issuance is what stayed in `t`.
+    const history = [
+      small('600'),
+      lot('s', of300),
+      lot('t', of300),
+      stockCancellation('x', 's', '100'),
+      stockCancellation('y', 't', '100'),
+      lot('u', { quantity: '200', date: D }),
+      tx('TX_STOCK_REISSUANCE', 'z', { security_id: 's', resulting_security_ids: ['r'], date: NEXT }),
+      lot('r', { quantity: '200', date: NEXT }),
+      tx('TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT', 'a', {
+        stock_class_id: 'b',
+        new_shares_authorized: '400',
+        date: NEXT,
+      }),
+    ];
+    const { violations } = validateOcfBook([...definitions(), ...history]);
+    expect(violations.filter(({ rule }) => rule === 'class_over_authorized')).toEqual([]);
+    expect(violations.filter(({ rule }) => rule === 'unlinked_successor')).toMatchObject([
+      { recordIds: ['iss-u', 'y'] },
+    ]);
+  });
+
   const plan = (reserved: string) => stockPlan('small', { initial_shares_reserved: reserved });
   const grant = (id: string, fields: OcfJson = {}) => option(id, { stock_plan_id: 'small', ...fields });
   const back = (id: string, from: string, quantity: string, date = D) =>
@@ -328,5 +412,18 @@ describe('what stays in a security', () => {
     ];
     expect(over(history('300'))).toEqual([]);
     expect(over(history('301'))).toEqual(['plan_over_reserved?']);
+  });
+
+  it('can return after a retraction, in the units of either side of a split', () => {
+    // Issued before the split of its day: 300 are 900 after it, and 450 after the second one.
+    const history = (returned: string) => [
+      stock('s', { quantity: '300', date: D, stock_plan_id: 'plan' }),
+      stockSplit('split-1', '3', '1', { date: D }),
+      stockSplit('split-2', '1', '2', { date: NEXT }),
+      stockRetraction('y', 's', { date: NEXT }),
+      poolReturn('r', 's', returned, { date: NEXT }),
+    ];
+    expect(over(history('450'))).toEqual([]);
+    expect(over(history('2000'))).toEqual(['return_exceeds_released']);
   });
 });

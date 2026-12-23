@@ -1,6 +1,7 @@
 import type { Book, EventEffect } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
 import {
+  countsOtherUnits,
   eventQuantity,
   ISSUANCE_FAMILIES,
   issuedQuantity,
@@ -158,12 +159,11 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
   const balance = balanceId === undefined ? undefined : book.securities.get(balanceId);
   const balanceOn = balance?.issuedOn;
   // A converted quantity of a convertible counts security units, while the convertible holds money.
+  const ownUncertainty = countsOtherUnits(event)
+    ? 'the converted quantity may count something other than the principal'
+    : (step.uncertainty ?? book.unitsDoubt(family, security.issuedOn, step.date));
   const uncertainty =
-    family === 'convertible' && action === 'conversion'
-      ? 'the converted quantity may count something other than the principal'
-      : (step.uncertainty ??
-        balance?.uncertainty ??
-        book.unitsDoubt(family, security.issuedOn, step.date, balanceOn ?? step.date));
+    ownUncertainty ?? balance?.uncertainty ?? book.unitsDoubt(family, step.date, balanceOn ?? step.date);
 
   if (remainder < 0n && !takesEverything(draw)) {
     const cause = reportMismatch(
@@ -174,7 +174,7 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
         expected: available,
         actual: quantity,
         message: `${record.subject} takes ${formatUnits(quantity)}, but only ${formatUnits(available)} remain of ${securityId}`,
-        uncertainty: uncertainty ?? reasonForMore(security, action),
+        uncertainty: ownUncertainty ?? reasonForMore(security, action),
       },
       report
     );

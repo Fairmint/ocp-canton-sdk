@@ -57,6 +57,8 @@ interface Released {
   readonly security: SecurityTimeline;
   readonly date: string;
   readonly units: Units;
+  /** The most that it may have been: a retraction states no quantity, so the readings of its security tell. */
+  readonly most: Units;
 }
 
 type Dated = Pick<Released, 'date' | 'units'>;
@@ -232,8 +234,16 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
           units = step.uncertainty === undefined ? draw.reading.units : units;
         isReduced ||= leavesRest(step);
         if (units === undefined) isUncertain = true;
-        else if (units > 0n)
-          released.push({ step, security, date: step.date, units: splits.inUnitsOf(step.date, units) });
+        else if (units > 0n) {
+          const read = action === 'retraction' ? (step.before ?? []).map((reading) => reading.units) : [];
+          released.push({
+            step,
+            security,
+            date: step.date,
+            units: splits.inUnitsOf(step.date, units),
+            most: splits.inUnitsOf(step.date, largest([units, ...read])),
+          });
+        }
       }
     }
     const mix = mixes.find(securities[0]?.securityId ?? '');
@@ -442,13 +452,14 @@ function tallyOn(end: string, { securities, splits, ...lineage }: Lineage): Tall
   const [returns, released, granted] = [known(lineage.returns), known(lineage.released), known(lineage.granted)];
   const mostOf = (entries: readonly Dated[]): Units =>
     sum(entries.map((entry) => largest(readingsOf(entry, splits, end))));
+  const freedAtMost = released.map(({ date, most }) => ({ date, units: most }));
   return {
     returns,
     returned: totalOn(end, returns, splits),
     freed: totalOn(end, released, splits),
     outstanding: sum(securities.map(({ splits: own, quantityOn }) => own.inUnitsOf(end, quantityOn(end) ?? 0n))),
     least: sum(returns.map((entry) => leastOf(entry, splits, end))),
-    most: mostOf(released),
+    most: mostOf(freedAtMost),
     grantedAtMost: mostOf(granted),
     tolerance: toleranceOf({ splits, returns, released }),
   };
@@ -467,7 +478,7 @@ function firstExcess(lineage: Lineage, end: string): Tally | undefined {
       grant += 1;
     }
     for (let next = released[release]; next !== undefined && next.date <= date; next = released[release]) {
-      most += largest(readingsOf(next, splits, end));
+      most += largest(readingsOf({ date: next.date, units: next.most }, splits, end));
       release += 1;
     }
     const allowance = splits.splits.length > 0 ? ONE * BigInt(index + 1 + release) : 0n;
