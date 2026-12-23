@@ -4,7 +4,7 @@ import { compareText, groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { usedUpOn, type SecurityTimeline } from '../timeline';
+import { takesSomething, usedUpOn, type SecurityTimeline } from '../timeline';
 import { formatUnits } from '../units';
 
 /** Ids that must be unique, and records that look like the same thing twice. */
@@ -175,13 +175,16 @@ function checkProbableDuplicates(book: Book, report: Reporter): void {
 }
 
 /**
- * The day a security ended, or was exercised or released in full. An exercised warrant may have a remainder, but nobody
- * can tell unless something happens to it.
+ * The day a security ended, was exercised or released in full, or was replaced by what looks like its balance. An
+ * exercised warrant may have a remainder, but nobody can tell unless something happens to it.
  */
-function lastedUntil(security: SecurityTimeline): string | undefined {
+function lastedUntil(security: SecurityTimeline, book: Book): string | undefined {
   const { end, steps, family } = security;
   if (end !== undefined) return end.date;
-  if (family === 'warrant') return steps.filter(({ event }) => event.action === 'exercise').pop()?.date;
+  const replacedOn = book.unnamedBalances.of.get(security)?.replacedOn;
+  if (replacedOn !== undefined) return replacedOn;
+  if (family === 'warrant' && steps.some(({ event }) => event.action === 'exercise'))
+    return steps.filter(({ event }) => takesSomething(event)).pop()?.date;
   return usedUpOn(security);
 }
 
@@ -202,7 +205,7 @@ function checkCustomIds(book: Book, report: Reporter): void {
     // Sweep by issuance date: a balance or reissued certificate may keep the number, because its source has ended. Of
     // those issued on one day, the first to end may be the source of the others.
     const ordered = securities
-      .map((security) => ({ security, until: lastedUntil(security) ?? FOREVER }))
+      .map((security) => ({ security, until: lastedUntil(security, book) ?? FOREVER }))
       .sort((a, b) => compareText(a.security.issuedOn, b.security.issuedOn) || compareText(a.until, b.until));
     const overlapping = new Set<SecurityTimeline>();
     let last: (typeof ordered)[number] | undefined;

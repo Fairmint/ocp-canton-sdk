@@ -89,17 +89,33 @@ export function isTerminal(action: EventAction): boolean {
   return TERMINAL_ACTIONS.has(action);
 }
 
+/**
+ * Whether what the event does not take stays in its security: it can take part of one, and names no other for the rest.
+ * OCF does not require a balance on any such event. One that names its own source says the same.
+ */
+export function mayLeaveRest({ action, balanceId, sourceIds }: BookEvent): boolean {
+  if (action === 'reissuance' || action === 'consolidation' || action === 'retraction') return false;
+  return balanceId === undefined || sourceIds.includes(balanceId);
+}
+
 /** Whether the results of the event need not be of its own instrument. */
 export function resultsMayChangeFamily(action: EventAction): boolean {
   return action === 'conversion' || action === 'exercise' || action === 'release';
 }
 
-/** Order of one security's events within a day: the day's paperwork first, then what draws on it, then its end. */
-export function rankWithinDay(action: EventAction): number {
-  if (isTerminal(action)) return 3;
+/**
+ * Order of one security's events within a day: the day's paperwork first, then what draws on it, then what may take only
+ * part of it, then its end.
+ */
+export function rankWithinDay(event: BookEvent): number {
+  const { action, quantity, families } = event;
+  if (isTerminal(action)) {
+    const isWhole = quantity === undefined || (action === 'conversion' && families.includes('convertible'));
+    return mayLeaveRest(event) && !isWhole ? 3 : 4;
+  }
   if (action === 'exercise' || action === 'release') return 2;
   if (action === 'repricing') return 1;
-  return action === 'return_to_pool' ? 4 : 0;
+  return action === 'return_to_pool' ? 5 : 0;
 }
 
 /** A quantity of shares, or an amount of money for convertibles. */

@@ -25,9 +25,8 @@ import { absolute, formatUnits, largest, ONE, scaleUnits, smallest, sum, type Un
 export function checkQuantities(book: Book, report: Reporter): void {
   for (const record of book.allRecords) checkSign(record, report);
 
-  const candidates = new BalanceCandidates(book);
   for (const event of book.events) {
-    for (const effect of book.effectsOf(event)) checkDraw(event, effect, book, report, candidates);
+    for (const effect of book.effectsOf(event)) checkDraw(event, effect, book, report);
     if (event.action === 'transfer') checkTransferResults(event, book, report);
     if (event.action === 'consolidation') checkConsolidation(event, book, report);
     if (event.action === 'reissuance') checkReissuance(event, book, report);
@@ -149,13 +148,7 @@ function issuedTo(id: string, source: SecurityTimeline, book: Book): Units | und
     : issued.units;
 }
 
-function checkDraw(
-  event: BookEvent,
-  { security, step }: EventEffect,
-  book: Book,
-  report: Reporter,
-  candidates: BalanceCandidates
-): void {
+function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book, report: Reporter): void {
   const { draw } = step;
   if (draw === undefined || movesNothing(event)) return;
   const { record, action, balanceId } = event;
@@ -218,7 +211,7 @@ function checkDraw(
   }
 
   if (balanceId === undefined) {
-    const candidate = candidates.find(security, step.date, remainder);
+    const candidate = book.unnamedBalances.afterStep.get(step);
     // Interest only adds to the principal, so taking less than the principal is a partial event even with interest.
     const certain = family === 'convertible' && action !== 'conversion' && book.issuances.get(securityId)?.length === 1;
     const cause = reportMismatch(
@@ -230,7 +223,7 @@ function checkDraw(
         actual: quantity,
         message:
           `${record.subject} takes ${formatUnits(quantity)} of the ${formatUnits(available)} in ${securityId} ` +
-          `and names no balance security for the other ${formatUnits(remainder)}`,
+          `and names no balance security, so the other ${formatUnits(remainder)} stay in ${securityId}`,
         uncertainty: certain ? undefined : uncertainty,
         details: {
           remainder: formatUnits(remainder),
@@ -625,32 +618,4 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
     },
     report
   );
-}
-
-/** Issuances that no event claims, to find the balance a partial event forgot to name. */
-class BalanceCandidates {
-  private index: Map<string, SecurityTimeline[]> | undefined;
-
-  constructor(private readonly book: Book) {}
-
-  find(source: SecurityTimeline, date: string, remainder: Units): SecurityTimeline | undefined {
-    this.index ??= this.build();
-    return this.index.get(this.key(source, date, remainder))?.find((candidate) => candidate !== source);
-  }
-
-  private key({ family, stakeholderId, classId }: SecurityTimeline, date: string, units: Units): string {
-    return JSON.stringify([family, stakeholderId ?? null, classId ?? null, date, formatUnits(units)]);
-  }
-
-  private build(): Map<string, SecurityTimeline[]> {
-    const index = new Map<string, SecurityTimeline[]>();
-    for (const security of this.book.securities.values()) {
-      if (security.issued === undefined || this.book.claims.has(security.securityId)) continue;
-      const key = this.key(security, security.issuedOn, security.issued.units);
-      const group = index.get(key);
-      if (group === undefined) index.set(key, [security]);
-      else group.push(security);
-    }
-    return index;
-  }
 }

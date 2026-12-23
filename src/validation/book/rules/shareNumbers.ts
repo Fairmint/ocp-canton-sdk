@@ -5,7 +5,7 @@ import type { BookEvent } from '../events';
 import { objectsOf, unitsOf } from '../records';
 import { indexPath, type Reporter } from '../report';
 import { hasFraction } from '../splits';
-import type { SecurityTimeline } from '../timeline';
+import { leavesRest, type SecurityTimeline } from '../timeline';
 import { absolute, formatUnits, ONE } from '../units';
 
 /** Whole share numbers, both ends included. */
@@ -205,11 +205,15 @@ function checkReuse(
   }
 }
 
-/** The day from which a lot no longer has its share numbers. */
-function numbersEndOn({ end, splits, issuedOn }: SecurityTimeline): string | undefined {
+/**
+ * The day from which a lot no longer has its share numbers, or it is not known which: nothing says which shares left a
+ * lot that goes on with fewer.
+ */
+function numbersEndOn({ end, steps, splits, issuedOn }: SecurityTimeline): string | undefined {
   const split = splits.splits[splits.countThrough(issuedOn)]?.date;
-  if (end === undefined || (split !== undefined && split < end.date)) return split;
-  return end.date;
+  const last = steps.find(leavesRest) ?? end;
+  if (last === undefined || (split !== undefined && split < last.date)) return split;
+  return last.date;
 }
 
 /** Whether a split between two securities gave every share a new number. */

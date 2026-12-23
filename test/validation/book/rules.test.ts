@@ -462,16 +462,6 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockCancellation('x', 's', '100'), accept('a', 's')],
     [stock('s'), stockCancellation('x', 's', '100'), accept('a', 's', on('2021-01-02'))]
   ),
-  used_after_partial: book(
-    [
-      option('o'),
-      optionCancellation('x', 'o', '40', { balance_security_id: 'b' }),
-      option('b', { date: D, quantity: '60' }),
-      optionCancellation('y', 'b', '60', on('2022-01-01')),
-    ],
-    [option('o'), optionCancellation('x', 'o', '40'), optionCancellation('y', 'o', '60', on('2022-01-01'))],
-    ['partial_without_balance']
-  ),
   multiple_acceptances: book([stock('s'), accept('a', 's')], [stock('s'), accept('a', 's'), accept('b', 's')]),
   retraction_after_activity: book(
     [stock('s'), stockRetraction('x', 's')],

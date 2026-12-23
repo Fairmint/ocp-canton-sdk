@@ -4,7 +4,7 @@ import { addPeriod, parseDate } from '../dates';
 import { isTerminal, sourcePath, type EventAction } from '../events';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
+import type { SecurityTimeline } from '../timeline';
 
 /** The order of events: nothing before an issuance, nothing after the end, and outputs on the day of their event. */
 export function checkLifecycle(book: Book, report: Reporter): void {
@@ -151,15 +151,9 @@ function checkAdjustmentDates(book: Book, report: Reporter): void {
   }
 }
 
-/** Whether a step took part of its security without saying where the rest went. */
-export function losesRemainder({ event, draw }: SecurityStep): boolean {
-  return draw !== undefined && draw.remainder > 0n && !takesEverything(draw) && event.balanceId === undefined;
-}
-
 function checkEnd(security: SecurityTimeline, report: Reporter): void {
   const { securityId, steps } = security;
   const securityIds = [securityId];
-  const continued: SecurityStep[] = [];
   let exhaustedOn: string | undefined;
 
   for (const step of steps) {
@@ -184,8 +178,15 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
     const ending = `${securityId} was ended by ${details.endedBy} on ${details.endedOn}`;
     const terminal = isTerminal(action);
     const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
-    if (active && losesRemainder(endedBy)) {
-      continued.push(step);
+    if (active && endedBy.endDoubt !== undefined) {
+      const check = (terminal ? 'two_terminal_events' : 'event_after_end') satisfies OcfBookRuleId;
+      report.add('quantity_mismatch_uncertain', {
+        record,
+        path: event.sourceIds.length > 1 ? `${check}/${securityId}` : check,
+        message: `${record.subject} takes more of a security of which nothing is known to be left: ${ending} (not certain: ${endedBy.endDoubt})`,
+        securityIds,
+        details: { check, uncertainty: endedBy.endDoubt, ...details },
+      });
     } else if (terminal) {
       report.add('two_terminal_events', {
         record,
@@ -211,18 +212,6 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
       });
     }
   }
-
-  const [first] = continued;
-  if (first === undefined) return;
-  report.add('used_after_partial', {
-    subject: `SECURITY:${securityId}`,
-    message:
-      `${continued.length} event(s) from ${first.event.record.subject} on still use ${securityId} after ` +
-      `${first.endedBy?.event.record.subject ?? 'a partial event'} took part of it and named no balance`,
-    recordIds: continued.map(({ event }) => event.record.id),
-    securityIds,
-    date: first.date,
-  });
 }
 
 function checkAcceptances({ securityId, steps }: SecurityTimeline, report: Reporter): void {

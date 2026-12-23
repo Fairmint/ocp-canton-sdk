@@ -97,7 +97,7 @@ export class Reporter {
 
   /**
    * Marks a finding as the likely root of whatever else is found on a security: later findings that name the security
-   * get it as their `causedBy`. The first mark stays.
+   * get it as their `causedBy`. The first mark stays. An error is never put down to a warning, which may be the truth.
    */
   blame(securityId: string, cause: OcfBookViolationRef): void {
     if (!this.causes.has(securityId)) this.causes.set(securityId, cause);
@@ -111,7 +111,8 @@ export class Reporter {
     if (this.causes.size === 0) return undefined;
     for (const securityId of securityIds) {
       const cause = this.causes.get(securityId);
-      if (cause !== undefined && !(cause.rule === rule && cause.subject === subject)) return cause;
+      if (cause === undefined || (cause.rule === rule && cause.subject === subject)) continue;
+      if (OCF_BOOK_RULES[rule].severity === 'warning' || OCF_BOOK_RULES[cause.rule].severity === 'error') return cause;
     }
     return undefined;
   }

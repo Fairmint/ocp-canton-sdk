@@ -1,13 +1,13 @@
 import { finiteAuthorization, type Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { compareText, groupBy, pushTo } from '../collections';
+import { compareText, countPrefix, groupBy, pushTo } from '../collections';
 import { parseDate } from '../dates';
 import { EVER, findExcesses, type Excess, type LevelChange, type LimitChange } from '../levels';
 import { textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import type { ClassSplits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { formatUnits, ONE, type Units } from '../units';
+import { formatUnits, largest, ONE, type Units } from '../units';
 
 /**
  * Outstanding stock against authorized shares, over the whole history. Repurchased shares leave the total, because OCF
@@ -56,9 +56,34 @@ function outstandingByClass(book: Book): Map<string, LevelChange[]> {
     const { family, classId, end } = security;
     // A retracted issuance never took effect.
     if (family !== 'stock' || classId === undefined || end?.event.action === 'retraction') continue;
-    for (const change of holdingChanges(security, book.splitsOf(classId))) pushTo(classes, classId, change);
+    for (const change of countedChanges(security, book)) pushTo(classes, classId, change);
   }
   return classes;
+}
+
+/**
+ * What a security adds to its class. Shares that stayed in it, and that another issuance may hold as their balance, are
+ * counted there and only once.
+ */
+function countedChanges(security: SecurityTimeline, book: Book): LevelChange[] {
+  const splits = book.splitsOf(security.classId);
+  const changes = holdingChanges(security, splits);
+  const unnamed = book.unnamedBalances.of.get(security);
+  if (unnamed === undefined) return changes;
+  const totalsOf = (parts: readonly LevelChange[]) => findExcesses({ changes: parts, limits: [], splits }).totals;
+  const own = totalsOf(changes);
+  const others = totalsOf(unnamed.balances.flatMap((balance) => holdingChanges(balance, splits)));
+  // Both have an entry for the day of every split.
+  const totalOn = (totals: typeof own, day: string): Units =>
+    totals[countPrefix(totals, ({ date }) => date <= day) - 1]?.total ?? 0n;
+  let counted = { units: 0n, from: EVER };
+  return [...new Set([...own, ...others].map(({ date }) => date))].sort(compareText).map((date) => {
+    const isReplaced = unnamed.replacedOn !== undefined && date >= unnamed.replacedOn;
+    const units = isReplaced ? 0n : largest([totalOn(own, date) - totalOn(others, date), 0n]);
+    const before = splits.scaleBetween(counted.units, counted.from, date);
+    counted = { units, from: date };
+    return { date, units: units - before, record: security.issuance };
+  });
 }
 
 function holdingChanges({ intervals, splits, issuance }: SecurityTimeline, classSplits: ClassSplits): LevelChange[] {

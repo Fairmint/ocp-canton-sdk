@@ -1,7 +1,7 @@
 import type { SuccessorClaim } from './book';
-import { pushTo } from './collections';
+import { compareText, pushTo } from './collections';
 import { laterDate } from './dates';
-import { issuedQuantity, type BookEvent } from './events';
+import { issuedQuantity, isTerminal, mayLeaveRest, type BookEvent } from './events';
 import { textOf, type BookRecord } from './records';
 import type { ClassSplits } from './splits';
 import { absolute, ONE, scaleUnits, sum, type Units } from './units';
@@ -126,12 +126,15 @@ function isAhead(
     for (const sourceId of event.sourceIds) {
       const source = book.issuances.get(sourceId)?.[0];
       const takesAll = event.action === 'consolidation' || event.action === 'reissuance';
-      const units = takesAll ? issuedUnits(source) : event.quantity?.units;
       const on = event.record.date;
-      const from = takesAll ? source?.date : on;
-      if (units === undefined || from === undefined || on === undefined) return true;
+      if (on === undefined) return true;
       const ownSplit = ahead.get(sourceId);
-      const readings = holdingsOn(on, units, from, ownSplit === undefined ? all : all.without(ownSplit));
+      const own = ownSplit === undefined ? all : all.without(ownSplit);
+      const lot = takesAll
+        ? leftOf(source, book.eventsOn.get(sourceId) ?? [], on, own)
+        : { units: event.quantity?.units, from: on };
+      if (lot?.units === undefined) return true;
+      const readings = holdingsOn(on, lot.units, lot.from, own);
       before.push(isSplitOf(sourceId) ? readings.map((held) => scaleUnits(held, denominator, numerator)) : readings);
       after.push(isSplitOf(sourceId) ? readings : readings.map((held) => scaleUnits(held, numerator, denominator)));
     }
@@ -140,6 +143,32 @@ function isAhead(
   // A share that the split rounded stands for as many before it as the split makes into one.
   const rounded = scaleUnits(ONE, denominator, numerator) * BigInt(sourceIds.filter(isSplitOf).length);
   return explains(after, issued, tolerance) || !explains(before, issued, tolerance + rounded);
+}
+
+/** What a lot holds after the events until a day that left the rest in it, with the day of the last of them. */
+function leftOf(
+  issuance: BookRecord | undefined,
+  events: readonly BookEvent[],
+  on: string,
+  splits: ClassSplits
+): { units: Units; from: string } | undefined {
+  let [units, from] = [issuedUnits(issuance), issuance?.date];
+  if (units === undefined || from === undefined) return undefined;
+  const parts = events
+    .flatMap((event) => {
+      const { quantity, record } = event;
+      const isPart = isTerminal(event.action) && mayLeaveRest(event) && quantity !== undefined && quantity.units > 0n;
+      return isPart && record.date !== undefined && record.date <= on
+        ? [{ date: record.date, taken: quantity.units }]
+        : [];
+    })
+    .sort((a, b) => compareText(a.date, b.date));
+  for (const { date, taken } of parts) {
+    const left: Units = splits.scaleBetween(units, from, date) - taken;
+    units = left < 0n ? 0n : left;
+    from = date;
+  }
+  return { units, from };
 }
 
 /** Whether lots add up to a quantity. Several are only added up as the units rule reads them. */

@@ -1,9 +1,10 @@
 import type { Book } from '../book';
 import { laterDate } from '../dates';
+import { isTerminal, mayLeaveRest } from '../events';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { formatUnits, sum, type Units } from '../units';
+import { formatUnits, largest, sum, type Units } from '../units';
 
 /**
  * Exercises of warrants. A WarrantExercise states neither a quantity nor a balance, so how much was exercised shows only
@@ -35,8 +36,14 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
   if (source !== 'INSTRUMENT_FIXED' && source !== 'INSTRUMENT_MAX') return;
   const last = exercises[exercises.length - 1];
   const { delivered, date: deliveredOn } = deliveredBy(exercises, book) ?? {};
-  const quantity = deliveredOn === undefined ? undefined : quantityOf(security, deliveredOn, book);
-  if (last === undefined || delivered === undefined || quantity === undefined) return;
+  const issued = deliveredOn === undefined ? undefined : quantityOf(security, deliveredOn, book);
+  if (last === undefined || delivered === undefined || deliveredOn === undefined || issued === undefined) return;
+  // What was cancelled or transferred before cannot be exercised.
+  const taken = steps
+    .slice(0, steps.indexOf(last))
+    .filter(({ event }) => isTerminal(event.action) && mayLeaveRest(event))
+    .map(({ event, date }) => security.splits.scaleBetween(event.quantity?.units ?? 0n, date, deliveredOn));
+  const quantity = largest([issued - sum(taken), 0n]);
 
   const details = { quantity: formatUnits(quantity), delivered: formatUnits(delivered) };
   if (delivered > quantity) {

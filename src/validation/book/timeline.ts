@@ -1,7 +1,9 @@
+import { countPrefix } from './collections';
 import { laterDate } from './dates';
 import {
   issuedQuantity,
   isTerminal,
+  mayLeaveRest,
   rankWithinDay,
   type BookEvent,
   type SecurityFamily,
@@ -15,8 +17,8 @@ import { absolute, largest, ONE, smallest, type Units } from './units';
  * What one security holds over time.
  *
  * The timeline applies every event whatever is wrong with it and goes on from the best state it can tell: an over-draw
- * leaves zero, and a partial event that names no balance still ends its security. It reports nothing. The rule groups
- * read the result.
+ * leaves zero. What a partial event leaves without naming a balance stays in the security, which goes on with less. It
+ * reports nothing. The rule groups read the result.
  */
 
 /** One way to read what a security holds at a moment. The first reading of a list is the default one. */
@@ -57,6 +59,8 @@ export interface SecurityStep {
   readonly draw: Draw | undefined;
   /** Why a mismatch is not certain to be an error. Absent for numbers that not even that reason explains. */
   readonly uncertainty: string | undefined;
+  /** Only for a step that ended the security: why something may have been left all the same. */
+  readonly endDoubt: string | undefined;
 }
 
 /**
@@ -101,6 +105,8 @@ export interface TimelineInput {
   readonly splits: ClassSplits;
   /** A reason that holds for the whole life of the security. */
   readonly uncertainty: string | undefined;
+  /** Why the security may hold more on a day than its quantities tell. */
+  readonly mayHoldMore: (date: string) => string | undefined;
   readonly events: readonly BookEvent[];
   /** What the issuance of a balance or result security states. */
   readonly issuedBy: (securityId: string) => { date: string | undefined; quantity: Units | undefined } | undefined;
@@ -126,63 +132,86 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
 
   let holding = issued === undefined || issued.units < 0n ? undefined : issuedHolding(input, issued.units, issuedOn);
   /**
-   * Stock units before their first release, or a warrant before its first exercise. A payout, or an exercise of a
-   * quantity that OCF does not record, explains any number that is left, up to these.
+   * Stock units before their first release, a warrant before its first exercise, or a convertible before it was converted
+   * in part, less what was taken since in quantities that count. A payout, or a quantity that OCF does not record or that
+   * counts something else, explains any number that is left, up to these.
    */
   let target: Holding | undefined;
   const initialUncertainty = input.uncertainty ?? splits.doubtOn(issuedOn);
   let uncertainty = initialUncertainty;
+  let splitsDoubt = splits.doubtOn(issuedOn);
   let end: SecurityStep | undefined;
   const steps: SecurityStep[] = [];
   const intervals = new IntervalList(issuedOn, holding?.readings[0]?.units);
+  const nextUses = findNextUses(ordered);
 
-  for (const { event, date } of ordered) {
+  for (const [index, { event, date }] of ordered.entries()) {
     const terminal = isTerminal(event.action);
-    const draws = event.action === 'exercise' || event.action === 'release';
-    if (end !== undefined || (!terminal && !draws)) {
-      steps.push({ event, date, endedBy: end, before: undefined, draw: undefined, uncertainty });
+    if (end !== undefined || !takesSomething(event)) {
+      steps.push({
+        event,
+        date,
+        endedBy: end,
+        before: undefined,
+        draw: undefined,
+        uncertainty,
+        endDoubt: undefined,
+      });
       continue;
     }
 
-    uncertainty ??= splits.doubtOn(date);
+    splitsDoubt ??= splits.doubtOn(date);
+    uncertainty ??= splitsDoubt;
     const before = holding === undefined ? undefined : advance(holding, input, date);
     target = target === undefined ? undefined : advance(target, input, date);
     const quantity = usableQuantity(event, issued);
+    const use: Use = { event, date, before, target, quantity };
+    const rest = movesNothing(event) ? undefined : restOf(use, nextUses[index], input, issued);
     let draw: Draw | undefined;
     let doubt = uncertainty;
     if (before !== undefined && quantity !== undefined) {
       const left = terminal ? leftBy(event, input, date) : undefined;
-      draw = left === undefined ? drawPart(before, quantity, splits) : drawTerminal(before, quantity, left, splits);
+      if (left === undefined) draw = drawPart(before, quantity, splits);
+      else if (mayLeaveRest(event)) draw = drawInPlace(before, quantity, rest !== undefined, splits);
+      else draw = drawTerminal(before, quantity, left, splits);
       const isBounded = target !== undefined || before.isIncomplete;
       if (
         doubt === undefined &&
         isBounded &&
         mayBeTrue(target ?? before, target !== undefined, quantity, left, splits)
       ) {
-        doubt =
-          target === undefined
-            ? 'splits on the days of several events allow too many readings to follow'
-            : 'performance units may have paid out more or less than their target before';
+        doubt = target === undefined ? TOO_MANY_READINGS : TARGET_DOUBTS[family];
       }
     } else if (family === 'warrant' && terminal && target !== undefined && quantity !== undefined) {
       // What an exercise left is unknown, but it is no more than there was.
       const left = leftBy(event, input, date);
       if (!mayBeTrue(target, true, quantity, left, splits)) draw = drawTerminal(target, quantity, left, splits);
     }
-    const step: SecurityStep = { event, date, endedBy: undefined, before: before?.readings, draw, uncertainty: doubt };
+    const isEnd = terminal && rest === undefined && !movesNothing(event);
+    const step: SecurityStep = {
+      event,
+      date,
+      endedBy: undefined,
+      before: before?.readings,
+      draw,
+      uncertainty: doubt,
+      endDoubt: isEnd ? doubtOfEnd(use, input, splitsDoubt) : undefined,
+    };
     steps.push(step);
 
-    if (terminal) {
-      if (movesNothing(event)) continue;
+    if (isEnd) {
       end = step;
       intervals.set(date, 0n);
-    } else {
+    } else if (rest !== undefined) {
+      ({ holding, target } = rest);
+      intervals.set(date, holding?.readings[0]?.units);
+    } else if (!terminal) {
       holding = before === undefined || quantity === undefined ? undefined : remaining(before, quantity, splits);
       if (family === 'warrant') {
         target ??= before;
         uncertainty ??= 'the warrant was exercised before, by a quantity OCF does not record';
       }
-      if (event.action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU') target ??= before;
+      if (event.action === 'release' && isPerformanceUnit(issuance)) target ??= before;
       intervals.set(date, holding?.readings[0]?.units);
     }
   }
@@ -212,6 +241,140 @@ export function buildTimeline(input: TimelineInput): SecurityTimeline {
   };
 }
 
+const TOO_MANY_READINGS = 'splits on the days of several events allow too many readings to follow';
+const CONVERTED_UNITS = 'the converted quantity may count something other than the principal';
+
+/** Why any number up to the target may be left. Each family has one kind of event that sets a target. */
+const TARGET_DOUBTS: Readonly<Record<SecurityFamily, string | undefined>> = {
+  stock: undefined,
+  equity_compensation: 'performance units may have paid out more or less than their target before',
+  warrant: 'the warrant was exercised before, by a quantity OCF does not record',
+  convertible: CONVERTED_UNITS,
+};
+
+const isPerformanceUnit = ({ data }: BookRecord): boolean => textOf(data, 'compensation_type') === 'RSU';
+
+/** Whether an event takes something of its security, or all of it. */
+export function takesSomething({ action }: BookEvent): boolean {
+  return isTerminal(action) || action === 'exercise' || action === 'release';
+}
+
+/** For each event, the next one that takes something of the security. */
+function findNextUses(events: readonly DatedEvent[]): Array<DatedEvent | undefined> {
+  const next = new Array<DatedEvent | undefined>(events.length);
+  let use: DatedEvent | undefined;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    next[index] = use;
+    const entry = events[index];
+    if (entry !== undefined && takesSomething(entry.event) && !movesNothing(entry.event)) use = entry;
+  }
+  return next;
+}
+
+/** An event that takes something, with what there was to take. */
+interface Use extends DatedEvent {
+  readonly before: Holding | undefined;
+  readonly target: Holding | undefined;
+  readonly quantity: Units | undefined;
+}
+
+interface Rest {
+  readonly holding: Holding | undefined;
+  readonly target: Holding | undefined;
+}
+
+/** Whether a converted quantity need not count the money that the convertible holds. */
+const countsOtherUnits = ({ action, families }: BookEvent): boolean =>
+  action === 'conversion' && families.includes('convertible');
+
+/**
+ * What stays in the security after an event that ends others, or `undefined` when this one ends it. An event that names
+ * no balance leaves what it does not take. When the numbers can also be read as taking everything, the next use of the
+ * security tells: if something was left for it, the security goes on.
+ */
+function restOf(
+  { event, before, target, quantity }: Use,
+  next: DatedEvent | undefined,
+  input: TimelineInput,
+  issued: StatedQuantity | undefined
+): Rest | undefined {
+  if (!isTerminal(event.action) || !mayLeaveRest(event) || quantity === undefined) return undefined;
+  const { splits, family, issuance } = input;
+  const draws = before === undefined ? [] : waysToEnd(before, quantity, splits).filter(isCovered);
+  const mayTakeAll = draws.some(takesEverything);
+  const isPart = draws.some((draw) => !takesEverything(draw));
+  const targetLeft = countsOtherUnits(event)
+    ? mayTakeAll
+      ? undefined
+      : (target ?? before)
+    : target && remaining(target, quantity, splits);
+  const rest: Rest = {
+    holding: before && remaining(before, quantity, splits, true),
+    target: targetLeft,
+  };
+  if (before === undefined ? targetLeft !== undefined && hasSome(targetLeft) : isPart && !mayTakeAll) return rest;
+  if (next === undefined) return undefined;
+
+  const holdings = [rest.holding, rest.target].flatMap((holding) =>
+    holding === undefined ? [] : [advance(holding, input, next.date)]
+  );
+  const taken = usableQuantity(next.event, issued);
+  const isOpen =
+    taken === undefined ||
+    (family === 'convertible' && countsOtherUnits(next.event)) ||
+    (next.event.action === 'release' && isPerformanceUnit(issuance));
+  const isRounded = draws.some((draw) => takesEverything(draw) && draw.remainder !== 0n);
+  const fits = holdings.some((holding) =>
+    isOpen
+      ? hasSome(holding) || (isRounded && mayHoldShare(holding))
+      : waysToDraw(holding, taken, splits).some(
+          (draw) => isCovered(draw) && (draw.reading.units > 0n || draw.reading.tolerance > 0n)
+        )
+  );
+  return fits ? rest : undefined;
+}
+
+/** Whether some reading of a holding is more than rounding. */
+function hasSome({ readings }: Holding): boolean {
+  return readings.some(({ units, tolerance }) => units > 0n && units >= tolerance);
+}
+
+/** Whether the rounding of a split may have left a whole share, as when 1.5 became 2 and one of them was taken. */
+function mayHoldShare({ readings }: Holding): boolean {
+  return readings.some(({ units, tolerance }) => units + tolerance > ONE);
+}
+
+/** Why something may be left after an event that takes everything as far as the numbers tell. */
+function doubtOfEnd(
+  { event, date, before, target, quantity }: Use,
+  input: TimelineInput,
+  splitsDoubt: string | undefined
+): string | undefined {
+  if (!mayLeaveRest(event)) return undefined;
+  if (quantity === undefined) {
+    const { quantity: stated, action } = event;
+    // A conversion that states no quantity, or one unit, is of the whole note.
+    return stated === undefined || stated.units < 0n || action === 'conversion'
+      ? undefined
+      : 'its amount is in another currency than that of the security';
+  }
+  if (before === undefined && target === undefined) return 'the quantity of the security is not known';
+  const doubt = input.mayHoldMore(date) ?? splitsDoubt;
+  if (doubt !== undefined || before === undefined) return doubt;
+  if (before.isIncomplete) return TOO_MANY_READINGS;
+  const isAll = waysToEnd(before, quantity, input.splits).some((draw) => isCovered(draw) && takesEverything(draw));
+  return countsOtherUnits(event) && !isAll ? CONVERTED_UNITS : undefined;
+}
+
+/**
+ * Whether a step took part of its security and named no other for the rest, which therefore stays in it. OCF does not
+ * require a balance, so the security goes on.
+ */
+export function leavesRest({ event, draw, endedBy }: SecurityStep): boolean {
+  if (endedBy !== undefined || !isTerminal(event.action) || !mayLeaveRest(event) || movesNothing(event)) return false;
+  return draw !== undefined && draw.remainder > 0n && !takesEverything(draw);
+}
+
 /** A part of a quantity, in the units of the day it is taken. */
 export interface Part {
   /** The most that the whole quantity can be on that day. */
@@ -234,9 +397,7 @@ export function partsOf(quantity: Units, splits: ClassSplits, issuedOn: string):
     left = remaining(left, units, splits);
     return {
       whole: largest(whole.readings.map((reading) => reading.units)),
-      excess: draws.some((draw) => covers(draw.reading, draw.quantity))
-        ? 0n
-        : smallest(draws.map(({ remainder }) => -remainder)),
+      excess: draws.some(isCovered) ? 0n : smallest(draws.map(({ remainder }) => -remainder)),
     };
   };
 }
@@ -256,11 +417,7 @@ class IntervalList {
   }
 
   at(date: string): QuantityInterval | undefined {
-    for (let index = this.list.length - 1; index >= 0; index -= 1) {
-      const interval = this.list[index];
-      if (interval !== undefined && interval.from <= date) return interval;
-    }
-    return undefined;
+    return this.list[countPrefix(this.list, ({ from }) => from <= date) - 1];
   }
 }
 
@@ -285,10 +442,7 @@ function orderEvents(input: TimelineInput, issuedOn: string): DatedEvent[] {
       const date = event.record.date ?? outputDate ?? issuedOn;
       return { event, own: date, date: laterDate(date, issuedOn) };
     })
-    .sort(
-      (a, b) =>
-        (a.own < b.own ? -1 : a.own > b.own ? 1 : 0) || rankWithinDay(a.event.action) - rankWithinDay(b.event.action)
-    );
+    .sort((a, b) => (a.own < b.own ? -1 : a.own > b.own ? 1 : 0) || rankWithinDay(a.event) - rankWithinDay(b.event));
 }
 
 /** The event's quantity when it can be compared with what the security holds. */
@@ -314,6 +468,8 @@ interface Holding {
   readonly readings: readonly QuantityReading[];
   /** Whether readings were left out. Those that are left then hold the least and the most that is possible. */
   readonly isIncomplete: boolean;
+  /** Whether an event of the day itself took part of it. */
+  readonly isReduced: boolean;
 }
 
 function issuedHolding({ splits }: Pick<TimelineInput, 'splits'>, units: Units, date: string): Holding {
@@ -324,7 +480,7 @@ function issuedHolding({ splits }: Pick<TimelineInput, 'splits'>, units: Units, 
     readings.push({ ...splits.carry(exactly(units), before, through), nextSplit: through, kind });
     readings.push({ ...exactly(units), nextSplit: before, kind });
   }
-  return { date, readings, isIncomplete: false };
+  return { date, readings, isIncomplete: false, isReduced: false };
 }
 
 /** Applies the splits up to a later day to every reading, and adds the readings that the day leaves open. */
@@ -337,7 +493,7 @@ function advance(
   const own = splits.countThrough(holding.date);
   const readings = holding.readings.filter(({ kind, nextSplit }) => kind === 'unadjusted' || nextSplit >= own);
   const [through, before] = [splits.countThrough(date), splits.countBefore(date)];
-  if (through === own) return { ...holding, date, readings };
+  if (through === own) return { ...holding, date, readings, isReduced: false };
 
   const adjustable = family === 'equity_compensation' || family === 'warrant';
   const after: QuantityReading[] = [];
@@ -355,7 +511,12 @@ function advance(
     }
     if (adjustable) unadjusted.push({ ...reading, kind: 'unadjusted' });
   }
-  return limited({ ...holding, date, readings: distinct([...after, ...earlier, ...unadjusted]) });
+  return limited({
+    ...holding,
+    date,
+    readings: distinct([...after, ...earlier, ...unadjusted]),
+    isReduced: false,
+  });
 }
 
 /** Every event on the day of a split can double the readings. */
@@ -447,31 +608,33 @@ interface Left {
   readonly date: string;
 }
 
-function leftBy({ balanceId }: BookEvent, { issuedBy }: TimelineInput, date: string): Left {
-  if (balanceId === undefined) return { units: 0n, date };
+function leftBy(event: BookEvent, { issuedBy }: TimelineInput, date: string): Left {
+  const { balanceId } = event;
+  if (balanceId === undefined || mayLeaveRest(event)) return { units: 0n, date };
   const balance = issuedBy(balanceId);
   return { units: balance?.quantity, date: balance?.date ?? date };
 }
 
-function drawTerminal({ readings }: Holding, quantity: Units, left: Left, splits: ClassSplits): Draw | undefined {
+function drawTerminal(holding: Holding, quantity: Units, left: Left, splits: ClassSplits): Draw | undefined {
   const { units: held } = left;
-  const fits = (reading: QuantityReading): boolean => {
-    const remainder = reading.units - quantity;
-    if (remainder < 0n && !equalWithin(remainder, 0n, reading.tolerance)) return false;
-    if (held === undefined) return remainder > 0n;
-    return balanceReadings(reading, remainder, splits, left.date).some(({ units, tolerance }) =>
+  const fits = (draw: Draw): boolean => {
+    if (!isCovered(draw)) return false;
+    if (held === undefined) return draw.remainder > 0n;
+    return balanceReadings(draw.reading, draw.remainder, splits, left.date).some(({ units, tolerance }) =>
       equalWithin(held, units, tolerance)
     );
   };
   // What a split of the day would round away of the rest must not hide the reading that leaves none.
-  const isTaken = ({ units, tolerance }: QuantityReading): boolean =>
-    held === 0n && equalWithin(units, quantity, tolerance);
-  const reading =
-    readings.find(isTaken) ??
-    readings.find(fits) ??
-    readings.find((candidate) => covers(candidate, quantity)) ??
-    readings[0];
-  return reading === undefined ? undefined : { quantity, reading, remainder: reading.units - quantity };
+  const isTaken = (draw: Draw): boolean => held === 0n && takesEverything(draw);
+  const draws = waysToEnd(holding, quantity, splits);
+  return draws.find(isTaken) ?? draws.find(fits) ?? draws.find(isCovered) ?? draws[0];
+}
+
+/** Like {@link drawTerminal}, for an event that names no balance. `isPart` says that the security goes on after it. */
+function drawInPlace(holding: Holding, quantity: Units, isPart: boolean, splits: ClassSplits): Draw | undefined {
+  const draws = waysToEnd(holding, quantity, splits);
+  const covered = draws.filter(isCovered);
+  return covered.find((draw) => takesEverything(draw) !== isPart) ?? covered[0] ?? draws[0];
 }
 
 /**
@@ -517,33 +680,50 @@ function waysToDraw({ date, readings }: Holding, quantity: Units, splits: ClassS
   return draws;
 }
 
+/**
+ * The ways to take part or all of a holding by an event that may end its security. Only when another event of the day
+ * took part before can its quantity be in other units than those of all readings.
+ */
+function waysToEnd(holding: Holding, quantity: Units, splits: ClassSplits): Draw[] {
+  if (holding.isReduced) return waysToDraw(holding, quantity, splits);
+  return holding.readings.map((reading) => ({ quantity, reading, remainder: reading.units - quantity }));
+}
+
 function drawPart(holding: Holding, quantity: Units, splits: ClassSplits): Draw | undefined {
   const draws = waysToDraw(holding, quantity, splits);
-  return draws.find((draw) => covers(draw.reading, draw.quantity)) ?? draws[0];
+  return draws.find(isCovered) ?? draws[0];
 }
 
 function covers({ units, tolerance }: QuantityReading, quantity: Units): boolean {
   return units >= quantity || equalWithin(units, quantity, tolerance);
 }
 
-function remaining(holding: Holding, quantity: Units, splits: ClassSplits): Holding {
+const isCovered = ({ reading, quantity }: Draw): boolean => covers(reading, quantity);
+
+/** What is left of a holding. With `isPart`, the event is known to have left something, so those readings come first. */
+function remaining(holding: Holding, quantity: Units, splits: ClassSplits, isPart = false): Holding {
   const { date, readings, isIncomplete } = holding;
   const nextSplit = splits.countThrough(date);
   // What is certain for later days comes first.
-  const draws = waysToDraw(holding, quantity, splits).sort((a, b) => Number(isEarlier(a)) - Number(isEarlier(b)));
+  const draws = waysToDraw(holding, quantity, splits).sort(
+    (a, b) =>
+      Number(isEarlier(a)) - Number(isEarlier(b)) ||
+      (isPart ? Number(takesEverything(a)) - Number(takesEverything(b)) : 0)
+  );
   function isEarlier({ reading }: Draw): boolean {
     return reading.kind !== 'unadjusted' && reading.nextSplit < nextSplit;
   }
-  const covering = draws.filter((draw) => covers(draw.reading, draw.quantity));
+  const covering = draws.filter(isCovered);
   const [first] = readings;
   // After an over-draw nothing is left, whichever way the splits are read.
-  if (covering.length === 0) return { ...holding, readings: first ? [{ ...first, units: 0n, nextSplit }] : [] };
+  if (covering.length === 0)
+    return { ...holding, readings: first ? [{ ...first, units: 0n, nextSplit }] : [], isReduced: true };
   // The least that is possible may be less than the least that was followed.
   const left = (isIncomplete ? draws : covering).map(({ reading, remainder }) => ({
     ...reading,
     units: atLeastZero(remainder),
   }));
-  return limited({ ...holding, readings: distinct(left) });
+  return limited({ ...holding, readings: distinct(left), isReduced: true });
 }
 
 function atLeastZero(units: Units): Units {

@@ -24,7 +24,7 @@ const report: OcfBookReport = validateOcfBook(manifest);
 assertValidOcfBook(objects, { scope: 'partial', strict: true, splitAuthorizationWindowDays: 30, asOf: '2025-01-01' });
 
 const acknowledged: OcfBookAcknowledgement = {
-  rule: 'partial_without_balance',
+  rule: 'balance_quantity',
   subject: 'TX_STOCK_CANCELLATION:id',
   reason: 'Reviewed',
 };
