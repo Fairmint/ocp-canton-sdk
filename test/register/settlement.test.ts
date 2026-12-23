@@ -334,10 +334,10 @@ describe('planSettlement', () => {
         emptyBook().record('stockIssuance', lot('A', AFTER, overrides));
       const scaled = { scaled: ['ISS-A'] };
       expect(problems(small({ quantity: '0.5' }), reverse, scaled)).toEqual(['floors_to_zero ISS-A']);
+      // Tranches may all round to nothing: the lot then vests nothing
       const vestings = [{ date: '2025-01-01', amount: '0.5' }];
-      expect(problems(small({ vestings }), reverse, scaled)).toEqual(['floors_to_zero ISS-A']);
-      // A schedule that vests nothing has nothing to lose
-      expect(problems(small({ vestings: [{ date: '2025-01-01', amount: '0' }] }), reverse, scaled)).toEqual([]);
+      const dust = small({ vestings }).state(live('A', AFTER, { vesting: { kind: 'tranches', tranches: vestings } }));
+      expect(problems(dust, reverse, scaled)).toEqual([]);
     });
 
     it('tranches beyond what the ledger holds once scaled', () => {

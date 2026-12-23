@@ -158,15 +158,15 @@ describe('applySplits', () => {
     });
   });
 
-  test('a split that floors every tranche to zero fails closed; zero tranches are otherwise dropped', () => {
+  test('a split that floors every tranche to zero leaves a schedule that vests nothing', () => {
     const tiny = stockState({
       security_id: 'S-T',
       quantity: '10',
       vesting: { kind: 'tranches', tranches: [{ date: '2024-06-01', amount: '0.0000000001' }] },
     });
-    expect(applySplits([split('SPLIT-1', SPLIT_DAY, '1', '10')], SPLIT_DAY, tiny)).toEqual({
-      ok: false,
-      message: 'split SPLIT-1 floors every vesting tranche of security S-T to zero',
+    expect(applySplits([split('SPLIT-1', SPLIT_DAY, '1', '10')], SPLIT_DAY, tiny)).toMatchObject({
+      ok: true,
+      value: { quantity: '1', vesting: { kind: 'tranches', tranches: [] } },
     });
     expect(
       scaleTranches({ numerator: '1', denominator: '10' }, [

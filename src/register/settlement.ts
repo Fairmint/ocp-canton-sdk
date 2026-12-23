@@ -37,7 +37,6 @@ import { estimateSize } from './requestSize';
 import { scaleBalanceTranches, scaleQuantityAcross, splitsOnOrBefore } from './splits';
 import { outputOffsets, splitOffset } from './splitUnits';
 import { requireReadable } from './unsettled';
-import { clampSchedule } from './vesting';
 
 /** An operation that settles something for a split. */
 export type SettlementOperation =
@@ -54,7 +53,7 @@ export interface SettlementProblem {
    * - `dated_across`: an event and a lot it wrote lie on the two sides of the split, in units that do not fit
    * - `earlier_event`: a record dated before the split is on a lot issued after it
    * - `shared_lot_units`: events in different units result in one lot
-   * - `floors_to_zero`: a quantity or a whole vesting schedule would round to nothing
+   * - `floors_to_zero`: a quantity would round to nothing
    * - `too_large`: a schedule exceeds what the ledger holds once scaled
    * - `out_of_date_order`: a later split was recorded first, and the two do not commute
    * - `output_without_issuance`: a lot an event wrote has no issuance
@@ -381,10 +380,7 @@ class SettlementPlanner {
     const { vestings = [] } = issuance;
     if (vestings.length === 0) return;
     try {
-      const scaled = scaleBalanceTranches(this.split.split_ratio, units.offset, vestings);
-      if (scaled.length === 0 && clampSchedule(issuance.quantity, vestings).length > 0) {
-        this.problem('floors_to_zero', key, `Every vesting tranche of ${name(key)} would round to nothing`);
-      }
+      scaleBalanceTranches(this.split.split_ratio, units.offset, vestings);
     } catch (error) {
       if (!(error instanceof OcpValidationError)) throw error;
       this.problem('too_large', key, `The vesting tranches of ${name(key)} are too many shares once scaled`);
@@ -692,14 +688,9 @@ class SettlementPlanner {
     const { security_id: securityId, vesting } = state;
     this.checkFloor(securityId, state.quantity, offset);
     this.checkDateOrder(securityId, state.last_event_date, null);
-    if (vesting.kind !== 'tranches' || vesting.tranches.length === 0) return;
+    if (vesting.kind !== 'tranches') return;
     try {
-      if (scaleBalanceTranches(this.split.split_ratio, offset, vesting.tranches).length > 0) return;
-      this.problem(
-        'floors_to_zero',
-        securityId,
-        `Every vesting tranche of security ${securityId} would round to nothing`
-      );
+      scaleBalanceTranches(this.split.split_ratio, offset, vesting.tranches);
     } catch (error) {
       if (!(error instanceof OcpValidationError)) throw error;
       this.problem(

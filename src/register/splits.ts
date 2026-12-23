@@ -109,17 +109,11 @@ function applyOne(split: RecordedSplit, state: StockSecurityState): RegisterResu
       message: `split ${split.split_id} floors security ${state.security_id} to zero; retire the fraction with a record dated before the split`,
     };
   }
-  let { vesting } = state;
-  if (vesting.kind === 'tranches') {
-    const tranches = scaleTranches(split.ratio, vesting.tranches);
-    if (tranches.length === 0 && vesting.tranches.length > 0) {
-      return {
-        ok: false,
-        message: `split ${split.split_id} floors every vesting tranche of security ${state.security_id} to zero`,
-      };
-    }
-    vesting = { kind: 'tranches', tranches };
-  }
+  // Tranches that all floor to zero leave a schedule that vests nothing.
+  const vesting: StockSecurityState['vesting'] =
+    state.vesting.kind === 'tranches'
+      ? { kind: 'tranches', tranches: scaleTranches(split.ratio, state.vesting.tranches) }
+      : state.vesting;
   return {
     ok: true,
     value: {

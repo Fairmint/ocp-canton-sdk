@@ -499,4 +499,23 @@ createIntegrationTestSuite('Corrections of stock events', (getContext) => {
     expect(quantityOf(scaled.security_id)).toBe('49.5');
     expect(quantityOf(stated.security_id)).toBe('45');
   });
+
+  test('settles a lot whose vesting schedule the split rounds to nothing', async () => {
+    const book = await setupTestBook(getContext());
+    const before = await setupLot(book);
+    const dust = { ...lotOf(before, '100', LATE), vestings: [{ date: LATE, amount: '0.0000000005' }] };
+    await applyOperations(book, [{ kind: 'record', type: 'stockIssuance', data: dust }]);
+
+    const late = split(before, '1', '10');
+    const { operations, problems } = planSettlement(book.index, late, { scaled: [dust.id] });
+    expect(problems).toEqual([]);
+    await recordSplit(book, late, operations);
+
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.stateOf(dust.security_id)?.state).toMatchObject({
+      quantity: '10',
+      vesting: { kind: 'tranches', tranches: [] },
+    });
+  });
 });
