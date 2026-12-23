@@ -9,14 +9,18 @@
 
 import { OcpErrorCodes } from '../errors/codes';
 import { OcpValidationError } from '../errors/OcpValidationError';
-import { ENTITY_REGISTRY } from '../functions/OpenCapTable/capTable/batchTypes';
 import { OCF_OBJECT_TYPE_TO_ENTITY_TYPE, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { OcfStockClassSplit, OcfStockIssuance } from '../types/native';
 import type { RegisterRecord, SplitRatio, UpdateOperation } from '../types/register';
-import { Claims } from './claims';
-import { isNamedOnly } from './inputs';
+import { BookEvents } from './events';
 import { fromUnits, toUnits } from './numeric';
-import { consumedSecurities, createdRecords, outputSecurities } from './references';
+import {
+  consumedSecurities,
+  createdRecords,
+  namedBalance,
+  namesAnyInstrument,
+  resultingSecurities,
+} from './references';
 import type { RegisterIndex } from './registerIndex';
 
 /** A class whose outstanding shares after an update are not what the records give, in the units after its last split. */
@@ -26,6 +30,15 @@ export interface ClassTotalDifference {
   expected: string;
   /** What the class's lots hold */
   actual: string;
+}
+
+/** A lot that a deleted event resulted in as others do, and that keeps the quantity it had with the event's part. */
+export interface UncorrectedSharedLot {
+  securityId: string;
+  stockClassId: string;
+  quantity: string;
+  /** The operation that deletes the event, by place */
+  operationIndex: number;
 }
 
 interface DatedSplit {
@@ -80,59 +93,85 @@ function reducedBy(entityType: OcfEntityType, event: object): string | null {
   return entityType === 'stockConversion' ? (converted ?? null) : null;
 }
 
+/** An event that the update deletes. */
+interface DeletedEvent {
+  record: RegisterRecord;
+  operationIndex: number;
+  /** Whether what its results hold does not follow from what its sources held: it converts, or crosses classes */
+  isConverting: boolean;
+}
+
+/** The events of one update into a lot of the book. */
+interface ResultLot {
+  issuance: OcfStockIssuance;
+  deleted: DeletedEvent[];
+  /** The sources of the events that the update writes and that name the lot */
+  namedFrom: string[][];
+  /** Whether such an event converts */
+  converting: boolean[];
+}
+
 /** What the corrections of one update do to the shares outstanding, and what the records they change account for. */
 class CorrectedTotals {
   readonly actual: Totals;
   readonly explained: Totals;
   /** Classes in which a shared lot's part of a deleted event is unknown */
   readonly unknown = new Set<string>();
-  private readonly claims: Claims;
+  readonly uncorrected: UncorrectedSharedLot[] = [];
+  private readonly events: BookEvents;
   private readonly lots = new Map<string, Lot | null>();
-  private readonly deleted = new Map<string, RegisterRecord>();
+  private readonly deleted = new Set<string>();
+  private readonly undone: DeletedEvent[] = [];
   private readonly edited = new Map<string, OcfStockIssuance>();
   /** The securities that the update's deleted events wrote */
   private readonly unwritten = new Set<string>();
-  readonly deletesEvent: boolean;
+  /** The lots of the book that the update's deleted events, or its new ones, result in */
+  private readonly results = new Map<string, ResultLot>();
 
   constructor(
     private readonly index: RegisterIndex,
     private readonly operations: readonly UpdateOperation[],
     splitsOf: (stockClassId: string) => readonly DatedSplit[]
   ) {
-    this.claims = new Claims(index);
+    this.events = new BookEvents(index);
     this.actual = new Totals(splitsOf);
     this.explained = new Totals(splitsOf);
-    for (const operation of operations) {
+    operations.forEach((operation, operationIndex) => {
       if (operation.kind === 'edit' && operation.type === 'stockIssuance') {
         this.edited.set(operation.data.security_id, operation.data);
       }
-      if (operation.kind !== 'delete') continue;
+      if (operation.kind !== 'delete') return;
       const record = index.record(operation.type, operation.objectId) as RegisterRecord | null;
-      if (record !== null) this.deleted.set(record.contractId, record);
+      if (record === null) return;
+      this.deleted.add(record.contractId);
+      if (this.events.of(record).consumed.size === 0) return;
+      this.undone.push({ record, operationIndex, isConverting: this.isConverting(record) });
+    });
+    if (this.undone.length === 0) return;
+    for (const event of this.undone) {
+      const { consumed, outputs, wrote } = this.events.of(event.record);
+      for (const securityId of wrote) this.unwritten.add(securityId);
+      for (const securityId of outputs) {
+        if (!consumed.has(securityId)) this.resultLot(securityId)?.deleted.push(event);
+      }
     }
-    const events = [...this.deleted.values()].filter((record) => this.sourcesOf(record).length > 0);
-    this.deletesEvent = events.length > 0;
-    if (!this.deletesEvent) return;
-    for (const event of events) for (const securityId of this.writtenBy(event)) this.unwritten.add(securityId);
     this.follow();
+    for (const lot of this.results.values()) this.settle(lot);
+  }
+
+  /** The lots whose quantities the correction of an event decides, `null` for a security without a stock issuance. */
+  private resultLot(securityId: string): ResultLot | null {
+    const known = this.results.get(securityId);
+    if (known !== undefined) return known;
+    const issuance = this.issuance(securityId);
+    if (issuance === null) return null;
+    const lot: ResultLot = { issuance, deleted: [], namedFrom: [], converting: [] };
+    this.results.set(securityId, lot);
+    return lot;
   }
 
   private data(record: RegisterRecord): object {
     return record.data ?? {};
-  }
-
-  private sourcesOf(record: RegisterRecord): string[] {
-    return consumedSecurities(record.entityType, this.data(record));
-  }
-
-  private writtenBy(record: RegisterRecord): string[] {
-    const { entityType, objectId } = record;
-    const key = { objectType: ENTITY_REGISTRY[entityType].objectType, objectId };
-    const event = { entityType, data: this.data(record) };
-    const sources = new Set(this.sourcesOf(record));
-    return outputSecurities(entityType, event.data).filter(
-      (id) => !sources.has(id) && !isNamedOnly(this.claims, key, event, id)
-    );
   }
 
   /** The stock issuance of a security in the book as loaded. */
@@ -146,15 +185,19 @@ class CorrectedTotals {
     return record === null || this.deleted.has(record.contractId);
   }
 
+  private isConverting(record: RegisterRecord): boolean {
+    if (record.entityType === 'stockConversion') return true;
+    const { consumed, outputs } = this.events.of(record);
+    const classes = [...consumed, ...outputs].flatMap((id) => this.issuance(id)?.stock_class_id ?? []);
+    return new Set(classes).size > 1;
+  }
+
   /** The events of the book that result in a security, written or only named. */
   private eventsInto(securityId: string): RegisterRecord[] {
-    return this.index
-      .recordsNaming(securityId)
-      .filter(
-        (record) =>
-          outputSecurities(record.entityType, this.data(record)).includes(securityId) &&
-          !this.sourcesOf(record).includes(securityId)
-      );
+    return this.index.recordsNaming(securityId).filter((record) => {
+      const { consumed, outputs } = this.events.of(record);
+      return outputs.has(securityId) && !consumed.has(securityId);
+    });
   }
 
   private move(securityId: string, next: Lot | null): void {
@@ -187,79 +230,119 @@ class CorrectedTotals {
       } else if (operation.kind === 'endState') {
         this.move(operation.securityId, null);
       } else if (operation.kind === 'delete') {
-        const record = this.index.record(operation.type, operation.objectId) as RegisterRecord | null;
-        if (record !== null) this.undo(record);
-      } else if (operation.kind === 'edit') {
-        this.edit(operation.type, operation.data);
-      } else {
+        if (operation.type !== 'stockIssuance') continue;
+        const issuance = this.index.record('stockIssuance', operation.objectId)?.data;
+        // One that a deleted event wrote goes with it, which the event's own shares account for
+        if (issuance === undefined || issuance === null || this.unwritten.has(issuance.security_id)) continue;
+        this.count(this.explained, lotOf(issuance), -1n);
+      } else if (operation.kind !== 'edit') {
         this.create(operation);
       }
     }
+    for (const event of this.undone) this.undo(event);
+    // Last, as an event later in the update can make a lot one whose quantity its events decide
+    for (const operation of this.operations) if (operation.kind === 'edit') this.edit(operation.type, operation.data);
   }
 
   /** What a new event does to its lots is what its records account for. */
   private create(operation: UpdateOperation): void {
-    for (const { entityType, data } of createdRecords(operation)) {
-      for (const securityId of consumedSecurities(entityType, data)) {
-        const lot = this.lots.get(securityId);
-        const state = this.index.stateOf(securityId)?.state;
-        if (lot !== undefined && lot !== null) this.count(this.explained, lot, -1n);
-        else if (lot === undefined && state !== undefined) {
-          const { stock_class_id: stockClassId, quantity, last_event_date: date } = state;
-          this.count(this.explained, { stockClassId, quantity, date }, -1n);
-        }
-        this.move(securityId, null);
+    const [event, ...outputs] = createdRecords(operation);
+    if (event === undefined) return;
+    const sources = consumedSecurities(event.entityType, event.data);
+    const written = event.entityType === 'stockIssuance' ? [event] : outputs;
+    const named = this.namedLots(event.entityType, event.data, new Set(sources), written);
+    // Shares that go to a lot of the book in the same class are still there: its new quantity has them
+    const isKept = named.length > 0 && named.every(({ isConverting }) => !isConverting);
+    for (const securityId of sources) {
+      const lot = this.lots.get(securityId);
+      const state = this.index.stateOf(securityId)?.state;
+      if (!isKept && lot !== undefined && lot !== null) this.count(this.explained, lot, -1n);
+      else if (!isKept && lot === undefined && state !== undefined) {
+        const { stock_class_id: stockClassId, quantity, last_event_date: date } = state;
+        this.count(this.explained, { stockClassId, quantity, date }, -1n);
       }
-      if (entityType !== 'stockIssuance') continue;
+      this.move(securityId, null);
+    }
+    for (const { data } of written) {
       const issuance = data as OcfStockIssuance;
-      this.count(this.explained, lotOf(issuance), 1n);
+      if (!isKept) this.count(this.explained, lotOf(issuance), 1n);
       this.lots.set(issuance.security_id, null);
       this.move(issuance.security_id, lotOf(issuance));
     }
   }
 
-  private undo(record: RegisterRecord): void {
-    if (record.entityType === 'stockIssuance') {
-      const issuance = this.data(record) as OcfStockIssuance;
-      // One that a deleted event wrote goes with it, which the event's own shares account for
-      if (!this.unwritten.has(issuance.security_id)) this.count(this.explained, lotOf(issuance), -1n);
+  /** The lots of the book that a new conversion or reissuance names without writing them. */
+  private namedLots(
+    entityType: OcfEntityType,
+    data: object,
+    sources: ReadonlySet<string>,
+    written: ReadonlyArray<{ data: object }>
+  ): Array<{ isConverting: boolean }> {
+    if (!namesAnyInstrument(entityType)) return [];
+    const own = new Set(written.map((output) => (output.data as OcfStockIssuance).security_id));
+    const [source] = [...sources].map((id) => this.lots.get(id)?.stockClassId ?? this.issuance(id)?.stock_class_id);
+    return resultingSecurities(entityType, data).flatMap((securityId) => {
+      const lot = own.has(securityId) || sources.has(securityId) ? null : this.resultLot(securityId);
+      if (lot === null) return [];
+      lot.namedFrom.push([...sources]);
+      const isConverting = entityType === 'stockConversion' || lot.issuance.stock_class_id !== source;
+      lot.converting.push(isConverting);
+      return [{ isConverting }];
+    });
+  }
+
+  /** What the deletion of an event gives back to the class of its sources. What it takes back is {@link settle}'s. */
+  private undo({ record, isConverting }: DeletedEvent): void {
+    const { date } = this.data(record) as { date: string };
+    const issued = [...this.events.of(record).consumed].flatMap((securityId) => this.issuance(securityId) ?? []);
+    const [source] = issued;
+    const reduced = reducedBy(record.entityType, this.data(record));
+    if (reduced !== null) {
+      if (source === undefined) return;
+      this.count(this.explained, { stockClassId: source.stock_class_id, quantity: reduced, date }, 1n);
+    } else if (record.entityType === 'stockRetraction' || isConverting) {
+      for (const lot of issued) this.count(this.explained, lotOf(lot), 1n);
+    }
+  }
+
+  /** What becomes of a lot that a deleted event resulted in. */
+  private settle({ issuance, deleted, namedFrom, converting }: ResultLot): void {
+    const { security_id: securityId, stock_class_id: stockClassId } = issuance;
+    // A balance is what an event left of its source, so with the quantity it took it gives the source
+    const isPriced = ({ record, isConverting }: DeletedEvent): boolean =>
+      isConverting &&
+      (namedBalance(record.entityType, this.data(record)) !== securityId ||
+        reducedBy(record.entityType, this.data(record)) === null);
+    const ways = new Set([...deleted.map(isPriced), ...converting]);
+    const edited = this.edited.get(securityId);
+    const next = this.isDeleted(securityId) ? null : (edited ?? issuance);
+    if (ways.size > 1) {
+      // Some of its shares follow from the sources of its events and some do not, and nothing tells them apart
+      for (const lot of [issuance, next]) if (lot !== null) this.unknown.add(lot.stock_class_id);
       return;
     }
-    const sources = this.sourcesOf(record);
-    if (sources.length === 0) return;
-    const { date } = this.data(record) as { date: string };
-    const issued = sources.flatMap((securityId) => this.issuance(securityId) ?? []);
-    const [source] = issued;
-    const written = this.writtenBy(record);
-    const outputs = written.flatMap((securityId) => this.issuance(securityId) ?? []);
-    const reduced = reducedBy(record.entityType, this.data(record));
-    if (reduced !== null && source !== undefined) {
-      this.count(this.explained, { stockClassId: source.stock_class_id, quantity: reduced, date }, 1n);
-    }
-    if (record.entityType === 'stockRetraction') {
-      for (const lot of issued) this.count(this.explained, lotOf(lot), 1n);
-    } else if (outputs.some(({ stock_class_id: stockClassId }) => stockClassId !== source?.stock_class_id)) {
-      // Shares that went from one class to another
-      const { balance_security_id: balanceId } = this.data(record) as { balance_security_id?: string };
-      if (reduced === null) for (const lot of issued) this.count(this.explained, lotOf(lot), 1n);
-      for (const lot of outputs) {
-        if (lot.security_id === balanceId) continue;
-        this.count(this.explained, lotOf(lot), -1n);
-        if (this.eventsInto(lot.security_id).length > 1) this.unknown.add(lot.stock_class_id);
-      }
-    }
-    for (const securityId of outputSecurities(record.entityType, this.data(record))) {
-      const lot = this.issuance(securityId);
-      if (lot === null || lot.stock_class_id === source?.stock_class_id || written.includes(securityId)) continue;
-      // It only named a lot of another class, and nothing says how much of it is this event's
-      this.unknown.add(lot.stock_class_id);
-    }
+    const standing = this.eventsInto(securityId).filter(({ contractId }) => !this.deleted.has(contractId));
+    const isHeld = standing.length > 0 || namedFrom.length > 0;
     // An output that stays when all its sources go is a lot of its own from now on
-    if (!sources.every((securityId) => this.isDeleted(securityId))) return;
-    for (const lot of outputs) {
-      if (this.isDeleted(lot.security_id) || this.eventsInto(lot.security_id).length > 1) continue;
-      this.count(this.explained, lotOf(this.edited.get(lot.security_id) ?? lot), 1n);
+    const isAlone =
+      !isHeld &&
+      next !== null &&
+      deleted.every(({ record }) => [...this.events.of(record).consumed].every((id) => this.isDeleted(id)));
+    if (!ways.has(true)) {
+      if (isAlone) this.count(this.explained, lotOf(next), 1n);
+      return;
     }
+    this.count(this.explained, lotOf(issuance), -1n);
+    if (next === null || !(isHeld || isAlone)) return;
+    this.count(this.explained, lotOf(next), 1n);
+    if (isAlone || (edited !== undefined && toUnits(edited.quantity) !== toUnits(issuance.quantity))) return;
+    // An event written again on the same source takes the place of the deleted one
+    const replacing = new Set(namedFrom.flat());
+    const left = deleted.find(({ record }) => ![...this.events.of(record).consumed].some((id) => replacing.has(id)));
+    if (left === undefined) return;
+    this.unknown.add(stockClassId);
+    const { operationIndex } = left;
+    this.uncorrected.push({ securityId, stockClassId, quantity: issuance.quantity, operationIndex });
   }
 
   private edit(entityType: OcfEntityType, data: object): void {
@@ -268,21 +351,17 @@ class CorrectedTotals {
     const before = this.data(record);
     if (entityType === 'stockIssuance') {
       const { security_id: securityId } = data as OcfStockIssuance;
-      if (this.unwritten.has(securityId)) return;
+      if (this.results.has(securityId)) return;
       const [writer] = this.eventsInto(securityId);
       // What an event wrote only moves with the event's own quantities, unless they are shares of another class
       if (writer !== undefined && writer.entityType !== 'stockConversion') return;
-      if (
-        writer !== undefined &&
-        (this.data(writer) as { balance_security_id?: string }).balance_security_id === securityId
-      )
-        return;
+      if (writer !== undefined && namedBalance(writer.entityType, this.data(writer)) === securityId) return;
       this.count(this.explained, lotOf(before as OcfStockIssuance), -1n);
       this.count(this.explained, lotOf(data as OcfStockIssuance), 1n);
       return;
     }
     const [was, is] = [reducedBy(entityType, before), reducedBy(entityType, data)];
-    const [sourceId] = this.sourcesOf(record);
+    const [sourceId] = this.events.of(record).consumed;
     const source = sourceId === undefined ? null : this.issuance(sourceId);
     if (was === null || is === null || source === null) return;
     const { date } = data as { date: string };
@@ -312,21 +391,19 @@ function difference(stockClassId: string, expected: Total, actual: Total, slack:
   return [{ stockClassId, expected: fromUnits(expected.units), actual: fromUnits(actual.units) }];
 }
 
-/**
- * The classes that a correction leaves with more or fewer shares outstanding than the records it changes account for.
- * It looks at updates that delete a stock event; for any other it finds nothing, and reads next to nothing.
- *
- * @throws OcpValidationError when the index holds no record data (`retainPayloads: false`)
- */
-export function findClassTotalChanges(
-  index: RegisterIndex,
-  operations: readonly UpdateOperation[]
-): ClassTotalDifference[] {
-  if (!operations.some(({ kind }) => kind === 'delete')) return [];
+/** What an update that deletes a stock event leaves to compare. */
+export interface CorrectionTotals {
+  changes: ClassTotalDifference[];
+  /** The shared lots of another class than a deleted event's source that the update leaves as they were */
+  uncorrected: UncorrectedSharedLot[];
+}
+
+/** {@link findClassTotalChanges}, with the lots that keep it from judging their classes. */
+export function reviewClassTotals(index: RegisterIndex, operations: readonly UpdateOperation[]): CorrectionTotals {
+  if (!operations.some(({ kind }) => kind === 'delete')) return { changes: [], uncorrected: [] };
   requirePayloads(index);
   const splitsOf = (stockClassId: string): readonly DatedSplit[] => epochSplits(index, stockClassId);
-  const { actual, explained, unknown, deletesEvent } = new CorrectedTotals(index, operations, splitsOf);
-  if (!deletesEvent) return [];
+  const { actual, explained, unknown, uncorrected } = new CorrectedTotals(index, operations, splitsOf);
   const changed = [...new Set([...actual.byClass.keys(), ...explained.byClass.keys()])].flatMap((stockClassId) => {
     const [is, should] = [actual, explained].map(({ byClass }) => byClass.get(stockClassId) ?? NOTHING);
     if (is === undefined || should === undefined || unknown.has(stockClassId)) return [];
@@ -334,12 +411,28 @@ export function findClassTotalChanges(
       ? [{ stockClassId, is, should }]
       : [];
   });
-  if (changed.length === 0) return [];
+  if (changed.length === 0) return { changes: [], uncorrected };
   const before = outstanding(index, splitsOf).byClass;
-  return changed.flatMap(({ stockClassId, is, should }) => {
+  const changes = changed.map(({ stockClassId, is, should }) => {
     const { units } = before.get(stockClassId) ?? NOTHING;
-    return [{ stockClassId, expected: fromUnits(units + should.units), actual: fromUnits(units + is.units) }];
+    return { stockClassId, expected: fromUnits(units + should.units), actual: fromUnits(units + is.units) };
   });
+  return { changes, uncorrected };
+}
+
+/**
+ * The classes that a correction leaves with more or fewer shares outstanding than the records it changes account for.
+ * It looks at updates that delete a stock event; for any other it finds nothing, and reads next to nothing. A class in
+ * which a deleted conversion shared a lot that the update leaves as it was is not among them, as no record says how much
+ * of the lot was the conversion's: `findUpdateWarnings` names the lot (`shared_lot`).
+ *
+ * @throws OcpValidationError when the index holds no record data (`retainPayloads: false`)
+ */
+export function findClassTotalChanges(
+  index: RegisterIndex,
+  operations: readonly UpdateOperation[]
+): ClassTotalDifference[] {
+  return reviewClassTotals(index, operations).changes;
 }
 
 /**

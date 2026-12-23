@@ -26,21 +26,14 @@ import type {
   SplitUnitsStateOperation,
   StockSecurityState,
 } from '../types/register';
-import { Claims } from './claims';
 import { maxDate, requireDate, todayUtc } from './dates';
-import { deriveId, isDerivedForm, objectClaimId } from './ids';
-import { isNamedOnly } from './inputs';
+import { BookEvents, type EventSecurities } from './events';
+import { deriveId, isDerivedForm } from './ids';
 import { DEFAULT_MAX_REQUEST_SIZE } from './limits';
 import { floorMulDivAt, fromUnits, sameWholeRatio, toUnits, wholeRatio } from './numeric';
-import {
-  consumedSecurities,
-  namedBalance,
-  namesAnyInstrument,
-  outputSecurities,
-  resultingSecurities,
-} from './references';
+import { namedBalance, namesAnyInstrument, resultingSecurities } from './references';
 import type { RegisterIndex } from './registerIndex';
-import { estimateRequestSize } from './requestSize';
+import { estimateSize } from './requestSize';
 import { scaleBalanceTranches, scaleQuantityAcross, splitsOnOrBefore } from './splits';
 import { outputOffsets, splitOffset } from './splitUnits';
 import { requireReadable } from './unsettled';
@@ -69,6 +62,7 @@ export interface SettlementProblem {
    * - `hold_drawn_after`: a hold placed before the split was drawn after it
    * - `hold_would_void`: a hold placed before a future split is open on a lot dated after it
    * - `state_not_current`: a lot misses another split than this one
+   * - `scaled_unused`: an ID in `scaled` is of nothing that it scales
    * - `event_too_wide`: an event names so many lots that settling it is likely above the synchronizer's request size
    */
   kind:
@@ -88,10 +82,11 @@ export interface SettlementProblem {
     | 'hold_drawn_after'
     | 'hold_would_void'
     | 'state_not_current'
+    | 'scaled_unused'
     | 'event_too_wide';
   /** The type of the record it is about; `null` for a lot */
   objectType: OcfReadableObjectType | null;
-  /** The object ID of the record; for a lot, its security ID */
+  /** The object ID of the record; for a lot, its security ID; for `scaled_unused`, the ID as given */
   id: string;
   message: string;
 }
@@ -101,7 +96,8 @@ export interface SettlementOptions {
   /**
    * The object IDs of the issuances dated on or after the split whose figures are for shares before it, because their
    * writer did not know of the split. Any other that starts a lineage is taken as OCF reads it: in shares after it. An
-   * issuance that an event of the class wrote follows its source
+   * issuance that an event of the class wrote follows its source, so name the one its lineage starts with. An ID that
+   * leaves its shares as stated is a problem (`scaled_unused`)
    */
   scaled?: Iterable<string>;
   /** Today's date, against which a split is in the future (default: the current UTC date) */
@@ -144,10 +140,11 @@ function findWideEvents(
   operations: readonly SettlementOperation[],
   maxRequestSize: number
 ): SettlementProblem[] {
+  const events = new BookEvents(index);
   return operations.flatMap((operation): SettlementProblem[] => {
     if (operation.kind !== 'splitUnitsEvent') return [];
     if (operation.originIssuanceIds.length + operation.outputIssuanceIds.length < WIDE_EVENT) return [];
-    const size = estimateRequestSize(index, [operation]);
+    const size = estimateSize(index, [operation], events);
     if (size <= maxRequestSize) return [];
     const { objectType, objectId } = operation.event;
     return [
@@ -167,6 +164,7 @@ interface StockEvent {
   data: object;
   date: string;
   sources: string[];
+  securities: EventSecurities;
 }
 
 interface Units {
@@ -181,13 +179,16 @@ const isOneToOne = ({ numerator, denominator }: SplitRatio): boolean => toUnits(
 class SettlementPlanner {
   readonly operations: SettlementOperation[] = [];
   readonly problems: SettlementProblem[] = [];
-  private readonly claims: Claims;
+  private readonly bookEvents: BookEvents;
   /** The class's other splits, in date order */
   private readonly others: RecordedSplit[];
   private readonly isWhole: boolean;
   /** The units each issuance was settled in; `null` for one that a problem keeps from being settled */
   private readonly settled = new Map<string, Units | null>();
   private readonly writers = new Map<string, StockEvent | null>();
+  private readonly events = new Map<string, StockEvent>();
+  /** For each lot looked at, an issuance its lineage starts with */
+  private readonly roots = new Map<string, OcfStockIssuance>();
 
   constructor(
     private readonly index: RegisterIndex,
@@ -195,7 +196,7 @@ class SettlementPlanner {
     private readonly scaled: ReadonlySet<string>,
     private readonly today: string
   ) {
-    this.claims = new Claims(index);
+    this.bookEvents = new BookEvents(index);
     this.isWhole = wholeRatio(split.split_ratio);
     this.others = (index.epochOf(split.stock_class_id)?.epoch.splits ?? []).filter(
       ({ split_id: id }) => id !== split.id
@@ -229,27 +230,23 @@ class SettlementPlanner {
   }
 
   private eventOf(record: RegisterRecord): StockEvent {
+    const known = this.events.get(record.contractId);
+    if (known !== undefined) return known;
     const data = this.data<{ date: string; security_id?: string }>(record);
-    const consumed = consumedSecurities(record.entityType, data);
+    const securities = this.bookEvents.of(record);
+    const consumed = [...securities.consumed];
     const sources = consumed.length === 0 && data.security_id !== undefined ? [data.security_id] : consumed;
     const key = { objectType: ENTITY_REGISTRY[record.entityType].objectType, objectId: record.objectId };
-    return { record, key, data, date: data.date, sources };
-  }
-
-  private isNamedOnly({ record, key, data }: StockEvent, securityId: string): boolean {
-    return isNamedOnly(this.claims, key, { entityType: record.entityType, data }, securityId);
+    const event = { record, key, data, date: data.date, sources, securities };
+    this.events.set(record.contractId, event);
+    return event;
   }
 
   /** The securities an event wrote: its results in order, then its balance. */
-  private written(event: StockEvent): string[] {
-    const { entityType } = event.record;
-    const balance = namedBalance(entityType, event.data);
-    const balanceWritten =
-      balance !== null && !this.claims.has('unwritten_balance', objectClaimId(event.key)) ? balance : null;
-    const results = resultingSecurities(entityType, event.data).filter(
-      (id) => id !== balanceWritten && !event.sources.includes(id) && !this.isNamedOnly(event, id)
-    );
-    return balanceWritten === null ? results : [...results, balanceWritten];
+  private written({ record, data, securities: { wrote } }: StockEvent): string[] {
+    const balance = namedBalance(record.entityType, data);
+    if (balance === null || !wrote.has(balance)) return [...wrote];
+    return [...[...wrote].filter((id) => id !== balance), balance];
   }
 
   /** The event that wrote a security, or `null` for a primary issuance's. */
@@ -258,10 +255,8 @@ class SettlementPlanner {
     if (known !== undefined) return known;
     let writer: StockEvent | null = null;
     for (const record of this.index.recordsNaming(securityId)) {
-      if (!outputSecurities(record.entityType, this.data(record)).includes(securityId)) continue;
-      const event = this.eventOf(record);
-      if (event.sources.includes(securityId) || this.isNamedOnly(event, securityId)) continue;
-      writer = event;
+      if (!this.bookEvents.of(record).wrote.has(securityId)) continue;
+      writer = this.eventOf(record);
       break;
     }
     this.writers.set(securityId, writer);
@@ -279,6 +274,7 @@ class SettlementPlanner {
     this.settleHolds();
     this.settleStates();
     this.checkSharedLots();
+    this.checkScaledIds();
     return { operations: this.operations, problems: this.problems };
   }
 
@@ -405,7 +401,10 @@ class SettlementPlanner {
       const { entityType } = record;
       if (!(EVENT_TYPES as readonly OcfEntityType[]).includes(entityType)) continue;
       const event = this.eventOf(record);
-      if (this.isAfter(event.date) || !event.sources.includes(issuance.security_id)) continue;
+      const { consumed } = event.securities;
+      const isOnLot =
+        consumed.size > 0 ? consumed.has(issuance.security_id) : event.sources.includes(issuance.security_id);
+      if (this.isAfter(event.date) || !isOnLot) continue;
       if (entityType === 'vestingAcceleration') {
         const vests = (issuance.vestings ?? []).length > 0 || issuance.vesting_terms_id !== undefined;
         if (mode === 'scaled' || !vests) continue;
@@ -505,7 +504,7 @@ class SettlementPlanner {
     }
     if (
       entityType === 'stockTransfer' &&
-      outputs.some(({ issuance }) => issuance !== null && !inClass.includes(issuance))
+      outputs.some(({ issuance }) => issuance !== null && issuance.stock_class_id !== stockClassId)
     ) {
       this.problem('crosses_classes', key, `${name(key)} moves shares to another stock class`);
     }
@@ -658,9 +657,7 @@ class SettlementPlanner {
     const drawn = this.index
       .recordsNaming(hold.security_id)
       .find(
-        (record) =>
-          record.entityType === 'stockTransfer' &&
-          consumedSecurities(record.entityType, this.data(record)).includes(hold.security_id)
+        (record) => record.entityType === 'stockTransfer' && this.bookEvents.of(record).consumed.has(hold.security_id)
       );
     if (drawn === undefined || !this.isAfter(this.data<{ date: string }>(drawn).date)) return;
     this.problem(
@@ -696,11 +693,19 @@ class SettlementPlanner {
     this.checkFloor(securityId, state.quantity, offset);
     this.checkDateOrder(securityId, state.last_event_date, null);
     if (vesting.kind !== 'tranches' || vesting.tranches.length === 0) return;
-    if (scaleBalanceTranches(this.split.split_ratio, offset, vesting.tranches).length === 0) {
+    try {
+      if (scaleBalanceTranches(this.split.split_ratio, offset, vesting.tranches).length > 0) return;
       this.problem(
         'floors_to_zero',
         securityId,
         `Every vesting tranche of security ${securityId} would round to nothing`
+      );
+    } catch (error) {
+      if (!(error instanceof OcpValidationError)) throw error;
+      this.problem(
+        'too_large',
+        securityId,
+        `The vesting tranches of security ${securityId} are too many shares once scaled`
       );
     }
   }
@@ -736,7 +741,7 @@ class SettlementPlanner {
         for (const securityId of resultingSecurities(entityType, event.data)) {
           const lot = this.issuance(securityId);
           if (lot?.stock_class_id !== source.stock_class_id || securityId === sourceId) continue;
-          if (!this.isNamedOnly(event, securityId)) continue;
+          if (!event.securities.namedOnly.has(securityId)) continue;
           const lotUnits = this.unitsOf(lot);
           if (units === null || lotUnits === null || units.mode === lotUnits.mode) continue;
           this.problem(
@@ -747,6 +752,52 @@ class SettlementPlanner {
         }
       }
     }
+  }
+
+  /** What `scaled` names and the plan does not scale would stay in shares before the split, unnoticed and for good. */
+  private checkScaledIds(): void {
+    for (const id of this.scaled) {
+      const record = this.index.record('stockIssuance', id);
+      if (record !== null) {
+        const issuance = this.data<OcfStockIssuance>(record);
+        const units = issuance.stock_class_id === this.split.stock_class_id ? this.unitsOf(issuance) : undefined;
+        // One that is not settled has its own problem
+        if (units === null || units?.mode === 'scaled') continue;
+        const reason =
+          units === undefined
+            ? `is of stock class ${issuance.stock_class_id}, not ${this.split.stock_class_id}`
+            : `follows its source: name each issuance its lineage starts with, such as ${this.rootOf(issuance).id}`;
+        this.problem(
+          'scaled_unused',
+          { objectType: 'TX_STOCK_ISSUANCE', objectId: id },
+          `TX_STOCK_ISSUANCE ${id} ${reason}`
+        );
+        continue;
+      }
+      const bySecurity = this.issuance(id);
+      const reason = bySecurity === null ? '' : `; ${id} is a security ID, and its issuance is ${bySecurity.id}`;
+      this.problem(
+        'scaled_unused',
+        { objectType: 'TX_STOCK_ISSUANCE', objectId: id },
+        `The book holds no stock issuance ${id}, which is named as one to scale${reason}`
+      );
+    }
+  }
+
+  /** An issuance that the lineage of a settled lot starts with in its class; it has no cycle, as it was settled. */
+  private rootOf(issuance: OcfStockIssuance): OcfStockIssuance {
+    const path: string[] = [];
+    let root = this.roots.get(issuance.id) ?? issuance;
+    for (;;) {
+      path.push(root.id);
+      const [source] = (this.writerOf(root.security_id)?.sources ?? [])
+        .flatMap((id) => this.issuance(id) ?? [])
+        .filter(({ stock_class_id: stockClassId }) => stockClassId === this.split.stock_class_id);
+      if (source === undefined) break;
+      root = this.roots.get(source.id) ?? source;
+    }
+    for (const id of path) this.roots.set(id, root);
+    return root;
   }
 }
 

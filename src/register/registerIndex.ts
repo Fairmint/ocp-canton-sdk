@@ -194,6 +194,21 @@ export class RegisterIndex {
     );
   }
 
+  /** The data of an active record, state or epoch by its contract ID; `null` for any other, and for a record kept without */
+  payloadOf(contractId: string): object | null {
+    return (
+      this.recordsById.get(contractId)?.data ??
+      this.statesById.get(contractId)?.state ??
+      this.epochsById.get(contractId)?.epoch ??
+      null
+    );
+  }
+
+  /** The active ID shard with a contract ID, or `null`. */
+  shardOf(contractId: string): RegisterShard | null {
+    return this.shardsById.get(contractId) ?? null;
+  }
+
   /** The record of an entity kind with an object ID (IDs are unique within an object type), or `null`. */
   record<EntityType extends OcfEntityType>(
     entityType: EntityType,

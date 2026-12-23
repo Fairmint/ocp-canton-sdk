@@ -8,7 +8,8 @@
  */
 
 import type { UpdateOperation } from '../types/register';
-import { resolveUpdateInputs } from './inputs';
+import { BookEvents } from './events';
+import { resolveInputs } from './inputs';
 import { createdRecords } from './references';
 import type { RegisterIndex } from './registerIndex';
 
@@ -35,31 +36,20 @@ const sizeOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(valu
  * An index without record data (`retainPayloads: false`) gives an estimate that is too low.
  */
 export function estimateRequestSize(index: RegisterIndex, operations: readonly UpdateOperation[]): number {
-  const { inputs } = resolveUpdateInputs(index, operations);
-  let size = BASE + PER_SHARD * inputs.shards.length;
+  return estimateSize(index, operations, new BookEvents(index));
+}
+
+/** {@link estimateRequestSize} for several updates of one book, which share what they learn of its events. */
+export function estimateSize(index: RegisterIndex, operations: readonly UpdateOperation[], events: BookEvents): number {
+  const { inputs } = resolveInputs(index, operations, events);
+  let size = BASE;
   for (const operation of operations) {
     size += PER_OPERATION_BYTE * sizeOf(operation) + PER_CREATED_RECORD * createdRecords(operation).length;
   }
-  const add = (payload: unknown): void => {
-    size += PER_INPUT + PER_INPUT_BYTE * sizeOf(payload);
-  };
-  if (inputs.records.length > 0) {
-    const records = new Set<string>(inputs.records.map(({ contractId }) => contractId));
-    for (const { contractId, data } of index.records()) if (records.has(contractId)) add(data);
-  }
-  if (inputs.states.length > 0) {
-    const states = new Set<string>(inputs.states);
-    for (const { contractId, state } of index.states()) if (states.has(contractId)) add(state);
-  }
-  if (inputs.epochs.length > 0) {
-    const epochs = new Set<string>(inputs.epochs);
-    for (const { contractId, epoch } of index.epochs()) if (epochs.has(contractId)) add(epoch);
-  }
-  if (inputs.shards.length > 0) {
-    const shards = new Set<string>(inputs.shards);
-    for (const { contractId, shard } of index.shards()) {
-      if (shards.has(contractId)) size += PER_SHARD_HASH * shard.claimed.length;
-    }
+  const ids = [...inputs.records.map(({ contractId }) => contractId), ...inputs.states, ...inputs.epochs];
+  for (const contractId of ids) size += PER_INPUT + PER_INPUT_BYTE * sizeOf(index.payloadOf(contractId));
+  for (const contractId of inputs.shards) {
+    size += PER_SHARD + PER_SHARD_HASH * (index.shardOf(contractId)?.shard.claimed.length ?? 0);
   }
   return Math.ceil(size);
 }

@@ -163,6 +163,23 @@ describe('findCorrectionProblems', () => {
       kinds(shared(), [drop('stockReissuance', 'RE-1'), recreate(), drop('stockReissuance', 'RE-2'), second])
     ).toEqual(['0 output_left S-S1']);
     expect(kinds(shared(), [drop('stockReissuance', 'RE-2'), second])).toEqual([]);
+
+    // One that the update writes before the deletion holds it too, and one after it does not
+    const written = consumedBook()
+      .record('stockIssuance', issued('A2', { date: '2024-01-01' }))
+      .record('stockReissuance', reissuance('RE-1', 'S-A1'))
+      .record('stockIssuance', issued('S1'))
+      .state(lotOf('A2'))
+      .state(lotOf('S1'));
+    const index = written.index();
+    const named: UpdateOperation = {
+      kind: 'stockReissuance',
+      reissuance: reissuance('RE-2', 'S-A2'),
+      resulting: [],
+    };
+    const undone = [drop('stockReissuance', 'RE-1'), recreate()];
+    expect(findCorrectionProblems(index, [named, ...undone])).toEqual([]);
+    expect(findCorrectionProblems(index, [...undone, named])).toMatchObject([{ kind: 'output_left' }]);
   });
 
   it('refuses a recreated state’s seq that its security used, as far as its holds tell', () => {

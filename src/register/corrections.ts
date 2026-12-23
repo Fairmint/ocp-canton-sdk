@@ -15,17 +15,11 @@ import { OcpValidationError } from '../errors/OcpValidationError';
 import { ENTITY_REGISTRY } from '../functions/OpenCapTable/capTable/batchTypes';
 import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { OcfStockIssuance } from '../types/native';
-import type { OcfObjectKey, RegisterRecord, StateRestatement, UpdateOperation } from '../types/register';
-import { Claims } from './claims';
+import type { RegisterRecord, StateRestatement, UpdateOperation } from '../types/register';
+import type { Claims } from './claims';
+import { BookEvents } from './events';
 import { encodeFields, isDerivedForm } from './ids';
-import { isNamedOnly } from './inputs';
-import {
-  consumedSecurities,
-  createdRecords,
-  namesAnyInstrument,
-  outputSecurities,
-  resultingSecurities,
-} from './references';
+import { consumedSecurities, createdRecords, namesAnyInstrument, resultingSecurities } from './references';
 import type { RegisterIndex } from './registerIndex';
 
 /** What a run of corrections leaves wrong. */
@@ -72,9 +66,9 @@ const keyOf = (entityType: OcfEntityType, id: string): string => `${entityType}:
 interface DeletedEvent {
   record: RegisterRecord;
   operationIndex: number;
-  consumed: readonly string[];
+  consumed: ReadonlySet<string>;
   /** The lots it wrote, without those it consumed or only named */
-  wrote: readonly string[];
+  wrote: ReadonlySet<string>;
 }
 
 /** What an event on an outstanding lot is checked against. */
@@ -87,7 +81,10 @@ interface Lot {
 /** Follows the corrections of one update, run by run. */
 class CorrectionRuns {
   readonly problems: CorrectionProblem[] = [];
+  private readonly events: BookEvents;
   private readonly claims: Claims;
+  /** The securities that events the update wrote so far result in without having written them */
+  private readonly named = new Set<string>();
   /** The records the update deleted so far */
   private readonly deleted = new Set<string>();
   /** The stock securities whose issuance the update deleted (`false`) or wrote (`true`) */
@@ -96,7 +93,7 @@ class CorrectionRuns {
   private readonly lots = new Map<string, Lot | null>();
   private readonly withdrawnSplits = new Set<string>();
   // Of the run that is open
-  private events: DeletedEvent[] = [];
+  private undone: DeletedEvent[] = [];
   private issuances: Array<{ data: OcfStockIssuance; operationIndex: number }> = [];
   private readonly ended = new Set<string>();
 
@@ -105,7 +102,8 @@ class CorrectionRuns {
     private readonly index: RegisterIndex,
     private readonly deletedInUpdate: ReadonlySet<string>
   ) {
-    this.claims = new Claims(index);
+    this.events = new BookEvents(index);
+    this.claims = this.events.claims;
   }
 
   apply(operation: UpdateOperation, operationIndex: number): void {
@@ -182,12 +180,6 @@ class CorrectionRuns {
     return isDerivedForm(this.index.context.cap_table_id, id);
   }
 
-  private isNamedOnly(record: RegisterRecord, securityId: string): boolean {
-    const { entityType, objectId } = record;
-    const key: OcfObjectKey = { objectType: ENTITY_REGISTRY[entityType].objectType, objectId };
-    return isNamedOnly(this.claims, key, { entityType, data: this.data(record) }, securityId);
-  }
-
   /** The event that ended a security in the book as loaded and still stands. */
   private consumerOf(securityId: string): RegisterRecord | undefined {
     return this.index
@@ -195,41 +187,41 @@ class CorrectionRuns {
       .find(
         (record) =>
           !this.deleted.has(keyOf(record.entityType, record.objectId)) &&
-          consumedSecurities(record.entityType, this.data(record)).includes(securityId)
+          this.events.of(record).consumed.has(securityId)
       );
   }
 
-  /** Whether an event that stands results in a lot too, by the mark that says it did not write it. */
+  /**
+   * Whether an event that stands results in a lot too, by the mark that says it did not write it: one of the book, or
+   * one the update has written.
+   */
   private isShared(securityId: string): boolean {
-    return this.index
-      .recordsNaming(securityId)
-      .some(
-        (record) =>
-          namesAnyInstrument(record.entityType) &&
-          !this.deleted.has(keyOf(record.entityType, record.objectId)) &&
-          resultingSecurities(record.entityType, this.data(record)).includes(securityId) &&
-          this.isNamedOnly(record, securityId)
-      );
+    return (
+      this.named.has(securityId) ||
+      this.index
+        .recordsNaming(securityId)
+        .some(
+          (record) =>
+            namesAnyInstrument(record.entityType) &&
+            !this.deleted.has(keyOf(record.entityType, record.objectId)) &&
+            this.events.of(record).namedOnly.has(securityId) &&
+            resultingSecurities(record.entityType, this.data(record)).includes(securityId)
+        )
+    );
   }
 
   private delete(entityType: OcfEntityType, id: string, operationIndex: number): void {
     const record = this.index.record(entityType, id) as RegisterRecord | null;
     if (record === null) return;
     this.deleted.add(keyOf(entityType, id));
-    const data = this.data(record);
     if (entityType === 'stockIssuance') {
-      const issuance = data as OcfStockIssuance;
+      const issuance = this.data(record) as OcfStockIssuance;
       this.issued.set(issuance.security_id, false);
       this.issuances.push({ data: issuance, operationIndex });
       return;
     }
-    const consumed = consumedSecurities(entityType, data);
-    if (consumed.length === 0) return;
-    const sources = new Set(consumed);
-    const wrote = outputSecurities(entityType, data).filter(
-      (securityId) => !sources.has(securityId) && !this.isNamedOnly(record, securityId)
-    );
-    this.events.push({ record, operationIndex, consumed, wrote });
+    const { consumed, wrote } = this.events.of(record);
+    if (consumed.size > 0) this.undone.push({ record, operationIndex, consumed, wrote });
   }
 
   private setState(state: StateRestatement, operationIndex: number): void {
@@ -280,15 +272,14 @@ class CorrectionRuns {
     for (const record of this.index.recordsNaming(securityId)) {
       const { entityType, objectId } = record;
       if (entityType === 'stockIssuance') continue;
-      const data = this.data(record);
-      const isSource = consumedSecurities(entityType, data).includes(securityId);
-      const outputs = outputSecurities(entityType, data);
+      const { consumed, outputs, namedOnly } = this.events.of(record);
+      const isSource = consumed.has(securityId);
       // The IDs around an event the security came from are derived from that event's own source
-      if (!isSource && outputs.includes(securityId)) continue;
+      if (!isSource && outputs.has(securityId)) continue;
       if (this.isDerived(objectId)) return `${ENTITY_REGISTRY[entityType].objectType} ${objectId}`;
       if (!isSource) continue;
-      const output = outputs.find(
-        (id) => !this.isNamedOnly(record, id) && (this.isDerived(id) || this.isDerived(this.issuance(id)?.id ?? ''))
+      const output = [...outputs].find(
+        (id) => !namedOnly.has(id) && (this.isDerived(id) || this.isDerived(this.issuance(id)?.id ?? ''))
       );
       if (output !== undefined) return `an ID of security ${output}`;
     }
@@ -305,6 +296,12 @@ class CorrectionRuns {
         this.checkEventDate(securityId, date, id, operationIndex);
       }
       this.lots.set(securityId, null);
+    }
+    if (namesAnyInstrument(event.entityType)) {
+      const written = new Set(outputs.map(({ data }) => (data as OcfStockIssuance).security_id));
+      for (const securityId of resultingSecurities(event.entityType, event.data)) {
+        if (!written.has(securityId)) this.named.add(securityId);
+      }
     }
     for (const { entityType, data } of [event, ...outputs]) {
       if (entityType !== 'stockIssuance') continue;
@@ -357,16 +354,16 @@ class CorrectionRuns {
 
   /** What the ledger checks when a run of corrections ends. */
   endRun(): void {
-    if (this.events.length > 0 || this.issuances.length > 0) this.checkRun();
-    this.events = [];
+    if (this.undone.length > 0 || this.issuances.length > 0) this.checkRun();
+    this.undone = [];
     this.issuances = [];
     this.ended.clear();
   }
 
   private checkRun(): void {
-    const consumed = new Set(this.events.flatMap((event) => event.consumed));
-    const wrote = new Set(this.events.flatMap((event) => event.wrote));
-    for (const event of this.events) this.checkEvent(event, wrote);
+    const consumed = new Set(this.undone.flatMap((event) => [...event.consumed]));
+    const wrote = new Set(this.undone.flatMap((event) => [...event.wrote]));
+    for (const event of this.undone) this.checkEvent(event, wrote);
     for (const { data, operationIndex } of this.issuances) this.checkIssuance(data, operationIndex, consumed);
   }
 
@@ -383,8 +380,8 @@ class CorrectionRuns {
     }
     const isGone = (securityId: string): boolean =>
       !this.isIssued(securityId) && !runWrote.has(securityId) && !this.ended.has(securityId);
-    const stands = !consumed.every(isGone);
-    const inChain = consumed.some((securityId) => !this.isIssued(securityId) && runWrote.has(securityId));
+    const stands = ![...consumed].every(isGone);
+    const inChain = [...consumed].some((securityId) => !this.isIssued(securityId) && runWrote.has(securityId));
     for (const securityId of wrote) {
       const isRegisters = this.isDerived(this.issuance(securityId)?.id ?? '');
       if (isRegisters || (stands && !this.isShared(securityId) && this.claims.has('hold_history', securityId))) {

@@ -146,6 +146,30 @@ describe('planSettlement', () => {
     expect(settled(book(), undefined, { scaled: ['ISS-A'] })).toMatchObject([{ mode: 'scaled' }, { offset: '0' }]);
   });
 
+  it('says so when an ID in `scaled` leaves its shares as stated', () => {
+    const book = (): TestBook =>
+      emptyBook()
+        .record('stockIssuance', lot('A', AFTER))
+        .record('stockTransfer', transfer())
+        .record('stockIssuance', lot('B', AFTER))
+        .record('stockIssuance', lot('E', BEFORE))
+        .record('stockIssuance', lot('P', AFTER, { stock_class_id: 'CLS-B' }))
+        .state(live('B', AFTER))
+        .state(live('E', BEFORE));
+    const unused = (...scaled: string[]): string[] => problems(book(), undefined, { scaled });
+    expect(unused('ISS-A')).toEqual([]);
+    expect(unused('ISS-TYPO')).toEqual(['scaled_unused ISS-TYPO']);
+    expect(unused('S-A')).toEqual(['scaled_unused S-A']);
+    expect(plan(book(), undefined, { scaled: ['S-A'] }).problems[0]?.message).toContain('ISS-A');
+    expect(unused('ISS-P')).toEqual(['scaled_unused ISS-P']);
+    // A result follows its source
+    expect(unused('ISS-B')).toEqual(['scaled_unused ISS-B']);
+    expect(plan(book(), undefined, { scaled: ['ISS-B'] }).problems[0]?.message).toContain('ISS-A');
+    expect(unused('ISS-A', 'ISS-B')).toEqual([]);
+    // One dated before the split is in those shares anyway
+    expect(unused('ISS-E')).toEqual([]);
+  });
+
   it('names the event of another class that wrote a root', () => {
     const conversion: OcfStockConversion = {
       object_type: 'TX_STOCK_CONVERSION',
@@ -321,6 +345,8 @@ describe('planSettlement', () => {
       const book = (): TestBook => emptyBook().record('stockIssuance', lot('A', AFTER, { vestings }));
       expect(problems(book(), undefined, { scaled: ['ISS-A'] })).toEqual(['too_large ISS-A']);
       expect(problems(book())).toEqual([]);
+      const outstanding = book().state(live('A', AFTER, { vesting: { kind: 'tranches', tranches: vestings } }));
+      expect(problems(outstanding, undefined, { scaled: ['ISS-A'] })).toEqual(['too_large ISS-A', 'too_large S-A']);
     });
 
     it('a later split recorded first, unless the two commute', () => {
@@ -479,5 +505,39 @@ describe('planSettlement', () => {
     expect(found).toEqual([]);
     expect(operations).toHaveLength(count + 1);
     expect(operations[0]).toMatchObject({ event: { objectId: 'TR-1' } });
+  });
+
+  it('neither lists the book for each event nor reads an event for each of its lots', () => {
+    const effort = (events: number, legs: number): { lists: number; reads: number } => {
+      const book = emptyBook();
+      let reads = 0;
+      for (let event = 0; event < events; event += 1) {
+        const letters = Array.from({ length: legs }, (_, leg) => `${event}-${leg}`);
+        const results = letters.map((letter) => `S-${letter}`);
+        const data = transfer({ id: `TR-${event}`, security_id: `S-${event}`, quantity: `${legs}` });
+        Object.defineProperty(data, 'resulting_security_ids', {
+          enumerable: true,
+          get: () => {
+            reads += 1;
+            return results;
+          },
+        });
+        book.record('stockIssuance', lot(`${event}`, AFTER, { quantity: `${legs}` })).record('stockTransfer', data);
+        for (const letter of letters) {
+          book
+            .record('stockIssuance', lot(letter, AFTER, { quantity: '1' }))
+            .state(live(letter, AFTER, { quantity: '1' }));
+        }
+      }
+      const index = book.index();
+      const spies = [jest.spyOn(index, 'records'), jest.spyOn(index, 'states'), jest.spyOn(index, 'shards')];
+      reads = 0;
+      expect(planSettlement(index, splitOf(), { today: AFTER }).problems).toEqual([]);
+      return { lists: spies.reduce((calls, { mock }) => calls + mock.calls.length, 0), reads };
+    };
+    const [few, more, wider] = [effort(2, 60), effort(8, 60), effort(2, 240)];
+    expect(more.lists).toBe(few.lists);
+    expect(more.reads).toBe(4 * few.reads);
+    expect(wider).toEqual(few);
   });
 });

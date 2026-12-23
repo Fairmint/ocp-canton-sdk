@@ -374,6 +374,67 @@ describe('resolveUpdateInputs: corrections', () => {
       { kind: 'shard', operationIndex: 0, id: '000000000' },
     ]);
   });
+
+  describe('the epochs of every class around a corrected issuance', () => {
+    const lot = (letter: string, stockClassId: string) =>
+      stockIssuance({ id: `ISS-${letter}`, security_id: `S-${letter}`, stock_class_id: stockClassId });
+    const classes = (...ids: string[]): TestBook =>
+      ids.reduce(
+        (book, id) => book.record('stockClass', stockClass(id)).epoch(id),
+        new TestBook().record('stakeholder', stakeholder('SH-A'))
+      );
+    const epochs = (book: TestBook, operations: UpdateOperation[]): string[] => {
+      const { inputs, missing } = resolveUpdateInputs(book.index(), operations);
+      expect(missing).toEqual([]);
+      return sorted(inputs.epochs);
+    };
+
+    it('gives those of the sources and results of an event that wrote a deleted lot and stays', () => {
+      const converted = (): TestBook =>
+        classes('CLS-A', 'CLS-B', 'CLS-C')
+          .record('stockIssuance', lot('A', 'CLS-A'))
+          .record('stockConversion', {
+            object_type: 'TX_STOCK_CONVERSION',
+            id: 'CONV',
+            date: '2024-01-01',
+            security_id: 'S-A',
+            quantity_converted: '600',
+            resulting_security_ids: ['S-B', 'S-C'],
+          })
+          .record('stockIssuance', lot('B', 'CLS-B'))
+          .record('stockIssuance', lot('C', 'CLS-C'))
+          .state(stockState({ security_id: 'S-B', origin_transaction_id: 'ISS-B', stock_class_id: 'CLS-B' }))
+          .state(stockState({ security_id: 'S-C', origin_transaction_id: 'ISS-C', stock_class_id: 'CLS-C' }))
+          .claim('written_output', 'S-B');
+      expect(
+        epochs(converted(), [
+          { kind: 'endState', securityId: 'S-B' },
+          { kind: 'delete', type: 'stockIssuance', objectId: 'ISS-B' },
+        ])
+      ).toEqual(['epoch-CLS-A', 'epoch-CLS-B', 'epoch-CLS-C']);
+    });
+
+    it('gives that of what a consolidation made of a lot that changes class', () => {
+      const consolidated = (): TestBook =>
+        classes('CLS-A', 'CLS-B', 'CLS-C')
+          .record('stockIssuance', lot('A', 'CLS-A'))
+          .record('stockIssuance', lot('B', 'CLS-B'))
+          .record('stockConsolidation', {
+            object_type: 'TX_STOCK_CONSOLIDATION',
+            id: 'CON',
+            date: '2024-01-01',
+            security_ids: ['S-A', 'S-B'],
+            resulting_security_id: 'S-R',
+          })
+          .record('stockIssuance', lot('R', 'CLS-B'))
+          .state(stockState({ security_id: 'S-R', origin_transaction_id: 'ISS-R', stock_class_id: 'CLS-B' }));
+      const moved = (stockClassId: string): UpdateOperation[] => [
+        { kind: 'edit', type: 'stockIssuance', data: { ...lot('A', stockClassId), comments: ['Corrected'] } },
+      ];
+      expect(epochs(consolidated(), moved('CLS-C'))).toEqual(['epoch-CLS-A', 'epoch-CLS-B', 'epoch-CLS-C']);
+      expect(epochs(consolidated(), moved('CLS-A'))).toEqual(['epoch-CLS-A']);
+    });
+  });
 });
 
 describe('the inputs of holds and settlements', () => {

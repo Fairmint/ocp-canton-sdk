@@ -32,7 +32,7 @@ import type {
   StateRestatement,
   UpdateOperation,
 } from '../types/register';
-import { Claims } from './claims';
+import { BookEvents } from './events';
 import { claimHash, encodeFields, isDerivedForm, objectClaimId } from './ids';
 import {
   consumedSecurities,
@@ -105,17 +105,6 @@ function objectKey(entityType: OcfEntityType, id: string): OcfObjectKey {
   return { objectType: ENTITY_REGISTRY[entityType].objectType, objectId: id };
 }
 
-/** Whether the register marked a security a stock event names as one the event did not write. */
-export function isNamedOnly(claims: Claims, key: OcfObjectKey, event: NamedRecord, securityId: string): boolean {
-  if (resultingSecurities(event.entityType, event.data).includes(securityId)) {
-    return (
-      namesAnyInstrument(event.entityType) &&
-      claims.has('unwritten_output', encodeFields([key.objectType, key.objectId, securityId]))
-    );
-  }
-  return claims.has('unwritten_balance', objectClaimId(key));
-}
-
 class InputCollector {
   private readonly states = new Set<string>();
   private readonly epochs = new Set<string>();
@@ -127,7 +116,6 @@ class InputCollector {
   private readonly createdIssuances = new Map<string, NamedRecord>();
   private readonly createdSplits = new Map<string, SplitRatio>();
   private readonly consumed = new Set<string>();
-  private readonly claims: Claims;
   /** How often the update raises each security's `seq` */
   private readonly raised = new Map<string, number>();
   /** The states recreated so far for lots that had ended: later operations of the update find them there */
@@ -136,15 +124,18 @@ class InputCollector {
   private readonly deleted = new Set<string>();
   /** The events whose outputs are given, so that many corrections around one wide event stay cheap */
   private readonly shownOutputs = new Set<string>();
+  /** The events whose classes are given, for the same reason */
+  private readonly shownClasses = new Set<string>();
+  private readonly settledEvents = new Set<string>();
   /** For each lot looked at, an event that stays and names it as its result without having written it */
   private readonly sharers = new Map<string, RegisterRecord | null>();
   operationIndex = 0;
 
   constructor(
     private readonly index: RegisterIndex,
-    operations: readonly UpdateOperation[] = []
+    operations: readonly UpdateOperation[] = [],
+    private readonly events = new BookEvents(index)
   ) {
-    this.claims = new Claims(index);
     for (const operation of operations) {
       if (operation.kind === 'delete') this.deleted.add(`${operation.type}:${operation.objectId}`);
       const touched = touchedSecurity(operation);
@@ -281,9 +272,24 @@ class InputCollector {
   /** The records that ended a stock security, with the issuances of what they wrote. */
   private consumers(securityId: string): void {
     for (const record of this.index.recordsNaming(securityId)) {
-      if (!consumedSecurities(record.entityType, this.data(record)).includes(securityId)) continue;
+      const data = this.data(record);
+      if (!this.events.of(record).consumed.has(securityId)) continue;
       this.give(record);
-      this.outputs(record.entityType, record.objectId, this.data(record));
+      this.outputs(record.entityType, record.objectId, data);
+    }
+  }
+
+  /**
+   * The classes that an event of the book carries a quantity of, for a correction the ledger allows only while none of
+   * them is frozen: the event's sources with their issuances, and what it wrote.
+   */
+  private classesOf(record: RegisterRecord): void {
+    if (this.shownClasses.has(record.contractId)) return;
+    this.shownClasses.add(record.contractId);
+    const { consumed, wrote } = this.events.of(record);
+    for (const securityId of [...consumed, ...wrote]) {
+      const issuance = this.issuance(securityId, false);
+      if (issuance?.entityType === 'stockIssuance') this.epoch((issuance.data as OcfStockIssuance).stock_class_id);
     }
   }
 
@@ -368,10 +374,9 @@ class InputCollector {
         this.index.recordsNaming(securityId).find((record) => {
           const { entityType, objectId: id } = record;
           if (!namesAnyInstrument(entityType) || this.deleted.has(`${entityType}:${id}`)) return false;
-          const event = { entityType, data: this.data(record) };
           return (
-            resultingSecurities(entityType, event.data).includes(securityId) &&
-            isNamedOnly(this.claims, objectKey(entityType, id), event, securityId)
+            this.events.of(record).namedOnly.has(securityId) &&
+            resultingSecurities(entityType, this.data(record)).includes(securityId)
           );
         }) ?? null;
       this.sharers.set(securityId, sharer);
@@ -393,14 +398,12 @@ class InputCollector {
     }
     this.consumers(securityId);
     for (const record of this.index.recordsNaming(securityId)) {
-      const { entityType, objectId: id } = record;
-      const event = this.data(record);
-      if (!outputSecurities(entityType, event).includes(securityId)) continue;
+      const { outputs, namedOnly } = this.events.of(record);
       // One that only named the lot has no part in it, and there may be many
-      if (isNamedOnly(this.claims, objectKey(entityType, id), { entityType, data: event }, securityId)) continue;
+      if (!outputs.has(securityId) || namedOnly.has(securityId)) continue;
       this.give(record);
-      for (const source of consumedSecurities(entityType, event)) this.issuance(source, false);
-      this.outputs(entityType, id, event);
+      this.classesOf(record);
+      this.outputs(record.entityType, record.objectId, this.data(record));
     }
   }
 
@@ -443,13 +446,21 @@ class InputCollector {
   correct(entityType: OcfEntityType, id: string, next: object | null): void {
     const record = this.record(entityType, id);
     if (record === null) return;
-    this.corrected(entityType, id, this.data(record));
+    const data = this.data(record);
+    this.corrected(entityType, id, data);
     if (next === null) {
       this.shard('object', objectClaimId(objectKey(entityType, id)));
       return;
     }
     this.references(entityType, next);
     this.corrected(entityType, id, next);
+    if (entityType !== 'stockIssuance') return;
+    const { security_id: securityId, stock_class_id: stockClassId } = data as OcfStockIssuance;
+    if (stockClassId === (next as OcfStockIssuance).stock_class_id) return;
+    // A source of a consolidation keeps its class while that of the result is frozen
+    for (const named of this.index.recordsNaming(securityId)) {
+      if (this.events.of(named).consumed.has(securityId)) this.classesOf(named);
+    }
   }
 
   setState(state: StateRestatement): void {
@@ -526,25 +537,28 @@ class InputCollector {
     return this.index
       .recordsNaming(securityId)
       .filter((named) => {
-        const event = { entityType: named.entityType, data: this.data(named) };
-        return (
-          outputSecurities(event.entityType, event.data).includes(securityId) &&
-          !isNamedOnly(this.claims, objectKey(named.entityType, named.objectId), event, securityId)
-        );
+        const { outputs, namedOnly } = this.events.of(named);
+        return outputs.has(securityId) && !namedOnly.has(securityId);
       })
       .map(({ entityType, objectId: id }) => objectKey(entityType, id));
   }
 
   /** A stock event a settlement reads: the event, its sources' issuances and all it names. */
-  private settledEvent(event: OcfObjectKey): { entityType: OcfEntityType; data: object } | null {
+  private settledEvent(
+    event: OcfObjectKey
+  ): { record: RegisterRecord; entityType: OcfEntityType; data: object } | null {
     const type = event.objectType as OcfReadableObjectType;
     const entityType: OcfEntityType | undefined = OCF_OBJECT_TYPE_TO_ENTITY_TYPE[type];
     const record = this.record(entityType, event.objectId);
     if (record === null) return null;
     const data = this.data(record);
-    for (const securityId of consumedSecurities(entityType, data)) this.issuance(securityId, true);
-    this.outputs(entityType, event.objectId, data);
-    return { entityType, data };
+    // Around one wide event it is asked for again with each of its outputs
+    if (!this.settledEvents.has(record.contractId)) {
+      this.settledEvents.add(record.contractId);
+      for (const securityId of consumedSecurities(entityType, data)) this.issuance(securityId, true);
+      this.outputs(entityType, event.objectId, data);
+    }
+    return { record, entityType, data };
   }
 
   splitUnits(operation: SplitUnitsOperation): void {
@@ -568,7 +582,7 @@ class InputCollector {
         const ratio = this.splitRatio(stockClassId, splitId);
         if (ratio === undefined) return;
         const offsets = outputOffsets(ratio, settled, originOffsets[0] ?? '0', (securityId) => {
-          if (isNamedOnly(this.claims, event, settled, securityId)) return null;
+          if (this.events.of(settled.record).namedOnly.has(securityId)) return null;
           const issuance = this.issuance(securityId, false);
           if (issuance?.entityType !== 'stockIssuance') return null;
           const data = issuance.data as OcfStockIssuance;
@@ -625,7 +639,16 @@ class InputCollector {
  * writes on a security whose lot has ended.
  */
 export function resolveUpdateInputs(index: RegisterIndex, operations: readonly UpdateOperation[]): ResolvedInputs {
-  const collector = new InputCollector(index, operations);
+  return resolveInputs(index, operations, new BookEvents(index));
+}
+
+/** {@link resolveUpdateInputs} for several updates of one book, which share what they learn of its events. */
+export function resolveInputs(
+  index: RegisterIndex,
+  operations: readonly UpdateOperation[],
+  events: BookEvents
+): ResolvedInputs {
+  const collector = new InputCollector(index, operations, events);
   operations.forEach((operation, operationIndex) => {
     collector.operationIndex = operationIndex;
     switch (operation.kind) {

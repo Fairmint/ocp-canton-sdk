@@ -2,6 +2,7 @@
 
 import { compareClassTotals, findClassTotalChanges } from '../../src/register/classTotals';
 import { encodeFields } from '../../src/register/ids';
+import { findUpdateWarnings } from '../../src/register/warnings';
 import type { OcfStockIssuance, OcfStockTransfer } from '../../src/types/native';
 import type { StateRestatement, StockSecurityState, UpdateOperation } from '../../src/types/register';
 import { stockClass, stockClassSplit, stockIssuance, stockState, stockTransfer, TestBook } from './bookFixtures';
@@ -173,6 +174,125 @@ describe('findClassTotalChanges', () => {
       .state(live('S', '500'))
       .claim('unwritten_output', encodeFields(['TX_STOCK_CONVERSION', 'CO-2', 'S-S']));
     expect(changes(converted, [drop('stockConversion', 'CO-1'), set('A', '100', { seq: 1, ...other })])).toEqual([]);
+  });
+
+  it('accounts for a conversion within one class', () => {
+    const converted = book()
+      .record('stockIssuance', lot('A', '100'))
+      .record('stockConversion', {
+        object_type: 'TX_STOCK_CONVERSION',
+        id: 'CO',
+        date: DAY,
+        security_id: 'S-A',
+        quantity_converted: '60',
+        balance_security_id: 'S-B',
+        resulting_security_ids: ['S-L'],
+      })
+      .record('stockIssuance', lot('L', '60'))
+      .record('stockIssuance', lot('B', '40'))
+      .state(live('L', '60'))
+      .state(live('B', '40'))
+      .index();
+    const gone = (letter: string) => [end(letter), drop('stockIssuance', `ISS-${letter}`)];
+    const undo = [drop('stockConversion', 'CO'), back('A', '100'), ...gone('L')];
+    expect(findClassTotalChanges(converted, [...undo, ...gone('B')])).toEqual([]);
+    expect(findClassTotalChanges(converted, undo)).toEqual([{ stockClassId: 'CLS-A', expected: '100', actual: '140' }]);
+  });
+
+  it('takes the new quantity of a lot that conversions share as given, and still sees the rest of its class', () => {
+    const other = { stock_class_id: 'CLS-P' };
+    const named = (type: string, id: string): string => encodeFields([type, id, 'S-S']);
+    const event = (id: string, from: string) => ({
+      id,
+      date: DAY,
+      security_id: `S-${from}`,
+      resulting_security_ids: ['S-S'],
+    });
+    const shared = (): TestBook =>
+      book()
+        .record('stockClass', stockClass('CLS-P'))
+        .epoch('CLS-P')
+        .record('stockIssuance', lot('A', '100', other))
+        .record('stockIssuance', lot('B', '200', other))
+        .record('stockIssuance', lot('C', '30', other))
+        .record('stockConversion', {
+          object_type: 'TX_STOCK_CONVERSION',
+          quantity_converted: '100',
+          ...event('CO', 'A'),
+        })
+        .record('stockReissuance', { object_type: 'TX_STOCK_REISSUANCE', ...event('RE-1', 'B') })
+        .record('stockReissuance', { object_type: 'TX_STOCK_REISSUANCE', ...event('RE-2', 'C') })
+        .claim('unwritten_output', named('TX_STOCK_REISSUANCE', 'RE-1'))
+        .claim('unwritten_output', named('TX_STOCK_REISSUANCE', 'RE-2'))
+        .record('stockIssuance', lot('S', '330'))
+        .record('stockIssuance', lot('X', '7'))
+        .state(live('S', '330'))
+        .state(live('X', '7'));
+    const undo = [
+      drop('stockReissuance', 'RE-1'),
+      set('B', '200', { seq: 1, ...other }),
+      drop('stockReissuance', 'RE-2'),
+      set('C', '30', { seq: 1, ...other }),
+      { kind: 'edit', type: 'stockIssuance', data: lot('S', '100') } as const,
+      set('S', '100'),
+    ];
+    expect(changes(shared(), undo)).toEqual([]);
+    // The state of a lot beside it moved without its record
+    expect(changes(shared(), [...undo, set('X', '9')])).toEqual([
+      { stockClassId: 'CLS-A', expected: '107', actual: '109' },
+    ]);
+  });
+
+  it('keeps a shared lot whole when all its events go with their sources', () => {
+    const reissuance = (id: string, from: string) => ({
+      object_type: 'TX_STOCK_REISSUANCE' as const,
+      id,
+      date: DAY,
+      security_id: `S-${from}`,
+      resulting_security_ids: ['S-S'],
+    });
+    const shared = book()
+      .record('stockIssuance', lot('A', '100'))
+      .record('stockIssuance', lot('B', '200'))
+      .record('stockReissuance', reissuance('RE-1', 'A'))
+      .record('stockReissuance', reissuance('RE-2', 'B'))
+      .record('stockIssuance', lot('S', '300'))
+      .state(live('S', '300'))
+      .claim('unwritten_output', encodeFields(['TX_STOCK_REISSUANCE', 'RE-2', 'S-S']));
+    const collapsed = ['A', 'B'].map((letter) => drop('stockIssuance', `ISS-${letter}`));
+    expect(changes(shared, [drop('stockReissuance', 'RE-1'), drop('stockReissuance', 'RE-2'), ...collapsed])).toEqual(
+      []
+    );
+  });
+
+  it('reads an event as often whether it has few or many results', () => {
+    const reads = (legs: number): number => {
+      const letters = Array.from({ length: legs }, (_, place) => `L${place}`);
+      const results = letters.map((letter) => `S-${letter}`);
+      const event = transfer('TR-1', 'A', letters, `${legs}`);
+      let count = 0;
+      Object.defineProperty(event, 'resulting_security_ids', {
+        enumerable: true,
+        get: () => {
+          count += 1;
+          return results;
+        },
+      });
+      const wide = book()
+        .record('stockIssuance', lot('A', `${legs}`))
+        .record('stockTransfer', event);
+      for (const letter of letters) wide.record('stockIssuance', lot(letter, '1')).state(live(letter, '1'));
+      const index = wide.index();
+      count = 0;
+      const undo = [
+        drop('stockTransfer', 'TR-1'),
+        back('A', `${legs}`),
+        ...letters.flatMap((letter) => [end(letter), drop('stockIssuance', `ISS-${letter}`)]),
+      ];
+      expect(findUpdateWarnings(index, undo)).toEqual([]);
+      return count;
+    };
+    expect(reads(300)).toBe(reads(30));
   });
 
   it('looks at nothing but the deletion of an event', () => {

@@ -19,11 +19,11 @@ import type {
   UpdateOperation,
   ValuationUnits,
 } from '../types/register';
-import { Claims } from './claims';
+import type { Claims } from './claims';
+import { BookEvents } from './events';
 import { encodeFields } from './ids';
-import { isNamedOnly } from './inputs';
 import { divRatioHalfEven, toUnits, wholeRatio } from './numeric';
-import { consumedSecurities, outputSecurities } from './references';
+import { consumedSecurities } from './references';
 import type { RegisterIndex } from './registerIndex';
 import { outputOffsets, partitionsSource, showOffset } from './splitUnits';
 
@@ -107,6 +107,7 @@ const claimOf = (objectType: string, objectId: string, splitId: string): string 
 
 /** Follows the operations of one update up to each unfreeze. */
 class SplitWindows {
+  private readonly events: BookEvents;
   private readonly claims: Claims;
   /** The window each class has after the operations so far, where they changed it */
   private readonly windows = new Map<string, Window | null>();
@@ -120,8 +121,11 @@ class SplitWindows {
   /** The valuations the update edited, or deleted (`null`) */
   private readonly valuations = new Map<string, OcfValuation | null>();
 
+  private readonly offsets = new Map<string, ReadonlyMap<string, string>>();
+
   constructor(private readonly index: RegisterIndex) {
-    this.claims = new Claims(index);
+    this.events = new BookEvents(index);
+    this.claims = this.events.claims;
   }
 
   private data<Data extends object>(record: RegisterRecord): Data {
@@ -277,12 +281,12 @@ class SplitWindows {
     if (this.settled.get(claim) === 'along') return false;
     const event = this.index.recordsNaming(issuance.security_id).find((record) => {
       if (record.entityType === 'stockIssuance') return false;
-      const data = this.data<{ date: string }>(record);
+      const { consumed, outputs, namedOnly } = this.events.of(record);
       return (
-        outputSecurities(record.entityType, data).includes(issuance.security_id) &&
-        data.date < window.date &&
-        consumedSecurities(record.entityType, data).some((id) => this.classOf(id) === issuance.stock_class_id) &&
-        !isNamedOnly(this.claims, record, { entityType: record.entityType, data }, issuance.security_id)
+        outputs.has(issuance.security_id) &&
+        !namedOnly.has(issuance.security_id) &&
+        this.data<{ date: string }>(record).date < window.date &&
+        [...consumed].some((id) => this.classOf(id) === issuance.stock_class_id)
       );
     });
     if (event === undefined) return false;
@@ -290,19 +294,24 @@ class SplitWindows {
     // A whole ratio scales a piece alike wherever it is.
     const atZero = encodeFields(['TX_STOCK_ISSUANCE', issuance.id, window.id, showOffset('0')]);
     if (wholeRatio(window.ratio) || !this.claims.has('split_offset', atZero)) return false;
-    return !this.isFirstPiece(issuance, event, window.ratio);
+    return this.pieceOffsets(issuance.stock_class_id, event, window).get(issuance.id) !== '0';
   }
 
   /**
-   * Whether the shares before an output in its event's quantity are a multiple of the split's denominator, so that they
-   * do not matter. The issuances before it are scaled already, which makes theirs a multiple of the numerator.
+   * The shares before each output of an event in its quantity, `0` where they are a multiple of the split's denominator,
+   * so that they do not matter. The issuances before an output are scaled already, which makes theirs a multiple of the
+   * numerator.
    */
-  private isFirstPiece(
-    issuance: OcfStockIssuance,
+  private pieceOffsets(
+    stockClassId: string,
     record: RegisterRecord,
-    { numerator, denominator }: SplitRatio
-  ): boolean {
+    { id: splitId, ratio: { numerator, denominator } }: Window
+  ): ReadonlyMap<string, string> {
+    const place = `${splitId}:${record.contractId}`;
+    const known = this.offsets.get(place);
+    if (known !== undefined) return known;
     const event = { entityType: record.entityType, data: this.data(record) };
+    const { namedOnly } = this.events.of(record);
     const isPartitioned = partitionsSource(event.entityType, event.data);
     const offsets = outputOffsets(
       { numerator, denominator: isPartitioned ? numerator : denominator },
@@ -310,13 +319,14 @@ class SplitWindows {
       '0',
       (securityId) => {
         const output = this.index.issuanceOf(securityId);
-        if (output?.entityType !== 'stockIssuance' || isNamedOnly(this.claims, record, event, securityId)) return null;
-        const { id, quantity, stock_class_id: stockClassId } = this.data<OcfStockIssuance>(output);
+        if (output?.entityType !== 'stockIssuance' || namedOnly.has(securityId)) return null;
+        const { id, quantity, stock_class_id: outputClass } = this.data<OcfStockIssuance>(output);
         // What went to another class left the lineage, and moves nothing in it
-        return { id, quantity: stockClassId === issuance.stock_class_id ? quantity : '0' };
+        return { id, quantity: outputClass === stockClassId ? quantity : '0' };
       }
     );
-    return offsets.get(issuance.id) === '0';
+    this.offsets.set(place, offsets);
+    return offsets;
   }
 
   /** Whether a valuation states its price in the units after the split, as far as its writer's word goes. */
