@@ -436,12 +436,6 @@ const ROWS: readonly Row[] = [
   ],
   [
     'stakeholder',
-    'contact_info',
-    { contact_info: { phone_numbers: [], emails: [] } },
-    { contact_info: { emails: [{ email_type: 'OTHER', email_address: 'a@example.com' }] } },
-  ],
-  [
-    'stakeholder',
     'primary_contact',
     { primary_contact: { name: { legal_name: 'Bob Roe' }, phone_numbers: [], emails: [] } },
     {

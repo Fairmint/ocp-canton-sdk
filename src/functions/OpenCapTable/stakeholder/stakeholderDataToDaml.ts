@@ -56,11 +56,16 @@ function contactInfoToDaml(info: ContactInfo): Fairmint.OpenCapTable.OCF.Stakeho
   };
 }
 
+/**
+ * OCF allows both lists to be empty and the v34 contract does not. Such contact details say nothing, so they are
+ * written as absent. A primary contact without either still has a name to lose, so the v34 check refuses that one.
+ */
 function contactInfoWithoutNameToDaml(
   info: ContactInfoWithoutName
-): Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfoWithoutName {
+): Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfoWithoutName | null {
   const phones = (info.phone_numbers ?? []).map(phoneToDaml);
   const emails = (info.emails ?? []).map(emailToDaml);
+  if (phones.length === 0 && emails.length === 0) return null;
 
   return {
     phone_numbers: phones,

@@ -292,7 +292,6 @@ const V34_LIMITS: Readonly<Partial<Record<OcfEntityType, Check>>> = {
     addresses: each(withCountry),
     tax_ids: each(withCountry),
     primary_contact: reachable,
-    contact_info: reachable,
   }),
   stockCancellation: positiveQuantity,
   stockClass: fields({
