@@ -30,6 +30,8 @@ export interface PathTotal {
 /** The conditions of one VestingTerms object as a graph, and everything that is wrong with it. */
 export interface VestingGraph {
   readonly nodes: ReadonlyMap<string, VestingNode>;
+  /** The first condition that starts the vesting, if there is one. */
+  readonly start: VestingNode | undefined;
   readonly issues: readonly VestingGraphIssue[];
   /**
    * The largest portion and the largest quantity of any path, which need not be the same path. `undefined` when the graph
@@ -53,8 +55,8 @@ interface Vests {
   readonly occurrences: number;
 }
 
-/** Below this, a difference from the whole is the rounding of a decimal portion such as 0.0208333333. */
-export const PORTION_TOLERANCE = 1e-6;
+/** Below this, a difference from the whole is the rounding of a decimal portion such as 0.020833 or 2.0833%. */
+export const PORTION_TOLERANCE = 1e-4;
 
 /**
  * Reads the conditions of a VestingTerms object.
@@ -168,6 +170,7 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
   const order = topologicalOrder(nodes, predecessors);
   return {
     nodes,
+    start: starts[0],
     issues,
     best: usable && inCycle.size === 0 ? bestPath(order, nodes, vests) : undefined,
     totals: usable && inCycle.size === 0 ? pathTotals(order, nodes, vests) : undefined,

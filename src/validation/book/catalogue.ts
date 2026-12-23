@@ -44,6 +44,10 @@ export const OCF_BOOK_RULES = {
   missing_stock_legend: error('prose', 'A stock legend id names no legend template.'),
   missing_conversion_target: error('prose', 'A conversion right converts to a stock class that does not exist.'),
   issuer_mismatch: error('prose', "An issuer_id is not the book's issuer."),
+  grant_without_class_or_plan: warning(
+    'prose',
+    'Equity compensation names neither a stock class nor a stock plan, so nothing tells which shares it is for.'
+  ),
   plan_excludes_class: warning('prose', 'Securities issued from a plan are of a class the plan does not list.'),
   ratio_adjustment_without_right: error(
     'prose',
@@ -89,7 +93,10 @@ export const OCF_BOOK_RULES = {
     'A resulting or balance security is dated before the event that creates it, and before any of its sources existed.'
   ),
   output_before_event: warning('prose', 'A resulting or balance security is dated before the event that creates it.'),
-  output_after_event: warning('prose', 'A resulting or balance security is dated after the event that creates it.'),
+  output_after_event: warning(
+    'prose',
+    'A resulting or balance security is dated more than a week after the event that creates it.'
+  ),
   release_settlement_before_release: warning('prose', 'A release settles before its own date.'),
   adjustment_before_definition: warning('prose', 'A class or plan changes before its board approval date.'),
 
@@ -104,7 +111,10 @@ export const OCF_BOOK_RULES = {
 
   // Quantities
   negative_quantity: error('accounting', 'A quantity or amount is negative.'),
-  zero_quantity: warning('accounting', 'An issuance or event has a quantity or amount of zero.'),
+  zero_quantity: warning(
+    'accounting',
+    'An issuance or event has a quantity or amount of zero. A convertible may explain that in its consideration_text.'
+  ),
   overdraw: error('accounting', 'An event takes more than remains of its security.'),
   partial_without_balance: error('prose', 'An event takes part of a security and names no security for the remainder.'),
   balance_on_full_event: warning('prose', 'An event names a balance security although nothing remains.'),
@@ -127,7 +137,7 @@ export const OCF_BOOK_RULES = {
   ),
   successor_shared: warning(
     'prose',
-    'Several conversions, exercises, releases or transfers together result in one security.'
+    'Several conversions, exercises, releases or transfers together result in one security. Nothing is said when its holder held all sources and their quantities add up to it.'
   ),
   successor_cycle: error('prose', 'Securities are each created from the other.'),
   unlinked_successor: warning('accounting', 'An issuance looks like the balance of a partial event that names none.'),
@@ -165,7 +175,10 @@ export const OCF_BOOK_RULES = {
   exercise_output_less: warning('accounting', 'Option exercises result in fewer shares than they take.'),
   cash_settled_with_securities: warning('prose', 'A cash-settled appreciation right results in a security.'),
   output_other_holder: warning('prose', 'A conversion, exercise or release results in a security of another holder.'),
-  output_other_class: warning('prose', 'An exercise or release results in another stock class than the grant is for.'),
+  output_other_class: warning(
+    'prose',
+    'An exercise, release or conversion results in another stock class than the grant or its trigger is for.'
+  ),
   stock_conversion_ratio: warning(
     'accounting',
     'A stock conversion does not result in the shares that the conversion ratio in force gives.'
@@ -205,7 +218,10 @@ export const OCF_BOOK_RULES = {
   ),
 
   // Stock plan pools
-  plan_over_reserved: warning('accounting', 'More shares are granted from a stock plan than it has reserved.'),
+  plan_over_reserved: warning(
+    'accounting',
+    'More shares are granted from a stock plan than it has reserved. Grants that expire after the book ends do not cure that.'
+  ),
   plan_split_ambiguous: warning(
     'accounting',
     'A class of a plan with several classes splits, so the pool cannot be scaled and is not checked.'
@@ -235,7 +251,10 @@ export const OCF_BOOK_RULES = {
   ),
   several_vesting_start_conditions: warning('prose', 'Vesting terms have more than one start condition.'),
   vesting_terms_exceed_whole: warning('accounting', 'A path through vesting terms vests more than the whole security.'),
-  vesting_terms_below_whole: warning('accounting', 'No path through vesting terms vests the whole security.'),
+  vesting_terms_below_whole: warning(
+    'accounting',
+    'No path through vesting terms vests the whole security. Parts of the remainder may be meant as equal parts of the whole.'
+  ),
 
   // Vesting records
   unknown_vesting_condition: error(
@@ -264,7 +283,6 @@ export const OCF_BOOK_RULES = {
     'The vestings of stock units or an estimated warrant add up to more than their quantity, which may be a target.'
   ),
   vestings_below_quantity: warning('accounting', 'The vestings of a security add up to less than its quantity.'),
-  vestings_rounding: warning('accounting', 'The vestings of a security miss its quantity by less than a share.'),
   zero_vesting_amount: warning('accounting', 'A vesting has an amount of zero.'),
   vestings_and_terms_differ: warning(
     'accounting',
@@ -277,7 +295,10 @@ export const OCF_BOOK_RULES = {
   acceleration_exceeds_quantity: error('accounting', 'Accelerations vest more shares than their security has.'),
   acceleration_exceeds_unvested: warning('accounting', 'An acceleration vests more shares than were still unvested.'),
   acceleration_on_fully_vested: error('prose', 'An acceleration is on a security that was fully vested when issued.'),
-  exercise_unvested: warning('accounting', 'An exercise or release takes more shares than had vested.'),
+  exercise_unvested: warning(
+    'accounting',
+    'An exercise or release takes more shares than had vested, and the grant does not say that it is early_exercisable.'
+  ),
 
   // Expiration
   expiration_before_issuance: error('prose', 'A security expires before it is issued.'),
@@ -315,9 +336,12 @@ export const OCF_BOOK_RULES = {
 
   // Dates
   transaction_after_as_of: warning('prose', 'A transaction is dated after the asOf date.'),
-  before_formation: warning('prose', 'Transactions are dated before the issuer was formed.'),
+  before_formation: warning('prose', 'Transactions are dated more than 31 days before the issuer was formed.'),
   approval_after_transaction: warning('prose', 'A transaction was approved after its own date.'),
-  issued_before_class_approval: warning('prose', 'Stock was issued before the board approved its class.'),
+  issued_before_class_approval: warning(
+    'prose',
+    'Stock was issued more than 31 days before the board approved its class.'
+  ),
   repricing_without_price: warning('prose', 'A repricing is of compensation that has no exercise price.'),
   status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
   implausible_year: warning('accounting', 'A date is before 1900 or far in the future.'),

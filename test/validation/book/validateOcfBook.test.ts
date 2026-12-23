@@ -107,6 +107,9 @@ describe('validateOcfBook on bad data', () => {
     ['a function', () => 1],
     ['a cyclic object', cyclic],
     ['a throwing getter', throwing],
+    // As `null`, which JSON has for them, these would be a grant without an expiration.
+    ['a grant that expires on NaN', option('o', { expiration_date: NaN })],
+    ['a grant that expires on infinity', option('o', { expiration_date: -Infinity })],
     ['an unknown type', { object_type: 'TX_STOCK_GIFT', id: 'x' }],
     ['a type from the prototype', { object_type: 'toString', id: 'x' }],
   ];

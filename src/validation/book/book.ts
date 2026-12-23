@@ -219,6 +219,11 @@ function indexClaims(events: readonly BookEvent[]): Map<string, SuccessorClaim[]
   return claims;
 }
 
+/** The results of an event that no other event claims. */
+export function soleResults({ resultIds }: BookEvent, { claims }: Pick<Book, 'claims'>): Set<string> {
+  return new Set(resultIds.filter((id) => claims.get(id)?.length === 1));
+}
+
 interface UnitsClass {
   readonly classId: string | undefined;
   readonly uncertainty: string | undefined;

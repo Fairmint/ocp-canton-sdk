@@ -3,7 +3,7 @@ import { compareText, countPrefix, take } from '../collections';
 import { objectsOf, textOf } from '../records';
 import { MAX_KNOWN_IDS, nameSome, type Reporter } from '../report';
 import { usedUpOn, type SecurityStep, type SecurityTimeline } from '../timeline';
-import type { VestingGraph } from '../vestingGraph';
+import type { VestingGraph, VestingNode } from '../vestingGraph';
 
 /** Vesting starts and events against the terms of their security: the right condition, once, on the path taken. */
 export function checkVestingEvents(book: Book, report: Reporter): void {
@@ -26,8 +26,8 @@ export function checkVestingEvents(book: Book, report: Reporter): void {
     );
     const own = met.length > 0 ? checkRecords(security, met, graph, inherited, book, report) : [];
     paths.set(securityId, { termsId, inherited, own });
-    if (graph !== undefined && book.full && !started.has(securityId)) {
-      checkNotStarted(security, graph, report);
+    if (graph?.start !== undefined && book.full && !started.has(securityId)) {
+      checkNotStarted(security, graph.start, report);
     }
   }
 }
@@ -253,13 +253,11 @@ function isOffPath(
 
 const comesTo = (from: string, to: string, graph: VestingGraph): boolean => from === to || graph.leadsTo(from, to);
 
-function checkNotStarted(security: SecurityTimeline, graph: VestingGraph, report: Reporter): void {
+function checkNotStarted(security: SecurityTimeline, start: VestingNode, report: Reporter): void {
   const { securityId, issuance, end, intervals } = security;
   const isGone = end !== undefined || intervals[intervals.length - 1]?.units === 0n || usedUpOn(security) !== undefined;
   // Explicit vestings stand in for the terms, and then nothing depends on a start.
   if (isGone || objectsOf(issuance.data, 'vestings').length > 0) return;
-  const start = [...graph.nodes.values()].find(({ trigger }) => trigger === 'VESTING_START_DATE');
-  if (start === undefined) return;
   report.add('vesting_not_started', {
     record: issuance,
     message: `${securityId} vests from the condition ${start.id}, but no vesting start is recorded for it`,

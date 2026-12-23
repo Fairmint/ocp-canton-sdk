@@ -19,6 +19,14 @@ export function checkDefinitionReferences(book: Book, report: Reporter): void {
       require('missing_stock_class', 'STOCK_CLASS', record, 'stock_class_id');
       require('missing_stock_plan', 'STOCK_PLAN', record, 'stock_plan_id');
     }
+    const namesShares = ['stock_class_id', 'stock_plan_id'].some((field) => textOf(data, field) !== undefined);
+    if (type === 'TX_EQUITY_COMPENSATION_ISSUANCE' && !namesShares) {
+      report.add('grant_without_class_or_plan', {
+        record,
+        message: `${record.subject} names neither a stock class nor a stock plan, so nothing tells which shares it is for`,
+        securityIds: [textOf(data, 'security_id') ?? ''],
+      });
+    }
     if (type === 'STOCK_PLAN') {
       for (const id of textsOf(data, 'stock_class_ids')) {
         missing.requireObject('missing_stock_class', 'STOCK_CLASS', id, record, 'stock_class_ids');

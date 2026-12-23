@@ -293,6 +293,14 @@ describe('performance units', () => {
       ])
     ).toEqual(['overdraw']);
   });
+
+  it('alone may be released for more than they were granted as', () => {
+    expect(paid(unit, '200', [])).toEqual(['quantity_mismatch_uncertain?']);
+    for (const type of ['OPTION_NSO', 'OPTION_ISO', 'OPTION']) {
+      expect(paid({ compensation_type: type }, '100', [])).toEqual([]);
+      expect(paid({ compensation_type: type }, '200', [])).toEqual(['overdraw']);
+    }
+  });
 });
 
 describe('a consolidation of lots from both sides of a split day', () => {
@@ -624,9 +632,9 @@ describe('a certificate that is dated before its event', () => {
         optionExercise('y', 'b', '100', ['m'], { date: '2020-06-15' }),
         stock('m', { date, quantity: '200' }),
       ]);
-    expect(exercised('2020-01-01')).toEqual([EARLY, EARLY, 'successor_shared?']);
-    expect(exercised('2020-01-15')).toEqual([EARLY, 'successor_shared?']);
-    expect(exercised('2019-12-31')).toEqual(['output_before_source', 'output_before_source', 'successor_shared?']);
+    expect(exercised('2020-01-01')).toEqual([EARLY, EARLY]);
+    expect(exercised('2020-01-15')).toEqual([EARLY]);
+    expect(exercised('2019-12-31')).toEqual(['output_before_source', 'output_before_source']);
     const transferred = (date: string) =>
       findings([
         stock('a'),

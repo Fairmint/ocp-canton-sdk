@@ -11,6 +11,7 @@ import {
   ratioMechanism,
   ratioRight,
   safe,
+  safeTrigger,
   stakeholder,
   stock,
   stockCancellation,
@@ -52,6 +53,22 @@ describe('the price of a balance', () => {
     expect(findings(balance(usd('0.25'), forward, '160'))).toEqual([]);
     expect(findings(balance(usd('0.5'), forward, '160'))).toEqual(['balance_terms_differ?']);
   });
+
+  it('may follow a split between the event and the issuance of the balance', () => {
+    const split = [
+      stockSplit('split', '2', '1', { date: '2022-02-01' }),
+      authorize('auth', '20000000', { date: '2022-02-01' }),
+    ];
+    const issuedLater = (price: string) =>
+      findings(
+        balance(usd(price), split, '120').map((object) =>
+          object.security_id === 'b' ? { ...object, date: '2022-03-01' } : object
+        )
+      );
+    expect(issuedLater('0.13')).toEqual(['output_after_event?']);
+    expect(issuedLater('0.25')).toEqual(['output_after_event?']);
+    expect(issuedLater('0.5')).toEqual(['output_after_event?', 'balance_terms_differ?']);
+  });
 });
 
 describe('what exercises deliver', () => {
@@ -80,8 +97,52 @@ describe('what exercises deliver', () => {
         optionExercise('y', 'p', '100', ['s'], { date: '2020-12-31' }),
         stock('s', { date: D, quantity }),
       ]);
-    expect(together('200')).toEqual(['output_after_event?', 'successor_shared?']);
-    expect(together('201')).toEqual(['exercise_output_exceeds', 'output_after_event?', 'successor_shared?']);
+    expect(together('200')).toEqual([]);
+    expect(together('199')).toEqual(['successor_shared?', 'exercise_output_less?']);
+    expect(together('201')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+  });
+
+  it('is no more than an event takes in the certificates that it alone results in', () => {
+    const partly = (n: string, q: string) =>
+      findings([
+        option('o'),
+        option('p'),
+        optionExercise('x', 'o', '100', ['s', 'n']),
+        optionExercise('y', 'p', '100', ['s', 'q']),
+        ...Object.entries({ s: '50', n, q }).map(([id, quantity]) => stock(id, { date: D, quantity })),
+      ]);
+    expect(partly('100', '50')).toEqual(['successor_shared?']);
+    expect(partly('125', '25')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+    expect(partly('25', '125')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+    // They are named once when together they result in too much as well.
+    expect(partly('125', '50')).toEqual(['exercise_output_exceeds', 'successor_shared?']);
+  });
+
+  it('is added up in the shares of the certificate when a split lies between the events', () => {
+    const together = (quantity: string) =>
+      findings([
+        option('o', { quantity: '50' }),
+        option('p', { date: '2021-06-02' }),
+        optionExercise('x', 'o', '50', ['s'], { date: '2021-05-31' }),
+        stockSplit('split', '2', '1', { date: '2021-06-01' }),
+        optionExercise('y', 'p', '100', ['s'], { date: '2021-06-03' }),
+        stock('s', { date: '2021-06-03', quantity }),
+      ]).filter((finding) => finding === 'successor_shared?');
+    expect(together('200')).toEqual([]);
+    expect(together('150')).toEqual(['successor_shared?']);
+  });
+
+  it('is not known for one of several certificates that an event results in', () => {
+    expect(
+      findings([
+        option('o'),
+        option('p'),
+        optionExercise('x', 'o', '100', ['s', 't']),
+        optionExercise('y', 'p', '100', ['s']),
+        stock('s', { date: D, quantity: '200' }),
+        stock('t', { date: D, quantity: '10' }),
+      ])
+    ).toEqual(['exercise_output_exceeds', 'successor_shared?']);
   });
 
   describe('with fractions', () => {
@@ -195,6 +256,25 @@ describe('what conversions of stock deliver', () => {
     expect(convert('100', '200', [adjusted])).toEqual([]);
     expect(convert('100', '150', [adjusted])).toEqual(['stock_conversion_ratio?']);
     expect(convert('100', '175')).toEqual(['stock_conversion_ratio?']);
+  });
+
+  it('may be one certificate for all that a holder converts, share for share', () => {
+    const together = (delivered: string, holder = 'alice') =>
+      findings([
+        stockClass('preferred', { conversion_rights: [ratioRight('common')] }),
+        ...['p', 'q'].flatMap((id) => [
+          stock(id, { stock_class_id: 'preferred' }),
+          tx('TX_STOCK_CONVERSION', `x-${id}`, {
+            security_id: id,
+            quantity_converted: '100',
+            resulting_security_ids: ['s'],
+          }),
+        ]),
+        stock('s', { date: D, quantity: delivered, stakeholder_id: holder }),
+      ]);
+    expect(together('200')).toEqual([]);
+    expect(together('250')).toEqual(['successor_shared?', 'stock_conversion_ratio?']);
+    expect(together('200', 'bob')).toContain('successor_shared?');
   });
 });
 
@@ -343,6 +423,32 @@ describe('several sellers', () => {
     expect(chained(['100', '100', '100'], exercise)).toEqual(['successor_shared?', 'successor_shared?']);
   });
 
+  /** Two holders sell their 100 each. Both deliver `m`, the first also `n`, and the second also `o`. */
+  const partly = (quantities: Record<'m' | 'n' | 'o', string>, split: OcfJson[] = []) =>
+    findings([
+      stock('s'),
+      stock('t'),
+      stockTransfer('x', 's', '100', ['m', 'n']),
+      stockTransfer('y', 't', '100', ['m', 'o']),
+      ...split,
+      ...Object.entries(quantities).map(([id, quantity]) =>
+        stock(id, { stakeholder_id: 'bob', date: split.length > 0 ? LATER : D, quantity })
+      ),
+    ]);
+
+  it('may each deliver no more than they sold to certificates of their own', () => {
+    expect(partly({ m: '50', n: '100', o: '50' })).toEqual(['successor_shared?']);
+    expect(partly({ m: '50', n: '125', o: '25' })).toEqual(['transfer_results', 'successor_shared?']);
+    expect(partly({ m: '50', n: '25', o: '125' })).toEqual(['transfer_results', 'successor_shared?']);
+    // They are named once when together they deliver too much as well.
+    expect(partly({ m: '50', n: '125', o: '50' })).toEqual(['transfer_results', 'successor_shared?']);
+    // A certificate may be from after a split.
+    const errors = (n: string, o: string) =>
+      partly({ m: '100', n, o }, forward).filter((finding) => !finding.endsWith('?'));
+    expect(errors('200', '100')).toEqual([]);
+    expect(errors('250', '50')).toEqual(['transfer_results']);
+  });
+
   it('may deliver those in the units after a split', () => {
     const late = { between: forward, date: LATER };
     const errors = (quantities: string[], options: Crossed) =>
@@ -357,6 +463,43 @@ describe('several sellers', () => {
     expect(crossed(['100', '50', '50'], { to: ['u2'] })).toEqual(SHARED);
     const exercise = [option('o', { stakeholder_id: 'bob' }), optionExercise('z', 'o', '100', ['u0'])];
     expect(crossed(['200', '100'], { between: exercise })).toEqual(SHARED);
+  });
+});
+
+describe('what the trigger of a warrant or convertible delivers', () => {
+  const preferred = stockClass('preferred', { class_type: 'PREFERRED' });
+  const [first, second] = [exerciseTrigger('t1'), exerciseTrigger('t2', 'preferred')];
+  const exercised = (trigger: string, result: OcfJson) =>
+    findings([
+      preferred,
+      warrant('w', { exercise_triggers: [first, second] }),
+      tx('TX_WARRANT_EXERCISE', 'x', { security_id: 'w', trigger_id: trigger, resulting_security_ids: ['s'] }),
+      stock('s', { date: D, ...result }),
+    ]);
+  const converted = (toClassId: string | undefined) =>
+    findings([
+      preferred,
+      safe('c', { conversion_triggers: [safeTrigger('c1', toClassId)] }),
+      tx('TX_CONVERTIBLE_CONVERSION', 'x', {
+        security_id: 'c',
+        trigger_id: 'c1',
+        reason_text: 'Round',
+        resulting_security_ids: ['s'],
+      }),
+      stock('s', { date: D }),
+    ]);
+
+  it('is stock of the class that the trigger names', () => {
+    expect(exercised('t1', {})).toEqual([]);
+    expect(exercised('t2', { stock_class_id: 'preferred' })).toEqual([]);
+    expect(exercised('t2', {})).toEqual(['output_other_class?']);
+    expect(converted('common')).toEqual([]);
+    expect(converted(undefined)).toEqual([]);
+    expect(converted('preferred')).toEqual(['output_other_class?']);
+  });
+
+  it('belongs to the holder', () => {
+    expect(exercised('t1', { stakeholder_id: 'bob' })).toEqual(['output_other_holder?']);
   });
 });
 

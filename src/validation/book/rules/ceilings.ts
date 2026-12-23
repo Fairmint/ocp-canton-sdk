@@ -124,7 +124,8 @@ function firstUse(
   );
 }
 
-function latestDate(book: Book): string {
+/** The last date of any record. */
+export function latestDate(book: Book): string {
   let latest = EVER;
   for (const { date } of book.records) if (date !== undefined && date > latest) latest = date;
   return latest;

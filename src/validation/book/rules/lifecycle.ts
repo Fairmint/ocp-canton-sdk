@@ -1,6 +1,6 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { parseDate } from '../dates';
+import { addPeriod, parseDate } from '../dates';
 import { isTerminal, sourcePath, type EventAction } from '../events';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
@@ -48,6 +48,9 @@ function checkEventDates(book: Book, report: Reporter): void {
   }
 }
 
+/** How long after its event a certificate may ordinarily be made out. */
+const DAYS_TO_ISSUE = 7;
+
 function checkOutputDates(book: Book, report: Reporter): void {
   // Read once for each certificate, because thousands of events can share one.
   const firstSources = new Map<string, string | undefined>();
@@ -61,7 +64,8 @@ function checkOutputDates(book: Book, report: Reporter): void {
     // Released shares are delivered on or before the settlement date.
     const settlement = action === 'release' ? parseDate(record.data.settlement_date) : undefined;
     const earliest = settlement !== undefined && settlement < date ? settlement : date;
-    const latest = settlement !== undefined && settlement > date ? settlement : date;
+    const due = settlement !== undefined && settlement > date ? settlement : date;
+    const latest = addPeriod(due, DAYS_TO_ISSUE, 'DAYS') ?? due;
     if (earliest < date) {
       report.add('release_settlement_before_release', {
         record,
@@ -148,7 +152,7 @@ function checkAdjustmentDates(book: Book, report: Reporter): void {
 }
 
 /** Whether a step took part of its security without saying where the rest went. */
-function losesRemainder({ event, draw }: SecurityStep): boolean {
+export function losesRemainder({ event, draw }: SecurityStep): boolean {
   return draw !== undefined && draw.remainder > 0n && !takesEverything(draw) && event.balanceId === undefined;
 }
 

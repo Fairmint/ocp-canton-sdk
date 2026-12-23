@@ -45,6 +45,10 @@ describe('vesting terms', () => {
       ]);
     expect(schedule(part('12', '48'), part('1', '48'))).toEqual([]);
     expect(schedule(part('0.25', '1'), part('0.0208333333', '1'))).toEqual([]);
+    // Percentages: 25% and 36 times 2.0833%, or 24% and 36 times 2.1112%.
+    expect(schedule(part('25', '100'), part('2.0833', '100'))).toEqual([]);
+    expect(schedule(part('24', '100'), part('2.1112', '100'))).toEqual([]);
+    expect(schedule(part('24', '100'), part('2.112', '100'))).toEqual(['vesting_terms_exceed_whole?']);
     expect(schedule(part('12', '48'), part('1', '47'))).toEqual(['vesting_terms_exceed_whole?']);
     expect(schedule(part('12', '48'), part('1', '49'))).toEqual(['vesting_terms_below_whole?']);
   });
@@ -61,6 +65,16 @@ describe('vesting terms', () => {
       ]);
     expect(remaining('1')).toEqual([]);
     expect(remaining('0.5')).toEqual(['vesting_terms_below_whole?']);
+  });
+
+  it('that vest too little say that parts of the remainder may be meant as equal parts of the whole', () => {
+    const messageFor = (remainder: boolean) => {
+      const portion = { numerator: '1', denominator: '4', remainder };
+      const start = condition('start', ON_START, [], { portion });
+      return validateOcfBook([...definitions(), vestingTerms('v', [start])]).violations.map(({ message }) => message);
+    };
+    expect(messageFor(true)).toEqual([expect.stringContaining('equal parts of the whole')]);
+    expect(messageFor(false)).toEqual([expect.not.stringContaining('equal parts')]);
   });
 
   it('add up only the largest of several paths', () => {
@@ -372,6 +386,13 @@ describe('explicit vestings', () => {
     expect(twice('41')).toEqual(['acceleration_exceeds_quantity']);
   });
 
+  it('may miss the quantity by the rounding of their amounts', () => {
+    const vested = (last: string) => findings([stock('s', tranches([D, '33.33'], [LATER, last]))]);
+    for (const last of ['66.66', '65.68', '66.68', '67.66']) expect(vested(last)).toEqual([]);
+    expect(vested('65.67')).toEqual(['vestings_below_quantity?']);
+    expect(vested('67.67')).toEqual(['vestings_exceed_quantity']);
+  });
+
   describe('beside vesting terms', () => {
     const fixed = (quantity: string): OcfJson => ({ portion: undefined, quantity });
     const NOTHING = fixed('0');
@@ -437,7 +458,7 @@ describe('explicit vestings', () => {
           }),
         ]);
       expect(large('10000000')).toEqual([]);
-      expect(large('9999900')).toEqual(['vestings_below_quantity?', 'vestings_and_terms_differ?']);
+      expect(large('9998000')).toEqual(['vestings_below_quantity?', 'vestings_and_terms_differ?']);
     });
 
     it('are not compared with more paths than can be followed', () => {
@@ -536,14 +557,17 @@ describe('explicit vestings', () => {
   });
 
   it('allow an exercise of what has not vested only where the grant does', () => {
-    const early = (fields: OcfJson) =>
-      findings([
-        option('o', { ...tranches(['2025-01-01', '100']), ...fields }),
-        optionExercise('x', 'o', '100', ['s']),
-        stock('s', { date: D }),
-      ]);
+    const history = (fields: OcfJson) => [
+      option('o', { ...tranches(['2025-01-01', '100']), ...fields }),
+      optionExercise('x', 'o', '100', ['s']),
+      stock('s', { date: D }),
+    ];
+    const early = (fields: OcfJson) => findings(history(fields));
     expect(early({})).toEqual(['exercise_unvested?']);
+    const [violation] = validateOcfBook([...definitions(), ...history({})]).violations;
+    expect(violation?.message).toContain('early_exercisable');
     expect(early({ early_exercisable: true })).toEqual([]);
+    expect(early({ early_exercisable: false })).toEqual(['exercise_unvested?']);
   });
 
   it('allow an exercise of what was accelerated', () => {
@@ -827,6 +851,23 @@ describe('explicit vestings', () => {
     expect(accelerated('12')).toEqual(['acceleration_exceeds_quantity']);
   });
 
+  it('counts what had vested in the units of an issuance from the day of a split', () => {
+    const accelerated = (make: typeof stock, quantity: string) =>
+      findings([
+        make('s', { date: '2020-02-01', ...tranches(['2020-06-01', '50'], ['2025-01-01', '50']) }),
+        stockSplit('sp', '2', '1', { date: '2020-02-01' }),
+        authorize('au', '20000000', { date: '2020-02-01' }),
+        acceleration('a', 's', quantity),
+      ]);
+    for (const make of [stock, option]) {
+      // The 50 that are left are 100 when the issuance is from before the split.
+      for (const quantity of ['50', '100']) expect(accelerated(make, quantity)).toEqual([]);
+      for (const quantity of ['101', '150']) {
+        expect(accelerated(make, quantity)).toEqual(['acceleration_exceeds_unvested?']);
+      }
+    }
+  });
+
   describe('of shares that a split reduced', () => {
     const LAST = '2022-01-01';
     const reversed = (
@@ -843,8 +884,25 @@ describe('explicit vestings', () => {
 
     it('are at most what the split left of stock, but a grant may keep its terms', () => {
       expect(reversed(stock, '2020-06-01', [['10', D]])).toEqual([]);
+      expect(reversed(stock, '2020-06-01', [['10.9', D]])).toEqual([]);
+      // Rounding moves a number by less than a share.
+      expect(reversed(stock, '2020-06-01', [['11', D]])).toEqual(['acceleration_exceeds_quantity']);
       expect(reversed(stock, '2020-06-01', [['20', D]])).toEqual(['acceleration_exceeds_quantity']);
       for (const make of [option, warrant]) expect(reversed(make, '2020-06-01', [['100', D]])).toEqual([]);
+    });
+
+    it('may each be rounded up', () => {
+      const [first, second, third, last] = [D, '2021-02-01', '2021-03-01', '2021-04-01'];
+      // Four times 2.5, and then one more share than that can be.
+      const each = (quantity: string) =>
+        reversed(stock, '2020-06-01', [
+          ['3', first],
+          ['3', second],
+          ['3', third],
+          [quantity, last],
+        ]);
+      expect(each('3')).toEqual(['acceleration_exceeds_unvested?']);
+      expect(each('5')).toEqual(['acceleration_exceeds_quantity']);
     });
 
     it('count what was accelerated before the split', () => {

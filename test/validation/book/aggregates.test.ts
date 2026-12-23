@@ -235,6 +235,59 @@ describe('stock plan pools', () => {
     ]);
   });
 
+  it('get back the shares of one cancellation, however often it is recorded', () => {
+    const history = (first: string, second: string, returned: string) =>
+      findings([
+        plan('100'),
+        grant('o'),
+        optionCancellation('x', 'o', first),
+        optionCancellation('y', 'o', second, { date: '2021-01-02' }),
+        back('r', 'o', returned, { date: LATER }),
+      ]);
+    expect(history('100', '100', '100')).toEqual(['two_terminal_events']);
+    expect(history('100', '100', '200')).toEqual(['two_terminal_events', 'return_exceeds_released']);
+    // A cancellation that names no balance leaves the rest to a later one.
+    expect(history('40', '60', '100')).toEqual(['partial_without_balance', 'used_after_partial']);
+    // But no more than that rest.
+    expect(history('40', '80', '120')).toEqual([
+      'partial_without_balance',
+      'used_after_partial',
+      'return_exceeds_released',
+    ]);
+  });
+
+  it('get back no more than the rest, however often its cancellation is recorded and whatever splits follow', () => {
+    const history = (returned: string, rest: string, more: OcfJson[] = []) =>
+      findings([
+        plan('1000'),
+        grant('o'),
+        optionCancellation('x', 'o', '40'),
+        ...more,
+        optionCancellation('y', 'o', rest, { date: '2021-03-01' }),
+        optionCancellation('z', 'o', rest, { date: '2021-03-02' }),
+        back('r', 'o', returned, { date: LATER }),
+      ]).filter((finding) => finding === 'return_exceeds_released');
+    expect(history('100', '60')).toEqual([]);
+    expect(history('160', '60')).toEqual(['return_exceeds_released']);
+    // After a 2:1 split, 40 old shares and 120 new ones are 200 new ones.
+    const split = [stockSplit('split', '2', '1', { date: '2021-02-01' })];
+    expect(history('200', '120', split)).toEqual([]);
+    expect(history('320', '120', split)).toEqual(['return_exceeds_released']);
+  });
+
+  it('get back the rest when its issuance is retracted', () => {
+    const history = (returned: string) =>
+      findings([
+        plan('1000'),
+        stock('s', { stock_plan_id: 'small' }),
+        stockCancellation('x', 's', '40'),
+        stockRetraction('y', 's', { date: '2021-03-01' }),
+        back('r', 's', returned, { date: LATER }),
+      ]).filter((finding) => finding.startsWith('return'));
+    expect(history('100')).toEqual([]);
+    expect(history('101')).toEqual(['return_exceeds_released']);
+  });
+
   it('never get back what was granted only later', () => {
     // The return of 150 takes back the 100 of `o`, and not 50 of `p`, whose shares end in the same certificate.
     const history = (others: string) =>
@@ -250,9 +303,8 @@ describe('stock plan pools', () => {
         optionExercise('f', 'p', '10', ['m']),
         stock('m', { date: D, quantity: '20' }),
       ]);
-    const known = ['return_exceeds_released', 'successor_shared?'];
-    expect(history('100').sort()).toEqual(known);
-    expect(history('101').sort()).toEqual(['plan_over_reserved?', ...known]);
+    expect(history('100')).toEqual(['return_exceeds_released']);
+    expect(history('101').sort()).toEqual(['plan_over_reserved?', 'return_exceeds_released']);
   });
 
   it('get back a return in full that comes before a split and a later grant', () => {
@@ -292,6 +344,21 @@ describe('stock plan pools', () => {
     const history = (date: string) => [plan('100'), grant('o', { expiration_date: D }), grant('p', { date })];
     expect(findings(history('2021-01-02'))).toEqual([]);
     expect(findings(history(D))).toEqual(['plan_over_reserved?']);
+  });
+
+  it('are not cured by a grant that is still to expire', () => {
+    const cured = (more: OcfJson[], asOf?: string) => {
+      const history = [...definitions(), plan('100'), grant('o', { quantity: '150', expiration_date: LATER }), ...more];
+      return validateOcfBook(history, { asOf }).violations.flatMap(({ rule, details }) =>
+        rule === 'plan_over_reserved' ? [details.cured] : []
+      );
+    };
+    expect(cured([])).toEqual([false]);
+    expect(cured([], LATER)).toEqual([false]);
+    // It has expired by the date of the book, or by that of a later record.
+    expect(cured([], '2022-01-02')).toEqual([true]);
+    expect(cured([stock('s', { date: '2022-01-02' })])).toEqual([true]);
+    expect(cured([stock('s', { date: '2022-01-02' })], D)).toEqual([true]);
   });
 
   it('may receive shares from another plan', () => {

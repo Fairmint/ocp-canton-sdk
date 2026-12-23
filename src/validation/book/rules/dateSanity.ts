@@ -75,17 +75,23 @@ function checkApprovals(record: BookRecord, date: string, report: Reporter): voi
   }
 }
 
+/** Founders sign papers shortly before the company is formed, and boards approve a class shortly after its first use. */
+const GRACE_DAYS = 31;
+
+const withGrace = (date: string): string => addPeriod(date, -GRACE_DAYS, 'DAYS') ?? date;
+
 function checkFormation(book: Book, report: Reporter): void {
   const [issuer] = book.ofType('ISSUER');
   const formedOn = parseDate(issuer?.data.formation_date);
   if (issuer === undefined || formedOn === undefined) return;
   // One wrong formation date gives one finding, not one for every transaction.
-  const early = book.records.filter((record) => isTransaction(record) && (record.date ?? formedOn) < formedOn);
+  const earliest = withGrace(formedOn);
+  const early = book.records.filter((record) => isTransaction(record) && (record.date ?? earliest) < earliest);
   const [first] = early;
   if (first === undefined) return;
   report.add('before_formation', {
     record: issuer,
-    message: `${early.length} transaction(s), such as ${first.subject} on ${first.date}, are dated before the issuer was formed on ${formedOn}`,
+    message: `${early.length} transaction(s), such as ${first.subject} on ${first.date}, are dated more than ${GRACE_DAYS} days before the issuer was formed on ${formedOn}`,
     recordIds: early.map(({ id }) => id),
     details: { formationDate: formedOn },
   });
@@ -96,11 +102,12 @@ function checkClassApprovals(book: Book, report: Reporter): void {
   for (const record of book.ofType('STOCK_CLASS')) {
     const approvedOn = parseDate(record.data.board_approval_date);
     if (approvedOn === undefined) continue;
-    const early = (issuances.get(record.id) ?? []).filter(({ date }) => date !== undefined && date < approvedOn);
+    const earliest = withGrace(approvedOn);
+    const early = (issuances.get(record.id) ?? []).filter(({ date }) => date !== undefined && date < earliest);
     if (early.length === 0) continue;
     report.add('issued_before_class_approval', {
       record,
-      message: `${early.length} issuance(s) of ${record.subject} are dated before the board approved it on ${approvedOn}`,
+      message: `${early.length} issuance(s) of ${record.subject} are dated more than ${GRACE_DAYS} days before the board approved it on ${approvedOn}`,
       recordIds: early.map(({ id }) => id),
       details: { boardApprovalDate: approvedOn },
     });

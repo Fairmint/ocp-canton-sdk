@@ -5,7 +5,7 @@ import { objectOf, textOf, unitsOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { exactly } from '../splits';
 import type { SecurityStep, SecurityTimeline } from '../timeline';
-import { formatUnits, largest, ONE, scaleUnits, smallest, sum, type Units } from '../units';
+import { absolute, formatUnits, largest, ONE, scaleUnits, smallest, sum, type Units } from '../units';
 import { hasVesting, roundingTolerance, sharesTaken, statedVestings, VestedShares, type StepTotals } from '../vesting';
 
 /** What a balance or result takes over from its source: the holder, the class, the terms and the vesting. */
@@ -155,10 +155,12 @@ function keepsPrice(
   return prices.some(({ units, since }) => {
     if (units === undefined || units === actual) return true;
     const { splits } = source;
-    const [numerator, denominator] = splits.factor(splits.countThrough(since), splits.countThrough(date));
-    if (numerator === denominator) return false;
-    const difference = scaleUnits(units, denominator, numerator) - actual;
-    return difference <= PRICE_ROUNDING && difference >= -PRICE_ROUNDING;
+    // A balance that is issued later may have been adjusted for a split in between.
+    return [date, balance.issuedOn].some((day) => {
+      const [numerator, denominator] = splits.factor(splits.countThrough(since), splits.countThrough(day));
+      if (numerator === denominator) return false;
+      return absolute(scaleUnits(units, denominator, numerator) - actual) <= PRICE_ROUNDING;
+    });
   });
 }
 

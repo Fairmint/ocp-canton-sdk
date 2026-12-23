@@ -1,27 +1,27 @@
-import type { Book } from '../book';
+import { soleResults, type Book } from '../book';
 import { compareText, countPrefix, DisjointSets, pushTo } from '../collections';
 import type { BookEvent } from '../events';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { asStated, exactly, hasFraction, type Counting, type Fraction, type RoundedUnits } from '../splits';
 import type { SecurityTimeline } from '../timeline';
-import { absolute, formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
+import { absolute, exceeds, formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 
 /** What exercises, releases and stock conversions deliver, against the terms of what they take. */
 export function checkDerivedOutputs(book: Book, report: Reporter): void {
   const outputs = book.events.filter(
-    ({ action, families, resultIds }) =>
-      resultIds.length > 0 &&
-      (action === 'conversion' ||
-        action === 'release' ||
-        (action === 'exercise' && families.includes('equity_compensation')))
+    ({ action, resultIds }) =>
+      resultIds.length > 0 && (action === 'conversion' || action === 'release' || action === 'exercise')
   );
   for (const event of outputs) checkOutputTerms(event, book, report);
   const adjustments = readAdjustments(book);
   const origins = new GrantOrigins(book);
   for (const group of settledTogether(outputs, book)) {
-    if (group.every(({ action }) => action !== 'conversion')) checkDelivered(group, origins, book, report);
-    else if (group.every(({ record }) => record.type === 'TX_STOCK_CONVERSION')) {
+    if (group.every(isDelivery)) {
+      if (checkDelivered(group, origins, book, report) || group.length < 2) continue;
+      // Together they may deliver what they take although one event delivers more to certificates of its own.
+      for (const event of group) checkDelivered([event], origins, book, report, soleResults(event, book));
+    } else if (group.every(({ record }) => record.type === 'TX_STOCK_CONVERSION')) {
       checkConverted(group, adjustments, book, report);
     }
   }
@@ -50,6 +50,7 @@ function settledTogether(events: readonly BookEvent[], book: Book): BookEvent[][
 
 const kindOf = (event: BookEvent): string => (isDelivery(event) ? 'delivery' : event.record.type);
 
+/** An exercise or release of a stated quantity: that of a warrant has none. */
 const isDelivery = ({ action, families }: BookEvent): boolean =>
   action === 'release' || (action === 'exercise' && families.includes('equity_compensation'));
 
@@ -77,7 +78,6 @@ function checkOutputTerms(event: BookEvent, book: Book, report: Reporter): void 
     });
   }
   if (record.type === 'TX_STOCK_CONVERSION') checkTarget(event, security, results, book, report);
-  if (!isDelivery(event)) return;
 
   if (textOf(security.issuance.data, 'compensation_type') === 'CSAR') {
     report.add('cash_settled_with_securities', {
@@ -86,19 +86,26 @@ function checkOutputTerms(event: BookEvent, book: Book, report: Reporter): void 
       securityIds: [security.securityId, ...resultIds],
     });
   }
-  const others = results.filter((result) => isOtherClass(security, result));
+  const classId = isDelivery(event) ? security.classId : triggerTarget(event, security, book);
+  const others = results.filter((result) => isOtherClass(classId, result));
   if (others.length > 0) {
     report.add('output_other_class', {
       record,
-      message: `${record.subject} of ${security.securityId}, which is for class ${security.classId}, results in class ${others[0]?.classId}`,
+      message: `${record.subject} of ${security.securityId}, which is for class ${classId}, results in class ${others[0]?.classId}`,
       securityIds: securityIds(others),
-      details: { classId: security.classId, resultClassIds: others.map(({ classId }) => classId) },
+      details: { classId, resultClassIds: others.map((result) => result.classId) },
     });
   }
 }
 
-const isOtherClass = (source: SecurityTimeline, { family, classId }: SecurityTimeline): boolean =>
-  family === 'stock' && classId !== undefined && source.classId !== undefined && classId !== source.classId;
+const isOtherClass = (expected: string | undefined, { family, classId }: SecurityTimeline): boolean =>
+  family === 'stock' && classId !== undefined && expected !== undefined && classId !== expected;
+
+/** The class that the trigger of a warrant exercise or convertible conversion names, if it does. */
+function triggerTarget({ record }: BookEvent, security: SecurityTimeline, book: Book): string | undefined {
+  const trigger = book.triggersOf(security).get(textOf(record.data, 'trigger_id') ?? '') ?? {};
+  return textOf(objectOf(trigger, 'conversion_right') ?? {}, 'converts_to_stock_class_id');
+}
 
 interface Settlement {
   readonly events: ReadonlyArray<{
@@ -112,8 +119,12 @@ interface Settlement {
   readonly securityIds: readonly string[];
 }
 
-/** Events with all their results, or `undefined` when a quantity is missing or not to be trusted. */
-function settlementOf(group: readonly BookEvent[], book: Book): Settlement | undefined {
+/** Events with their results, or `undefined` when a quantity is missing or not to be trusted. */
+function settlementOf(
+  group: readonly BookEvent[],
+  book: Book,
+  resultIds: ReadonlySet<string> = new Set(group.flatMap((event) => event.resultIds))
+): Settlement | undefined {
   const events: Array<Settlement['events'][number]> = [];
   for (const event of group) {
     const [effect] = book.effectsOf(event);
@@ -122,7 +133,7 @@ function settlementOf(group: readonly BookEvent[], book: Book): Settlement | und
     events.push({ event, date: effect.step.date, quantity: quantity.units, source: effect.security });
   }
   const results: SecurityTimeline[] = [];
-  for (const id of new Set(group.flatMap(({ resultIds }) => resultIds))) {
+  for (const id of resultIds) {
     const result = book.securities.get(id);
     if (result?.family !== 'stock' || result.issued === undefined || result.issued.units < 0n) return undefined;
     if (book.issuances.get(id)?.length !== 1) return undefined;
@@ -194,9 +205,6 @@ class GrantOrigins {
   }
 }
 
-/** Whether a quantity is above a limit by more than rounding, which is always less than the tolerance. */
-const exceeds = (units: Units, limit: Units, tolerance: Units): boolean => units > limit && units - limit >= tolerance;
-
 /** One in the last decimal place of a fraction, which a source may have rounded there. */
 function lastPlaceOf(units: Units): Units {
   if (!hasFraction(units)) return 0n;
@@ -213,14 +221,23 @@ function roundingOf(taken: RoundedUnits, readings: readonly RoundedUnits[], held
   return largest(readings.map(({ tolerance }) => tolerance));
 }
 
-/** Exercised and released quantities against the stock they result in. */
-function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book: Book, report: Reporter): void {
-  const settlement = settlementOf(group, book);
-  if (settlement === undefined) return;
+/**
+ * Exercised and released quantities against the stock they result in, or against only some of it, which may then be
+ * less. Returns whether it is more.
+ */
+function checkDelivered(
+  group: readonly BookEvent[],
+  origins: GrantOrigins,
+  book: Book,
+  report: Reporter,
+  someResults?: ReadonlySet<string>
+): boolean {
+  const settlement = settlementOf(group, book, someResults);
+  if (settlement === undefined) return false;
   const { events, results, securityIds } = settlement;
   const [first] = events;
   const [firstResult] = results;
-  if (first === undefined || firstResult === undefined) return;
+  if (first === undefined || firstResult === undefined) return false;
   const partsOfEvents: Parts[][] = [];
   const held = results.map(({ issued, issuedOn }) => ({ on: issuedOn, units: issued?.units ?? 0n }));
   let doubt: string | undefined;
@@ -230,10 +247,10 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     const grantedOn = origins.dateOf(source);
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
-      if (result === undefined) continue;
+      if (result === undefined || someResults?.has(id) === false) continue;
       const { splits, issuedOn, issued } = result;
       // Shares of another class, or in units that no known split explains, cannot be compared.
-      if (splits.hasUnreadable || isOtherClass(source, result)) return;
+      if (splits.hasUnreadable || isOtherClass(source.classId, result)) return false;
       const taken = { units: quantity, tolerance: hasFraction(quantity) ? ONE : 0n };
       const partFrom = (...days: string[]): Part => {
         const readings = days.flatMap((day) => splits.readingsBetween(taken, day, issuedOn));
@@ -309,10 +326,11 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
     } else {
       report.add('exercise_output_exceeds', { ...finding, message });
     }
-    return;
+    return true;
   }
+  if (someResults !== undefined) return false;
   const less = comparisons.find(({ isLess }) => isLess);
-  if (less === undefined) return;
+  if (less === undefined) return false;
   // Shares are withheld for tax on a release, and an appreciation right delivers only the gain.
   const isPlainExercise = events.every(
     ({ event, source }) =>
@@ -320,7 +338,7 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       (textOf(source.issuance.data, 'compensation_type') ?? 'OPTION').startsWith('OPTION') &&
       !NET_SETTLEMENT.test(textOf(event.record.data, 'consideration_text') ?? '')
   );
-  if (!isPlainExercise) return;
+  if (!isPlainExercise) return false;
   const finding = findingOf(less);
   const message = `${names} take ${formatUnits(less.least)} shares, but result in only ${formatUnits(less.delivered)}${less.units}`;
   // After a reverse split, a grant that it did not adjust delivers fewer shares.
@@ -330,9 +348,10 @@ function checkDelivered(group: readonly BookEvent[], origins: GrantOrigins, book
       path: 'resulting_security_ids',
       message: `${message}, as if a split had not adjusted the grant`,
     });
-    return;
+    return false;
   }
   report.add('exercise_output_less', { ...finding, message });
+  return false;
 }
 
 /** The one ratio right of a class, with the class it names. */
