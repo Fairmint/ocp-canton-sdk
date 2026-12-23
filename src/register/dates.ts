@@ -24,6 +24,11 @@ export function requireDate(value: string, fieldPath: string): string {
   });
 }
 
+/** Today's date in UTC, which is the ledger's date but for the seconds around midnight. */
+export function todayUtc(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 /** The later of two dates. */
 export function maxDate(a: string, b: string): string {
   return a >= b ? a : b;

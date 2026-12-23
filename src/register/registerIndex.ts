@@ -353,6 +353,11 @@ export class RegisterIndex {
     this.unreadable.set(rejection.contractId, rejection);
   }
 
+  /** The book's contracts that the reader could not admit: what they hold is unknown. */
+  unreadableContracts(): RegisterRejectedContract[] {
+    return [...this.unreadable.values()];
+  }
+
   /** Drop a contract the ledger archived. Returns whether the index held it. */
   remove(contractId: string): boolean {
     if (this.anchors.delete(contractId)) return true;

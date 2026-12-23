@@ -80,6 +80,28 @@ interface Window extends Split {
   isOpenedHere: boolean;
 }
 
+/**
+ * Refuse to judge a split's window on a book with contracts the reader could not admit: any of them may be a record or a
+ * lot of the class, which would then stay in the wrong units unnoticed.
+ *
+ * @throws OcpValidationError with the classification `register_unreadable`
+ */
+export function requireReadable(index: RegisterIndex): void {
+  const unreadable = index.unreadableContracts();
+  const [first] = unreadable;
+  if (first === undefined) return;
+  const more = unreadable.length > 1 ? ` (and ${unreadable.length - 1} more)` : '';
+  throw new OcpValidationError(
+    'index',
+    `What a split left unsettled cannot be known while the book holds contracts this SDK cannot read: ${first.contractId}: ${first.message}${more}`,
+    {
+      code: OcpErrorCodes.SCHEMA_MISMATCH,
+      classification: 'register_unreadable',
+      receivedValue: unreadable.map(({ contractId }) => contractId),
+    }
+  );
+}
+
 const claimOf = (objectType: string, objectId: string, splitId: string): string =>
   encodeFields([objectType, objectId, splitId]);
 
@@ -194,6 +216,7 @@ class SplitWindows {
   }
 
   private unsettled({ stockClassId, valuations }: UnfreezeClassOperation, window: Window): UnsettledItem[] {
+    requireReadable(this.index);
     const found: UnsettledItem[] = [];
     const add = (kind: UnsettledItem['kind'], entityType: OcfEntityType | null, id: string): void => {
       const objectType = entityType === null ? null : ENTITY_REGISTRY[entityType].objectType;
@@ -315,7 +338,8 @@ class SplitWindows {
  * What each `unfreezeClass` of an update would leave unsettled, given the book as it stands before the update: the
  * four lists of the contract's completeness check. A class without an open split window has nothing to settle.
  *
- * @throws OcpValidationError when the index holds no record data (`retainPayloads: false`)
+ * @throws OcpValidationError when the index holds no record data (`retainPayloads: false`), or contracts of the book that
+ * could not be read, for a class whose window closes
  */
 export function findUnsettled(index: RegisterIndex, operations: readonly UpdateOperation[]): UnsettledItem[] {
   const windows = new SplitWindows(index);

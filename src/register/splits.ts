@@ -69,6 +69,38 @@ export function scaleTranches(ratio: SplitRatio, tranches: readonly Vesting[]): 
   return scaled;
 }
 
+/**
+ * Tranches in a split's units at an `offset`, the shares of the source that came before them in its event's partition.
+ * An issuance's record may hold negative tranches, whose running total below zero scales away from the partition. Zero
+ * amounts are dropped, and the result is in date order.
+ *
+ * @throws OcpValidationError where the ledger's `scaleBalanceTranches` aborts: on a total beyond a `Decimal`
+ */
+export function scaleBalanceTranches(ratio: SplitRatio, offset: string, tranches: readonly Vesting[]): Vesting[] {
+  const numerator = toUnits(ratio.numerator, 'ratio.numerator');
+  const denominator = toUnits(ratio.denominator, 'ratio.denominator');
+  const base = toUnits(offset, 'offset');
+  const scale = (units: bigint): bigint =>
+    toUnits(fromUnits((units * numerator) / denominator, 'scaleBalanceTranches'), 'scaleBalanceTranches');
+  const sorted = tranches
+    .map(({ date, amount }, index) => ({ date, amount: toUnits(amount, `tranches[${index}].amount`) }))
+    .filter(({ amount }) => amount !== 0n)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  const scaled: Vesting[] = [];
+  let total = 0n;
+  let before = 0n;
+  for (const { date, amount } of sorted) {
+    total += amount;
+    const next =
+      total < 0n
+        ? -scale(-total)
+        : toUnits(fromUnits(((base + total) * numerator) / denominator - (base * numerator) / denominator));
+    if (next !== before) scaled.push({ date, amount: fromUnits(next - before) });
+    before = next;
+  }
+  return scaled;
+}
+
 function applyOne(split: RecordedSplit, state: StockSecurityState): RegisterResult<StockSecurityState> {
   const quantity = scaleByRatio(split.ratio, state.quantity);
   if (toUnits(quantity) <= 0n && toUnits(state.quantity) > 0n) {

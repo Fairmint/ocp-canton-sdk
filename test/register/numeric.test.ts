@@ -11,6 +11,7 @@ import {
   fromUnits,
   mulHalfEven,
   mulHalfEvenUnits,
+  sameWholeRatio,
   scaleByRatio,
   showDaml,
   toUnits,
@@ -162,6 +163,10 @@ describe('the arithmetic of a split’s unit settlement (shared vectors)', () =>
 
   test.each(vectors.whole_ratio)('$numerator:$denominator is whole: $whole', ({ numerator, denominator, whole }) => {
     expect(wholeRatio({ numerator, denominator })).toBe(whole);
+  });
+
+  test.each(vectors.same_whole_ratio)('$r and $s are the same whole number: $same', ({ r, s, same }) => {
+    expect(sameWholeRatio(r, s)).toBe(same);
   });
 
   test.each(vectors.div_ratio_half_even)(

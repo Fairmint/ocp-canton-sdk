@@ -107,3 +107,63 @@ export function drawTranches(quantity: string, tranches: readonly Vesting[]): Ve
     drawSorted(toUnits(quantity, 'quantity'), sortUnitTranches(toUnitTranches(tranches, 'tranches')))
   );
 }
+
+/**
+ * The schedule a lot vests by, from an issuance's tranches as OCF states them: its running totals held between zero and
+ * the quantity, never more than a later one, so that a negative tranche or one beyond the quantity never vests shares
+ * that a later date takes back.
+ */
+export function clampSchedule(quantity: string, tranches: readonly Vesting[]): Vesting[] {
+  const held = toUnits(quantity, 'quantity');
+  const sorted = sortUnitTranches(toUnitTranches(tranches, 'tranches'));
+  let running = 0n;
+  let totals = sorted.map(({ date, amount }) => {
+    running += amount;
+    return { date, total: running };
+  });
+  // Where a tranche is negative the order within a day means nothing: only the day's last total counts
+  if (sorted.some(({ amount }) => amount < 0n)) {
+    totals = totals.filter(({ date }, place) => totals[place + 1]?.date !== date);
+  }
+  let ceiling = held;
+  const kept = [...totals].reverse().map(({ date, total }) => {
+    const within = total < 0n ? 0n : total;
+    ceiling = within < ceiling ? within : ceiling;
+    return { date, total: ceiling };
+  });
+  const schedule: UnitTranche[] = [];
+  let before = 0n;
+  for (const { date, total } of kept.reverse()) {
+    if (total > before) schedule.push({ date, amount: total - before });
+    before = total;
+  }
+  return fromUnitTranches(schedule);
+}
+
+/**
+ * The tranches of a lot of `held` shares after `quantity` of them are accelerated on `date`: from the earliest tranches
+ * after it, then from shares no tranche covers. As the register applies an acceleration, it takes at most what is
+ * unvested on the date, and nothing for a quantity of zero or less.
+ */
+export function accelerateTranches(
+  date: string,
+  quantity: string,
+  held: string,
+  tranches: readonly Vesting[]
+): Vesting[] {
+  requireDate(date, 'date');
+  const sorted = sortUnitTranches(toUnitTranches(tranches, 'tranches'));
+  const unvested = toUnits(held, 'held') - vestedByUnits(date, sorted);
+  const asked = toUnits(quantity, 'quantity');
+  const taken = asked < unvested ? asked : unvested;
+  if (taken <= 0n) return fromUnitTranches(sorted);
+  const onDate = totalOf(sorted.filter((tranche) => tranche.date === date));
+  return fromUnitTranches([
+    ...sorted.filter((tranche) => tranche.date < date),
+    { date, amount: onDate + taken },
+    ...drawSorted(
+      taken,
+      sorted.filter((tranche) => tranche.date > date)
+    ),
+  ]);
+}

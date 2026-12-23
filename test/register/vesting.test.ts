@@ -1,4 +1,13 @@
-import { drawTranches, fullyCovered, sortTranches, trancheTotal, vestedAt, vestedBy } from '../../src/register';
+import {
+  accelerateTranches,
+  clampSchedule,
+  drawTranches,
+  fullyCovered,
+  sortTranches,
+  trancheTotal,
+  vestedAt,
+  vestedBy,
+} from '../../src/register';
 import type { Vesting } from '../../src/types/native';
 import type { StockSecurityState } from '../../src/types/register';
 import { stockState } from './registerFixtures';
@@ -67,5 +76,50 @@ describe('drawTranches', () => {
     expect(drawTranches('0.0000000001', [tranche('0.5', '2024-01-01')])).toEqual([
       tranche('0.4999999999', '2024-01-01'),
     ]);
+  });
+});
+
+describe('the schedule a lot vests by', () => {
+  const [first, second, third] = ['2024-01-01', '2025-01-01', '2026-01-01'] as const;
+
+  test('keeps a plain schedule, in date order, and drops empty tranches', () => {
+    expect(clampSchedule('100', [tranche('60', second), tranche('0', third), tranche('40', first)])).toEqual([
+      tranche('40', first),
+      tranche('60', second),
+    ]);
+    expect(clampSchedule('100', [])).toEqual([]);
+  });
+
+  test('vests no more than the quantity', () => {
+    expect(clampSchedule('100', [tranche('80', first), tranche('80', second), tranche('5', third)])).toEqual([
+      tranche('80', first),
+      tranche('20', second),
+    ]);
+  });
+
+  test('never vests shares that a negative tranche takes back later', () => {
+    expect(clampSchedule('100', [tranche('80', first), tranche('-30', second), tranche('50', third)])).toEqual([
+      tranche('50', first),
+      tranche('50', third),
+    ]);
+    // Of one day, only the total counts when a tranche is negative
+    expect(clampSchedule('100', [tranche('80', first), tranche('-30', first), tranche('50', third)])).toEqual([
+      tranche('50', first),
+      tranche('50', third),
+    ]);
+    expect(clampSchedule('100', [tranche('-10', first)])).toEqual([]);
+  });
+
+  test('accelerates from the earliest tranches after the date, then from shares without one', () => {
+    const tranches = [tranche('20', first), tranche('30', second), tranche('30', third)];
+    expect(accelerateTranches('2024-06-01', '40', '100', tranches)).toEqual([
+      tranche('20', first),
+      tranche('40', '2024-06-01'),
+      tranche('20', third),
+    ]);
+    // At most the 80 unvested shares, 20 of which no tranche covers, and on a tranche's date in with it
+    expect(accelerateTranches(first, '1000', '100', tranches)).toEqual([tranche('100', first)]);
+    expect(accelerateTranches('2024-06-01', '0', '100', tranches)).toEqual(tranches);
+    expect(accelerateTranches('2024-06-01', '-5', '100', tranches)).toEqual(tranches);
   });
 });

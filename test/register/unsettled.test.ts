@@ -353,6 +353,20 @@ describe('findUnsettled', () => {
     expect(() => findUnsettled(index, splitUpdate())).toThrow('retainPayloads');
   });
 
+  it('refuses to judge a book with contracts it cannot read, but only a window', () => {
+    const index = lateLot().index();
+    index.addUnreadable({
+      contractId: 'cid-unknown',
+      templateId: 'pkg:Mod:T',
+      packageName: null,
+      capTableId: CONTEXT.cap_table_id,
+      reason: 'unknown_template',
+      message: 'Unknown field',
+    });
+    expect(() => findUnsettled(index, splitUpdate())).toThrow(/cannot read: cid-unknown: Unknown field/);
+    expect(findUnsettled(index, [{ kind: 'unfreezeClass', stockClassId: 'CLS-A' }])).toEqual([]);
+  });
+
   it('stays quick on a large book', () => {
     const count = 20_000;
     const book = baseBook();

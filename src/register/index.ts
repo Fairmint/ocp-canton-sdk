@@ -9,6 +9,7 @@
 
 export { admitContract, type AdmissionResult, type AdmitContractOptions } from './admission';
 export { OcpBookUpdateError, checkUpdate, findUpdateViolations, type CheckUpdateOptions } from './checks';
+export { compareClassTotals, findClassTotalChanges, type ClassTotalDifference } from './classTotals';
 export { findCorrectionProblems, type CorrectionProblem } from './corrections';
 export * from './draw';
 export * from './ids';
@@ -27,6 +28,8 @@ export * from './numeric';
 export * from './plan';
 export * from './reader';
 export * from './registerIndex';
+export { accelerationOperations, restateLotAt, type RestateLotOptions } from './restate';
+export * from './settlement';
 export * from './splits';
 export { describeUnsettled, findUnsettled, type UnsettledItem } from './unsettled';
 export * from './vesting';

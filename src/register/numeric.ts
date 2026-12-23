@@ -201,6 +201,13 @@ export function wholeRatio(ratio: SplitRatio): boolean {
   return numerator > 0n && denominator > 0n && numerator % denominator === 0n;
 }
 
+/** Whether two ratios are the same whole number, so that dividing by one and then the other rounds alike either way. */
+export function sameWholeRatio(first: SplitRatio, second: SplitRatio): boolean {
+  if (!wholeRatio(first) || !wholeRatio(second)) return false;
+  const [a, b] = [first, second].map(({ numerator, denominator }) => toUnits(numerator) / toUnits(denominator));
+  return a === b;
+}
+
 /**
  * A per-share price in a split's new units: price · denominator / numerator at scale 10, rounded half-even. A split
  * divides prices and keeps cost bases.

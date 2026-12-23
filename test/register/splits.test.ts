@@ -9,6 +9,7 @@ import {
   isCurrentHold,
   isStopped,
   isVoidedHold,
+  scaleBalanceTranches,
   scaleQuantityAcross,
   scaleTranches,
   settlementHolds,
@@ -288,5 +289,40 @@ describe('holds and splits', () => {
     expect(findHold('HOLD-2', state)).toEqual(stop);
     expect(findHold('HOLD-3', state)).toBeNull();
     expect(isCurrentHold(state, hold)).toBe(true);
+  });
+});
+
+describe('tranches at an offset in their event’s partition', () => {
+  const ratio = { numerator: '3', denominator: '2' };
+  const thirds = { numerator: '1', denominator: '3' };
+  const tranches: Vesting[] = [
+    { date: '2026-01-01', amount: '1' },
+    { date: '2025-01-01', amount: '1' },
+  ];
+
+  test('are the shares that follow those before them', () => {
+    // f(1 + 1) - f(1) and f(1 + 2) - f(1), at ten places
+    expect(scaleBalanceTranches(thirds, '1', tranches)).toEqual([
+      { date: '2025-01-01', amount: '0.3333333333' },
+      { date: '2026-01-01', amount: '0.3333333334' },
+    ]);
+    expect(scaleBalanceTranches(ratio, '0', tranches)).toEqual(scaleTranches(ratio, [...tranches].reverse()));
+  });
+
+  test('keep a negative one, which scales away from the partition', () => {
+    const negative: Vesting[] = [
+      { date: '2025-01-01', amount: '-1' },
+      { date: '2026-01-01', amount: '3' },
+      { date: '2027-01-01', amount: '0' },
+    ];
+    expect(scaleBalanceTranches(ratio, '1', negative)).toEqual([
+      { date: '2025-01-01', amount: '-1.5' },
+      { date: '2026-01-01', amount: '4.5' },
+    ]);
+  });
+
+  test('refuse a total beyond a Decimal', () => {
+    const large: Vesting[] = [{ date: '2025-01-01', amount: `9${'0'.repeat(27)}` }];
+    expect(() => scaleBalanceTranches(ratio, '0', large)).toThrow(OcpValidationError);
   });
 });
