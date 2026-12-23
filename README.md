@@ -157,10 +157,10 @@ on their own.
 ## Load a whole book
 
 `register.planBook` turns the OCF objects of a company, in any order, into the updates that write
-them to a new cap table, in date order, so that no split has anything to settle. What the ledger
-would refuse, or keep in the wrong units, is in `plan.unplanned` with the reason: for example an
-event with a split between its own date and that of an issuance it results in, or transfers that
-result in the same security.
+them to a new cap table, in date order, so that no split has anything to settle. `plan.unplanned`
+lists what it cannot place, with the reason: for example an event with a split between its own date
+and that of an issuance it results in, transfers that result in the same security, and what needs
+any of these. It does not check quantities: run `validateOcfBook` on the objects first.
 
 ```ts
 import {

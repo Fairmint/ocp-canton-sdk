@@ -216,6 +216,26 @@ describe('planBook', () => {
     ]);
   });
 
+  it('leaves out what needs something it leaves out, and nothing else', () => {
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      ...['1', '2'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
+      stockTransfer({ id: 'T-1', security_id: 'S-1', resulting_security_ids: ['S-SHARED'] }),
+      stockTransfer({ id: 'T-2', security_id: 'S-2', resulting_security_ids: ['S-SHARED'] }),
+      lot('ISS-SHARED', 'S-SHARED', '2024-03-01'),
+      stockTransfer({ id: 'T-3', security_id: 'S-SHARED', resulting_security_ids: ['S-3'], date: '2024-04-01' }),
+      lot('ISS-3', 'S-3', '2024-04-01'),
+      stockAcceptance('ACC-3', 'S-3', '2024-04-02'),
+      stockAcceptance('ACC-1', 'S-1', '2024-02-02'),
+    ]);
+    expect(updates.flat().map(shape)).toEqual(['SH-A', 'SH-B', 'CLS-A', 'ISS-1', 'ISS-2', 'ACC-1']);
+    expect(unplanned.map(({ objectId, reason }) => [objectId, reason]).slice(3)).toEqual([
+      ['T-3', expect.stringMatching(/^It needs T-[12], which is left out$/)],
+      ['ISS-3', expect.stringMatching(/^It needs T-[12], which is left out$/)],
+      ['ACC-3', 'It needs T-3, which is left out'],
+    ]);
+  });
+
   it('orders a long chain of transfers', () => {
     const count = 3000;
     const source: unknown[] = [...DEFINITIONS, lot('ISS-0', 'S-0', '2024-01-01')];

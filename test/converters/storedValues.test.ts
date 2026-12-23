@@ -81,7 +81,7 @@ describe('values that the contract stores', () => {
   const objectTypes = Object.keys(OCF_OBJECT_SCHEMA_PATHS) as Array<keyof typeof OCF_OBJECT_SCHEMA_PATHS>;
 
   test.each(objectTypes)('empty texts and negative numbers of a %s are read', async (objectType) => {
-    const entityType = mapOcfObjectTypeToEntityType(normalizeObjectType(objectType)) as OcfEditableEntityType;
+    const entityType = mapOcfObjectTypeToEntityType(normalizeObjectType(objectType));
     const readOwn = ownReader(entityType);
     const refused = new Set<string>();
     let read = 0;

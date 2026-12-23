@@ -299,7 +299,10 @@ function membersOf({ record, resulting, balance }: Unit): SourceRecord[] {
   return [record, ...resulting, ...(balance === null ? [] : [balance])];
 }
 
-/** The units by key, each after those that write what it needs; and the units that wait for each other. */
+/**
+ * The units by key, each after those that write what it needs; and the units that wait for each other. A unit that
+ * needs one with a refusal gets a refusal too.
+ */
 function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } {
   const creators = new Map<string, number>();
   const writers = new Map<string, number>();
@@ -340,10 +343,13 @@ function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } 
   });
 
   const ordered: Unit[] = [];
+  const refusals = sorted.map(({ refusal }) => refusal);
   for (let place = ready.pop(); place !== undefined; place = ready.pop()) {
     const unit = sorted[place];
-    if (unit !== undefined) ordered.push(unit);
+    const refusal = refusals[place];
+    if (unit !== undefined) ordered.push(refusal === undefined ? unit : { ...unit, refusal });
     for (const dependent of dependents[place] ?? []) {
+      if (refusal !== undefined) refusals[dependent] ??= `It needs ${unit?.record.id}, which is left out`;
       const left = (waiting[dependent] ?? 0) - 1;
       waiting[dependent] = left;
       if (left === 0) ready.push(dependent);
@@ -439,14 +445,9 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
   const [issuer, ...otherIssuers] = records.filter(({ entityType }) => entityType === 'issuer');
   for (const other of otherIssuers) leaveOut(other, 'A cap table has one issuer');
 
-  const units = buildUnits(records.filter(({ entityType }) => entityType !== 'issuer'));
-  for (const unit of units) {
-    if (unit.refusal === undefined) continue;
-    for (const member of membersOf(unit)) leaveOut(member, unit.refusal);
-  }
-  const { ordered, stuck } = orderUnits(units.filter(({ refusal }) => refusal === undefined));
+  const { ordered, stuck } = orderUnits(buildUnits(records.filter(({ entityType }) => entityType !== 'issuer')));
   for (const unit of stuck) {
-    for (const member of membersOf(unit)) leaveOut(member, 'It needs a record that needs it in turn');
+    for (const member of membersOf(unit)) leaveOut(member, unit.refusal ?? 'It needs a record that needs it in turn');
   }
 
   const updates: UpdateOperation[][] = [];
@@ -458,6 +459,11 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
     bytes = 0;
   };
   for (const unit of ordered) {
+    const { refusal } = unit;
+    if (refusal !== undefined) {
+      for (const member of membersOf(unit)) leaveOut(member, refusal);
+      continue;
+    }
     const operation = operationOf(unit);
     if (operation === null) {
       leaveOut(unit.record, 'The source has no stock issuance of its resulting security');

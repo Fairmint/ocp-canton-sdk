@@ -2,7 +2,7 @@ import { CapTableUpdate } from '../../src/functions/OpenCapTable/capTable/update
 import { encodeFields } from '../../src/register/ids';
 import { RegisterIndex } from '../../src/register/registerIndex';
 import { describeUnsettled, findUnsettled } from '../../src/register/unsettled';
-import type { OcfStockHold, OcfValuation } from '../../src/types/native';
+import type { OcfStockHold, OcfStockReissuance, OcfValuation } from '../../src/types/native';
 import type { OpenHold, SplitRatio, UpdateOperation, ValuationUnits } from '../../src/types/register';
 import {
   baseBook,
@@ -121,6 +121,23 @@ describe('findUnsettled', () => {
     ).toEqual([]);
   });
 
+  it('counts no split that the update withdrew', () => {
+    const book = new TestBook()
+      .record('stockClass', stockClass('CLS-A'))
+      .epoch('CLS-A', {
+        frozen: true,
+        splits: [split('WRONG', SPLIT_DATE, '2', '1')],
+        split_window: { split_id: 'WRONG', converted: false },
+      })
+      .record('stockIssuance', stockIssuance({ date: AFTER }))
+      .state(stockState({ issue_date: AFTER, last_event_date: AFTER }));
+    const [, record, unfreeze] = splitUpdate();
+    if (record === undefined || unfreeze === undefined) throw new Error('no split');
+    const withdraw: UpdateOperation = { kind: 'withdrawSplit', stockClassId: 'CLS-A' };
+    const settle = [settleIssuance('ISS-A1'), settleState('S-A1')];
+    expect(unsettled(book, [withdraw, record, ...settle, unfreeze])).toEqual([]);
+  });
+
   it('finds an event, an acceleration and a hold that carry shares of the class, and no record that carries none', () => {
     const hold: OcfStockHold = {
       object_type: 'TX_STOCK_HOLD',
@@ -143,6 +160,7 @@ describe('findUnsettled', () => {
     const book = (): TestBook =>
       baseBook({ last_event_date: AFTER, holds: [open] })
         .record('stockHold', hold)
+        .record('stockHold', { ...hold, id: 'STOP', hold_type: 'STOP_TRANSFER', quantity: undefined })
         .record('stockAcceptance', stockAcceptance('ACC', 'S-A1', AFTER))
         .record('vestingAcceleration', {
           object_type: 'TX_VESTING_ACCELERATION',
@@ -214,6 +232,74 @@ describe('findUnsettled', () => {
       expect(found(settledAt('1.0'))).toEqual([]);
       expect(found(settledAt('0.0'))).toEqual(['ISS-B2']);
       expect(found(settledAt('1.0', 'split_stated'))).toEqual(['ISS-B1', 'ISS-B2']);
+    });
+
+    it('leaves alone an issuance that is not the event’s, or whose event is settled itself', () => {
+      const settledAlone = (book: TestBook): string[] => unsettled(book, splitUpdate([settleIssuance('ISS-B1')]));
+      const book = (classId = 'CLS-A'): TestBook =>
+        new TestBook()
+          .record('stockClass', stockClass('CLS-A'))
+          .epoch('CLS-A')
+          .record('stockIssuance', stockIssuance({ stock_class_id: classId }))
+          .record('stockIssuance', stockIssuance({ id: 'ISS-B1', security_id: 'S-B1', date: AFTER }));
+      const reissuance: OcfStockReissuance = {
+        object_type: 'TX_STOCK_REISSUANCE',
+        id: 'RE-1',
+        date: '2024-03-01',
+        security_id: 'S-A1',
+        resulting_security_ids: ['S-B1'],
+      };
+      expect(settledAlone(book().record('stockReissuance', reissuance))).toHaveLength(1);
+      // It only named the issuance, or its source is of another class
+      const named = encodeFields(['TX_STOCK_REISSUANCE', 'RE-1', 'S-B1']);
+      expect(settledAlone(book().record('stockReissuance', reissuance).claim('unwritten_output', named))).toEqual([]);
+      expect(settledAlone(book('CLS-B').record('stockReissuance', reissuance))).toEqual([]);
+
+      const claimed = new TestBook()
+        .record('stockClass', stockClass('CLS-A'))
+        .epoch('CLS-A', {
+          frozen: true,
+          splits: [split('SPLIT', SPLIT_DATE, '3', '2')],
+          split_window: { split_id: 'SPLIT', converted: true },
+        })
+        .record('stockIssuance', stockIssuance({ date: AFTER }))
+        .record('stockTransfer', stockTransfer({ date: AFTER }))
+        .record('stockIssuance', stockIssuance({ id: 'ISS-B1', security_id: 'S-B1', date: AFTER }))
+        .claim('split_stated', encodeFields(['TX_STOCK_ISSUANCE', 'ISS-A1', 'SPLIT']))
+        .claim('split_stated', encodeFields(['TX_STOCK_ISSUANCE', 'ISS-B1', 'SPLIT']))
+        .claim('split_stated', encodeFields(['TX_STOCK_TRANSFER', 'TR-1', 'SPLIT']));
+      expect(unsettled(claimed, [{ kind: 'unfreezeClass', stockClassId: 'CLS-A' }])).toEqual([]);
+    });
+
+    it.each([
+      ['went to another class', { stock_class_id: 'CLS-B' }, false],
+      ['the event only named', {}, true],
+    ])('counts nothing before it of what %s', (_name, overrides, isNamedOnly) => {
+      const claim = ['TX_STOCK_ISSUANCE', 'ISS-B2', 'SPLIT'];
+      const book = new TestBook()
+        .record('stockClass', stockClass('CLS-A'))
+        .epoch('CLS-A', {
+          frozen: true,
+          splits: [split('SPLIT', SPLIT_DATE, '3', '2')],
+          split_window: { split_id: 'SPLIT', converted: true },
+        })
+        .record('stockIssuance', stockIssuance())
+        .record('stockReissuance', {
+          object_type: 'TX_STOCK_REISSUANCE',
+          id: 'RE-1',
+          date: '2024-03-01',
+          security_id: 'S-A1',
+          resulting_security_ids: ['S-B1', 'S-B2'],
+        })
+        .record(
+          'stockIssuance',
+          stockIssuance({ id: 'ISS-B1', security_id: 'S-B1', date: '2024-02-01', quantity: '101', ...overrides })
+        )
+        .record('stockIssuance', stockIssuance({ id: 'ISS-B2', security_id: 'S-B2', date: AFTER, quantity: '748.5' }))
+        .claim('split_scaled', encodeFields(claim))
+        .claim('split_offset', encodeFields([...claim, '0.0']));
+      if (isNamedOnly) book.claim('unwritten_output', encodeFields(['TX_STOCK_REISSUANCE', 'RE-1', 'S-B1']));
+      expect(unsettled(book, [{ kind: 'unfreezeClass', stockClassId: 'CLS-A' }])).toEqual([]);
     });
   });
 

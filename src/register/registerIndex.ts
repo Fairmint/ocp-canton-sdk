@@ -523,8 +523,7 @@ export class RegisterIndex {
     const holdRecords = new Map<string, number>();
     for (const record of this.recordsById.values()) {
       if (!HOLD_TYPES.has(record.entityType)) continue;
-      for (const securityId of record.securityIds)
-        holdRecords.set(securityId, (holdRecords.get(securityId) ?? 0) + 1);
+      for (const securityId of record.securityIds) holdRecords.set(securityId, (holdRecords.get(securityId) ?? 0) + 1);
     }
     for (const { contractId, state } of this.statesById.values()) {
       if (!this.recordsByKey.has(recordKey('stockIssuance', state.origin_transaction_id))) {

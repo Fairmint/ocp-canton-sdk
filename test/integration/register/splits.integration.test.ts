@@ -8,6 +8,7 @@
  * - A split applied to a lot at its next event, and scaled on read
  * - A settlement hold placed before a split, voided from the split's date
  * - A split recorded at a past date, with the records and states written since settled in its units
+ * - A class kept frozen until its split is settled
  * - A split refused on a class that is not frozen
  *
  * Run with:
@@ -224,6 +225,49 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
     expect(quantityOf(balance.id)).toMatchObject({ quantity: '1800' });
     expect(index.stateOf(resultId)?.state).toMatchObject({ quantity: '1200', split_epoch: 1 });
     expect(index.stateOf(balanceId)?.state).toMatchObject({ quantity: '1800', split_epoch: 1 });
+  });
+
+  /**
+   * The ledger lets a class be unfrozen with records left in the units from before the split: the SDK refuses it. Over
+   * several updates the index shows the lots that are left.
+   */
+  test('does not unfreeze a class before its split is settled', async () => {
+    const ctx = getContext();
+    const book = await setupTestBook(ctx);
+    const splitId = generateTestId('split');
+    const lot = await setupStockSecurity(book, {
+      issuanceOverrides: { quantity: '1000', date: generateDateString(-5) },
+    });
+    const split = {
+      object_type: 'TX_STOCK_CLASS_SPLIT' as const,
+      id: splitId,
+      date: generateDateString(-10),
+      stock_class_id: lot.stockClassId,
+      split_ratio: { numerator: '3', denominator: '1' },
+    };
+    await expect(recordSplit(book, split)).rejects.toMatchObject({ classification: 'split_not_settled' });
+
+    await applyOperations(book, [
+      { kind: 'freezeClass', stockClassId: lot.stockClassId },
+      { kind: 'record', type: 'stockClassSplit', data: split },
+      { kind: 'splitUnitsIssuance', splitId, issuanceId: lot.stockIssuanceId, mode: 'scaled' },
+    ]);
+    const unfreeze = { kind: 'unfreezeClass' as const, stockClassId: lot.stockClassId };
+    expect((await readTestBook(book)).flags()).toMatchObject([
+      { kind: 'stale_split_epoch', securityId: lot.securityId, splitEpoch: 0, expectedSplitEpoch: 1 },
+    ]);
+    // The marks of the ledger show that the issuance is settled: only the lot is left
+    await expect(applyOperations(book, [unfreeze])).rejects.toMatchObject({
+      classification: 'split_not_settled',
+      context: expect.objectContaining({ unsettled: 1 }),
+    });
+
+    await applyOperations(book, [{ kind: 'splitUnitsState', splitId, securityId: lot.securityId, offset: '0' }]);
+    await applyOperations(book, [unfreeze]);
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.epochOf(lot.stockClassId)?.epoch.frozen).toBe(false);
+    expect(index.stateOf(lot.securityId)?.state).toMatchObject({ quantity: '3000', split_epoch: 1 });
   });
 
   test('refuses to record a split on a class that is not frozen', async () => {

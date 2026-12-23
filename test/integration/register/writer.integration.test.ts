@@ -32,6 +32,7 @@ import {
   createTestWarrantIssuanceData,
   readTestBook,
   setupTestBook,
+  updateBook,
 } from '../utils';
 
 /** A book in no order: a split between two issuances, a transfer after it, a grant exercised for stock, a warrant. */
@@ -124,6 +125,107 @@ createIntegrationTestSuite('Register writer', (getContext) => {
       { cantonOcfData: buildCantonOcfDataMap(buildOcfManifest(written)), reportDifferences: true }
     );
     expect(diff).toMatchObject({ creates: [], edits: [], deletes: [], conflicts: [], duplicates: [], total: 0 });
+  });
+
+  test('writes a transfer of a whole lot whose balance issuance is of no shares', async () => {
+    const ctx = getContext();
+    const book = await setupTestBook(ctx);
+    const [holder, buyer] = [createTestStakeholderData(), createTestStakeholderData()];
+    const stockClass = createTestStockClassData();
+    const ids = { stakeholder_id: holder.id, stock_class_id: stockClass.id };
+    const lot = createTestStockIssuanceData({ ...ids, date: '2023-01-10', quantity: '1000' });
+    const sold = createTestStockIssuanceData({
+      ...ids,
+      stakeholder_id: buyer.id,
+      date: '2023-07-01',
+      quantity: '1000',
+    });
+    const nothing = createTestStockIssuanceData({ ...ids, date: '2023-07-01', quantity: '0' });
+    const transfer = createTestStockTransferData({
+      security_id: lot.security_id,
+      date: '2023-07-01',
+      quantity: '1000',
+      resulting_security_ids: [sold.security_id],
+      balance_security_id: nothing.security_id,
+    });
+    const plan = planBook([holder, buyer, stockClass, lot, sold, nothing, transfer]);
+    expect(plan.unplanned).toEqual([]);
+    for (const operations of plan.updates) await updateBook(book, operations);
+
+    const written = await readTestBook(book);
+    expect(written.flags()).toEqual([]);
+    expect(written.record('stockTransfer', transfer.id)?.data).toMatchObject({
+      balance_security_id: nothing.security_id,
+    });
+    expect(written.record('stockIssuance', nothing.id)?.data).toMatchObject({ quantity: '0' });
+  });
+
+  test('flags nothing on a lot recreated after acceptances were written on its ended state', async () => {
+    const ctx = getContext();
+    const book = await setupTestBook(ctx);
+    const holder = createTestStakeholderData();
+    const stockClass = createTestStockClassData();
+    const lot = createTestStockIssuanceData({
+      stakeholder_id: holder.id,
+      stock_class_id: stockClass.id,
+      date: '2023-01-03',
+      quantity: '1000',
+    });
+    const cancellationId = `${lot.id}-cancellation`;
+    await updateBook(book, [
+      { kind: 'record', type: 'stakeholder', data: holder },
+      { kind: 'record', type: 'stockClass', data: stockClass },
+      { kind: 'record', type: 'stockIssuance', data: lot },
+    ]);
+    await updateBook(book, [
+      {
+        kind: 'stockCancellation',
+        cancellation: {
+          object_type: 'TX_STOCK_CANCELLATION',
+          id: cancellationId,
+          date: '2023-02-01',
+          security_id: lot.security_id,
+          quantity: '1000',
+          reason_text: 'Written by mistake',
+        },
+      },
+    ]);
+    await updateBook(
+      book,
+      [1, 2, 3].map((place) => ({
+        kind: 'record' as const,
+        type: 'stockAcceptance' as const,
+        data: {
+          object_type: 'TX_STOCK_ACCEPTANCE' as const,
+          id: `${lot.id}-acceptance-${place}`,
+          date: '2023-01-05',
+          security_id: lot.security_id,
+        },
+      }))
+    );
+    await updateBook(book, [
+      { kind: 'delete', type: 'stockCancellation', objectId: cancellationId },
+      {
+        kind: 'setState',
+        state: {
+          security_id: lot.security_id,
+          issue_date: lot.date,
+          last_event_date: lot.date,
+          origin_transaction_id: lot.id,
+          quantity: '1000',
+          stakeholder_id: holder.id,
+          stock_class_id: stockClass.id,
+          vesting: { kind: 'none' },
+          snapshot: null,
+          accelerated_since_snapshot: null,
+          seq: 1,
+        },
+      },
+    ]);
+
+    const written = await readTestBook(book);
+    expect(written.stateOf(lot.security_id)?.state.seq).toBe(1);
+    expect(written.flags()).toEqual([]);
   });
 
   test('submits nothing the check refuses, and leaves the book writable after a refusal of the ledger', async () => {

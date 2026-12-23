@@ -177,7 +177,18 @@ class SplitWindows {
         this.windows.set(operation.stockClassId, null);
         return window === null ? [] : this.unsettled(operation, window);
       }
-      default:
+      // The class is frozen while its split is settled: no other operation moves what its lists hold
+      case 'stockTransfer':
+      case 'stockCancellation':
+      case 'stockRepurchase':
+      case 'stockConversion':
+      case 'stockReissuance':
+      case 'stockConsolidation':
+      case 'vestingSnapshot':
+      case 'setState':
+      case 'endState':
+      case 'freezeClass':
+      case 'preSplitShard':
         return [];
     }
   }
@@ -256,7 +267,7 @@ class SplitWindows {
     // A whole ratio scales a piece alike wherever it is.
     const atZero = encodeFields(['TX_STOCK_ISSUANCE', issuance.id, window.id, showOffset('0')]);
     if (wholeRatio(window.ratio) || !this.claims.has('split_offset', atZero)) return false;
-    return !this.isFirstPiece(issuance.id, { entityType: event.entityType, data: this.data(event) }, window.ratio);
+    return !this.isFirstPiece(issuance, event, window.ratio);
   }
 
   /**
@@ -264,22 +275,25 @@ class SplitWindows {
    * do not matter. The issuances before it are scaled already, which makes theirs a multiple of the numerator.
    */
   private isFirstPiece(
-    issuanceId: string,
-    event: { entityType: OcfEntityType; data: object },
+    issuance: OcfStockIssuance,
+    record: RegisterRecord,
     { numerator, denominator }: SplitRatio
   ): boolean {
+    const event = { entityType: record.entityType, data: this.data(record) };
     const isPartitioned = partitionsSource(event.entityType, event.data);
     const offsets = outputOffsets(
       { numerator, denominator: isPartitioned ? numerator : denominator },
       event,
       '0',
       (securityId) => {
-        const record = this.index.issuanceOf(securityId);
-        if (record?.entityType !== 'stockIssuance') return null;
-        return this.data<OcfStockIssuance>(record);
+        const output = this.index.issuanceOf(securityId);
+        if (output?.entityType !== 'stockIssuance' || isNamedOnly(this.claims, record, event, securityId)) return null;
+        const { id, quantity, stock_class_id: stockClassId } = this.data<OcfStockIssuance>(output);
+        // What went to another class left the lineage, and moves nothing in it
+        return { id, quantity: stockClassId === issuance.stock_class_id ? quantity : '0' };
       }
     );
-    return offsets.get(issuanceId) === '0';
+    return offsets.get(issuance.id) === '0';
   }
 
   /** Whether a valuation states its price in the units after the split, as far as its writer's word goes. */
