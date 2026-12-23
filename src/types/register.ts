@@ -610,8 +610,16 @@ export interface StateRestatement {
    */
   accelerated_since_snapshot: string | null;
   /**
-   * Only to recreate the state of a security whose consuming record the update deletes: it must exceed the `seq`
-   * of the state that record ended, read from the ledger (exactly one past it for a security ever held). Omitted (or `null`) for the successor of an active state.
+   * Whether the register ever chose an ID under this security: a settlement hold, a delivery, or an event written
+   * under the ID it derives. A recreated security with `true` never has its security ID released, so no later security
+   * derives the same IDs again. Where the ledger's history does not say, state `true` and give the security that
+   * replaces it a new security ID. A successor keeps its state's own, whatever this says.
+   */
+  derived_ids: boolean;
+  /**
+   * Only to recreate the state of a security whose consuming record the update deletes: it must exceed every `seq` the
+   * security ever used, that of the event that ended it included, read from the ledger (exactly one past the ended
+   * state's for a security ever held). Omitted (or `null`) for the successor of an active state.
    */
   seq?: number | null;
   /** Only with a `seq`, for a security ever held: the ended state's `hold_events_through` */

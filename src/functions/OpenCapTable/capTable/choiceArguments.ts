@@ -344,8 +344,9 @@ function createOperationToDaml(operation: CreateOperation, fieldPath: string): D
 }
 
 /**
- * A restated stock state. `accelerated_since_snapshot` must be stated (`null` for none), as the snapshot it adds to is;
- * `seq` is given only to recreate a state.
+ * A restated stock state. `accelerated_since_snapshot` must be stated (`null` for none), as the snapshot it adds to is,
+ * and so must `derived_ids`, as a wrong `false` could release a security ID whose derived IDs are used. `seq` is given
+ * only to recreate a state.
  */
 export function stateRestatementToDaml(state: StateRestatement, fieldPath: string): DamlStateRestatement {
   const record = requireRecord(state, fieldPath);
@@ -354,6 +355,17 @@ export function stateRestatementToDaml(state: StateRestatement, fieldPath: strin
       `${fieldPath}.accelerated_since_snapshot`,
       'A restated state states the shares accelerated since its snapshot (null for none)',
       { code: OcpErrorCodes.REQUIRED_FIELD_MISSING }
+    );
+  }
+  if (typeof record.derived_ids !== 'boolean') {
+    throw new OcpValidationError(
+      `${fieldPath}.derived_ids`,
+      'A restated state states whether the register ever chose an ID under its security (true when unsure)',
+      {
+        code: record.derived_ids === undefined ? OcpErrorCodes.REQUIRED_FIELD_MISSING : OcpErrorCodes.INVALID_TYPE,
+        expectedType: 'boolean',
+        receivedValue: record.derived_ids,
+      }
     );
   }
   const seq = state.seq === undefined || state.seq === null ? null : requireSeq(state.seq, `${fieldPath}.seq`);
@@ -371,6 +383,7 @@ export function stateRestatementToDaml(state: StateRestatement, fieldPath: strin
       state.accelerated_since_snapshot === null
         ? null
         : requireDecimal(state.accelerated_since_snapshot, `${fieldPath}.accelerated_since_snapshot`),
+    derived_ids: record.derived_ids,
     seq,
     hold_events_through:
       state.hold_events_through === undefined || state.hold_events_through === null

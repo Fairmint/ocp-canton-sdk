@@ -492,6 +492,8 @@ const publishedRecordRef: string | undefined = publishedWritten.records[0]?.enti
 void new CapTableUpdate(publishedAnchor).preSplitShard('00000000').execute();
 // @ts-expect-error a restated state always states accelerated_since_snapshot
 const publishedUnstated: StateRestatement = { ...publishedRestated, accelerated_since_snapshot: undefined };
+// @ts-expect-error and whether the register ever chose an ID under its security
+const publishedUnsure: StateRestatement = { ...publishedRestated, derived_ids: undefined };
 const publishedPlaceHolds: CapTableCommand = buildPlaceHoldsCommand({
   ...publishedAnchor,
   holdType: 'REGISTER_SETTLEMENT',
@@ -556,6 +558,7 @@ void publishedPlainTransfer;
 void publishedBuilt;
 void publishedRecordRef;
 void publishedUnstated;
+void publishedUnsure;
 void publishedPlaceHolds;
 void publishedHoldResults;
 void publishedCancel;

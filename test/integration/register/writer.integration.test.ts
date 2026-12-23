@@ -218,6 +218,7 @@ createIntegrationTestSuite('Register writer', (getContext) => {
           vesting: { kind: 'none' },
           snapshot: null,
           accelerated_since_snapshot: null,
+          derived_ids: false,
           seq: 1,
         },
       },

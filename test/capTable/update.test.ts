@@ -41,6 +41,7 @@ const STATE: StateRestatement = {
   vesting: { kind: 'none' },
   snapshot: null,
   accelerated_since_snapshot: null,
+  derived_ids: false,
 };
 
 const RESULT = {
@@ -259,6 +260,11 @@ describe('CapTableUpdate', () => {
     expect(() => update().setState(unstated as StateRestatement)).toThrow(
       'A restated state states the shares accelerated since its snapshot'
     );
+    const { derived_ids: __, ...unsure } = STATE;
+    expect(() => update().setState(unsure as StateRestatement)).toThrow(
+      'A restated state states whether the register ever chose an ID under its security (true when unsure)'
+    );
+    expect(() => update().setState({ ...STATE, derived_ids: 'false' } as never)).toThrow(OcpValidationError);
     expect(() => update().setState({ ...STATE, seq: -1 })).toThrow("a state's seq is not negative");
   });
 
