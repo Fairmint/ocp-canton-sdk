@@ -58,13 +58,13 @@ function buildWarrantTrigger(
     });
   }
   const triggerId: unknown = (rawTrigger as { trigger_id?: unknown }).trigger_id;
-  if (typeof triggerId !== 'string' || triggerId.length === 0) {
+  if (typeof triggerId !== 'string') {
     throw new OcpValidationError(
       `${triggerPath}.trigger_id`,
       'trigger_id is required for each warrant exercise trigger',
       {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        expectedType: 'non-empty string',
+        expectedType: 'string',
         receivedValue: triggerId,
       }
     );

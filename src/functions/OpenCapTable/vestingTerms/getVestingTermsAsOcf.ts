@@ -270,7 +270,7 @@ function damlVestingTriggerToNative(t: unknown, fieldPath: string): VestingTrigg
       });
     }
     const relativeToConditionId = valueRecord.relative_to_condition_id;
-    if (typeof relativeToConditionId !== 'string' || relativeToConditionId.length === 0) {
+    if (typeof relativeToConditionId !== 'string') {
       throw new OcpValidationError(
         `${fieldPath}.relative_to_condition_id`,
         'Missing relative_to_condition_id for OcfVestingScheduleRelativeTrigger',
@@ -339,10 +339,11 @@ function damlVestingConditionToNative(
   const firstIndexes = new Map<string, number>();
   rawNextConditionIds.forEach((nextConditionId, nextIndex) => {
     const itemPath = `${conditionPath}.next_condition_ids[${nextIndex}]`;
-    if (typeof nextConditionId !== 'string' || nextConditionId.length === 0) {
-      throw new OcpValidationError(itemPath, 'Condition ID must be a non-empty string', {
+    // The contract checks no reference between conditions, so it stores an empty one.
+    if (typeof nextConditionId !== 'string') {
+      throw new OcpValidationError(itemPath, 'Condition ID must be a string', {
         code: OcpErrorCodes.INVALID_TYPE,
-        expectedType: 'non-empty string',
+        expectedType: 'string',
         receivedValue: nextConditionId,
       });
     }

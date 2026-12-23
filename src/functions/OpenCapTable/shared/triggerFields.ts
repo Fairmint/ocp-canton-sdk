@@ -80,7 +80,8 @@ function rejectDamlFields(
 }
 
 function requiredCondition(value: unknown, path: string): string {
-  if (value === null || value === undefined || value === '') {
+  // OCF allows an empty text, which the contract stores.
+  if (value === null || value === undefined) {
     throw new OcpValidationError(path, 'trigger_condition is required for condition-based triggers', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: value,

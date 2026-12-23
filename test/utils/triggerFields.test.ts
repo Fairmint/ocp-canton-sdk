@@ -126,7 +126,6 @@ describe('trigger discriminator boundaries', () => {
       for (const [value, code] of [
         [null, OcpErrorCodes.REQUIRED_FIELD_MISSING],
         [undefined, OcpErrorCodes.REQUIRED_FIELD_MISSING],
-        ['', OcpErrorCodes.REQUIRED_FIELD_MISSING],
         [{ condition: true }, OcpErrorCodes.INVALID_TYPE],
       ] as const) {
         expectTriggerFieldError(
@@ -260,19 +259,17 @@ describe('trigger discriminator boundaries', () => {
           PATH
         )
       ).toEqual({ type, trigger_condition: 'condition' });
-      for (const value of [null, '']) {
-        expectTriggerFieldError(
-          () =>
-            triggerFieldsFromDaml(
-              { trigger_date: null, trigger_condition: value, start_date: null, end_date: null },
-              type,
-              PATH
-            ),
-          'trigger_condition',
-          value,
-          OcpErrorCodes.REQUIRED_FIELD_MISSING
-        );
-      }
+      expectTriggerFieldError(
+        () =>
+          triggerFieldsFromDaml(
+            { trigger_date: null, trigger_condition: null, start_date: null, end_date: null },
+            type,
+            PATH
+          ),
+        'trigger_condition',
+        null,
+        OcpErrorCodes.REQUIRED_FIELD_MISSING
+      );
     }
   );
 

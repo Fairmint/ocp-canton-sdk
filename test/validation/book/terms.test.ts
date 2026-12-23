@@ -952,6 +952,41 @@ describe('what the ledger does not keep', () => {
     ]);
   });
 
+  it('is not an empty text that OCF requires, which is reported all the same', () => {
+    const right = {
+      type: 'WARRANT_CONVERSION_RIGHT',
+      conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: '' },
+    };
+    const warranted = {
+      object_type: 'TX_WARRANT_ISSUANCE',
+      id: 'iss-w',
+      date: D,
+      security_id: 'w',
+      custom_id: 'W-1',
+      stakeholder_id: 'alice',
+      security_law_exemptions: [],
+      purchase_price: { amount: '1', currency: 'USD' },
+      exercise_triggers: [
+        {
+          type: 'ELECTIVE_ON_CONDITION',
+          trigger_id: '',
+          trigger_condition: '',
+          trigger_description: '',
+          conversion_right: right,
+        },
+      ],
+    };
+    const place = 'TX_WARRANT_ISSUANCE:iss-w has an empty text in exercise_triggers[0]';
+    const { violations } = validateOcfBook([...definitions(), warranted]);
+    expect(violations.map(({ rule }) => rule)).toEqual(violations.map(() => 'empty_text'));
+    expect(violations.map(({ message }) => message).sort()).toEqual([
+      `${place}.conversion_right.conversion_mechanism.custom_conversion_description`,
+      `${place}.trigger_condition`,
+      `${place}.trigger_description, which the ledger does not keep`,
+      `${place}.trigger_id`,
+    ]);
+  });
+
   it('is not the empty name of a financing', () => {
     const nameless = { object_type: 'FINANCING', id: 'f', name: '', date: D, issuance_ids: ['iss-s'] };
     expect(findings([stock('s'), nameless])).toEqual([]);

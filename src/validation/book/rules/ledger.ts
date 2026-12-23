@@ -11,7 +11,8 @@ import { type BookRecord } from '../records';
 import { indexPath, type Reporter } from '../report';
 
 /**
- * What becomes of valid OCF when the SDK writes it: an object that the writers refuse, and texts that they leave out.
+ * What becomes of valid OCF when the SDK writes it: an object that the writers refuse, and empty texts, most of
+ * which they leave out.
  *
  * The writers themselves are asked, so the limits of the current contract version are stated in one place only and this
  * check drops them when they do.
@@ -20,7 +21,7 @@ export function checkLedger(book: Book, report: Reporter): void {
   for (const record of book.allRecords) {
     const entityType = mapOcfObjectTypeToEntityType(record.type);
     if (!record.isValid || entityType === null || !isOcfEditableEntityType(entityType)) continue;
-    const refusal = refusalOf(entityType, record);
+    const { ledgerData, refusal } = writeRecord(entityType, record);
     if (refusal !== undefined) {
       report.add('not_writable', {
         record,
@@ -30,37 +31,43 @@ export function checkLedger(book: Book, report: Reporter): void {
       });
       continue;
     }
-    // The contract refuses an empty text, so one that the writers accept is one that they leave out.
-    for (const path of emptyTexts(record)) {
+    const kept = new Set(emptyTexts(ledgerData).map(ocfPath));
+    for (const path of emptyTexts(record.source)) {
+      // The name of a financing may well be missing in the source.
+      if (record.type === 'FINANCING' && path === 'name') continue;
       report.add('empty_text', {
         record,
         path,
-        message: `${record.subject} has an empty text in ${path}, which the ledger does not keep`,
+        message: `${record.subject} has an empty text in ${path}${kept.has(path) ? '' : ', which the ledger does not keep'}`,
         details: { path },
       });
     }
   }
 }
 
-function refusalOf(
+function writeRecord(
   entityType: OcfEditableEntityType,
   { source }: BookRecord
-): { path: string; reason: string } | undefined {
+): { ledgerData?: unknown; refusal?: { path: string; reason: string } } {
   try {
-    convertToDaml(entityType, source as never);
-    return undefined;
+    return { ledgerData: convertToDaml(entityType, source as never).value };
   } catch (error) {
     // `ocfObject` stands for the whole object.
     const path = error instanceof OcpValidationError && error.fieldPath !== 'ocfObject' ? error.fieldPath : '';
     return {
-      path: path.startsWith(`${entityType}.`) ? path.slice(entityType.length + 1) : path,
-      reason: error instanceof Error ? error.message : 'unknown failure',
+      refusal: {
+        path: path.startsWith(`${entityType}.`) ? path.slice(entityType.length + 1) : path,
+        reason: error instanceof Error ? error.message : 'unknown failure',
+      },
     };
   }
 }
 
-/** The places of a record that hold an empty text, those in one list as one place: `comments[0,2]`. */
-function emptyTexts({ type, source }: BookRecord): string[] {
+/** The place in OCF of a place in ledger data, where a variant holds its fields in `value`. */
+const ocfPath = (ledgerPath: string): string => ledgerPath.replace(/\.value(?=\.)/g, '');
+
+/** The places that hold an empty text, those in one list as one place: `comments[0,2]`. */
+function emptyTexts(source: unknown): string[] {
   const places: string[] = [];
   const pending: Array<{ path: string; value: unknown }> = [{ path: '', value: source }];
   // The list grows while it is read.
@@ -76,8 +83,7 @@ function emptyTexts({ type, source }: BookRecord): string[] {
       for (const [name, item] of Object.entries(value)) {
         pending.push({ path: path === '' ? name : `${path}.${name}`, value: item });
       }
-    } else if (value === '' && !(type === 'FINANCING' && path === 'name')) {
-      // The name of a financing is the one text that the contract stores empty.
+    } else if (value === '') {
       places.push(path);
     }
   }

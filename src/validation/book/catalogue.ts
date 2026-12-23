@@ -361,7 +361,10 @@ export const OCF_BOOK_RULES = {
     'ledger',
     'The SDK refuses to write a valid object, mostly for a value that the current contract cannot store. What the contract checks between objects is not covered.'
   ),
-  empty_text: warning('ledger', 'A text is empty, which is not kept on the ledger.'),
+  empty_text: warning(
+    'ledger',
+    'A text is empty. The ledger keeps a required one empty and leaves an optional one out.'
+  ),
 } as const;
 
 /** The stable id of a book rule. */

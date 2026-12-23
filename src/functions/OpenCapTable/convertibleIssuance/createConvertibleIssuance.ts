@@ -54,13 +54,13 @@ function buildTriggerToDaml(
       receivedValue: rawTrigger,
     });
   }
-  if (typeof rawTrigger.trigger_id !== 'string' || rawTrigger.trigger_id.length === 0) {
+  if (typeof rawTrigger.trigger_id !== 'string') {
     throw new OcpValidationError(
       `${triggerPath}.trigger_id`,
       'trigger_id is required for each convertible conversion trigger',
       {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        expectedType: 'non-empty string',
+        expectedType: 'string',
         receivedValue: rawTrigger.trigger_id,
       }
     );

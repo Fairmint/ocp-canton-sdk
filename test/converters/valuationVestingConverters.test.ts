@@ -1802,7 +1802,6 @@ describe('VestingTerms drift regression', () => {
     ['a 29-digit integer string', '1'.repeat(29), OcpErrorCodes.INVALID_FORMAT],
     ['a 100-digit integer string', '9'.repeat(100), OcpErrorCodes.INVALID_FORMAT],
     ['a scientific string beyond the integer range', '1e28', OcpErrorCodes.INVALID_FORMAT],
-    ['a negative string quantity', '-1', OcpErrorCodes.INVALID_FORMAT],
     ['a negative numeric quantity', -1, OcpErrorCodes.INVALID_TYPE],
     ['an enormous positive exponent', `1e${'9'.repeat(1_000)}`, OcpErrorCodes.INVALID_FORMAT],
     ['an enormous negative exponent', `1e-${'9'.repeat(1_000)}`, OcpErrorCodes.INVALID_FORMAT],

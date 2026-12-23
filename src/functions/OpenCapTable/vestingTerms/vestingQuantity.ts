@@ -104,7 +104,7 @@ function requireNonNegativeVestingQuantity(
   return normalized;
 }
 
-/** Validate and canonicalize a quantity read from a DAML ledger payload. */
+/** Canonicalize a quantity read from a DAML ledger payload. The contract stores any sign, so a negative one is read. */
 export function damlVestingConditionQuantityToNative(
   value: unknown,
   fieldPath = 'vestingCondition.quantity'
@@ -119,12 +119,7 @@ export function damlVestingConditionQuantityToNative(
     });
   }
 
-  return requireNonNegativeVestingQuantity(
-    canonicalizeDamlVestingQuantity(value, value, 'DAML Numeric 10 string', fieldPath),
-    value,
-    'DAML Numeric 10 string',
-    fieldPath
-  );
+  return canonicalizeDamlVestingQuantity(value, value, 'DAML Numeric 10 string', fieldPath);
 }
 
 /** Convert a schema-valid OCF Numeric string into a canonical DAML Numeric 10 string. */

@@ -21,8 +21,9 @@ export function warrantExerciseDataToDaml(d: OcfWarrantExercise): PkgWarrantExer
       receivedValue: d.id,
     });
   }
-  if (!d.trigger_id) {
-    throw new OcpValidationError('warrantExercise.trigger_id', 'Required field is missing or empty', {
+  // OCF allows an empty trigger_id.
+  if (typeof (d.trigger_id as unknown) !== 'string') {
+    throw new OcpValidationError('warrantExercise.trigger_id', 'Required field is missing or invalid', {
       expectedType: 'string',
       receivedValue: d.trigger_id,
     });

@@ -116,6 +116,9 @@ that it results in.
 - **Outcome.** The writer never submits a command twice. When the answer to a submission is lost, it
   looks for the completion of the command. If that does not show, the error has the code
   `OUTCOME_UNKNOWN`, and the book stays locked until `writer.reconcile()` settles it.
+- **Empty texts.** An optional text that is empty is written as absent, and an empty comment is left
+  out, so neither can be read back. A text that OCF requires, such as a `trigger_id`, is written as
+  it is, also when it is empty. `computeReplicationDiff` takes empty and absent as the same.
 
 **A batch** makes several updates visible together, for a change that is too large for one
 transaction. By default a transaction may have 10 MiB, which is reached with 1.1 to 1.5 MB of
@@ -244,9 +247,8 @@ It checks:
   against quantities, accelerations and exercises. The schedule of vesting terms is not evaluated.
 - **Totals over the whole history:** authorized shares of each class and of the issuer, stock plan
   pools with their returns, and share numbers.
-- **What the ledger would do:** objects that the writers refuse, and values that they leave out,
-  such as empty texts and vestings of zero. An all-zero UUID in an optional reference is read as
-  none, as the writers do.
+- **What the ledger would do:** objects that the writers refuse, and empty texts, most of which are
+  [not kept](#write). An all-zero UUID in an optional reference is read as none, as the writers do.
 
 An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
 is legal OCF that a truthful history rarely contains, such as more shares outstanding than are

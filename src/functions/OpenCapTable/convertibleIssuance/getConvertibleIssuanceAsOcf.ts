@@ -45,10 +45,10 @@ const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigge
       String(tag),
       `${triggerPath}.${hasCanonicalType ? 'type_' : typeof r.tag === 'string' ? 'tag' : 'type_'}`
     );
-    if (typeof r.trigger_id !== 'string' || r.trigger_id.length === 0) {
-      throw new OcpValidationError(`${triggerPath}.trigger_id`, 'A non-empty trigger_id is required', {
+    if (typeof r.trigger_id !== 'string') {
+      throw new OcpValidationError(`${triggerPath}.trigger_id`, 'A trigger_id is required', {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        expectedType: 'non-empty string',
+        expectedType: 'string',
         receivedValue: r.trigger_id,
       });
     }

@@ -349,14 +349,16 @@ describe('write-side conversion mechanism paths', () => {
     const error = captureError(() =>
       convertibleIssuanceDataToDaml({
         ...BASE_INPUT,
-        conversion_triggers: [{ ...SAFE_TRIGGER_BASE, trigger_id: '' }],
+        conversion_triggers: [{ ...SAFE_TRIGGER_BASE, trigger_id: undefined }] as unknown as Parameters<
+          typeof convertibleIssuanceDataToDaml
+        >[0]['conversion_triggers'],
       })
     );
 
     expect(error).toMatchObject({
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       fieldPath: 'convertibleIssuance.conversion_triggers[0].trigger_id',
-      receivedValue: '',
+      receivedValue: undefined,
     });
   });
 
@@ -373,7 +375,7 @@ describe('write-side conversion mechanism paths', () => {
     expect(error).toMatchObject({
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       fieldPath: 'convertibleIssuance.conversion_triggers[0].trigger_id',
-      expectedType: 'non-empty string',
+      expectedType: 'string',
       receivedValue: 42,
     });
   });

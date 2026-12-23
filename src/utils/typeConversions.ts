@@ -259,8 +259,8 @@ export function optionalNumberToString(value: string | null | undefined): string
 }
 
 /**
- * Convert an optional string to null if it's empty, null, or undefined Used for DAML optional text fields where empty
- * strings should be null This is critical because Daml's validateOptionalText rejects empty strings
+ * An optional text for the ledger, where an empty one is written as absent: it says nothing, and the contract refuses
+ * an empty reference.
  */
 export function optionalString(value: string | null | undefined): string | null {
   return !value || value === '' ? null : value;

@@ -90,14 +90,15 @@ export async function getConvertibleConversionAsOcf(
     });
   }
 
-  if (!d.reason_text || typeof d.reason_text !== 'string') {
+  // The contract stores both texts empty.
+  if (typeof d.reason_text !== 'string') {
     throw new OcpValidationError('convertibleConversion.reason_text', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: d.reason_text,
     });
   }
 
-  if (!d.trigger_id || typeof d.trigger_id !== 'string') {
+  if (typeof d.trigger_id !== 'string') {
     throw new OcpValidationError('convertibleConversion.trigger_id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: d.trigger_id,

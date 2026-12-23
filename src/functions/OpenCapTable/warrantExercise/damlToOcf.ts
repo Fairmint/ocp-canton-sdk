@@ -23,8 +23,8 @@ export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarr
     });
   }
 
-  // Validate trigger_id
-  if (!d.trigger_id || typeof d.trigger_id !== 'string') {
+  // The contract stores an empty trigger_id.
+  if (typeof d.trigger_id !== 'string') {
     throw new OcpValidationError('warrantExercise.trigger_id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       receivedValue: d.trigger_id,

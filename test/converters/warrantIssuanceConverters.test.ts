@@ -101,15 +101,15 @@ describe('WarrantIssuance round-trip equivalence', () => {
       warrantIssuanceDataToDaml({
         ...baseWarrantIssuance,
         exercise_triggers: [
-          { ...requireDefined(baseWarrantIssuance.exercise_triggers[0], 'exercise_triggers 0'), trigger_id: '' },
-        ],
+          { ...baseWarrantIssuance.exercise_triggers[0], trigger_id: undefined },
+        ] as unknown as Parameters<typeof warrantIssuanceDataToDaml>[0]['exercise_triggers'],
       })
     );
 
     expect(error).toMatchObject({
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       fieldPath: 'warrantIssuance.exercise_triggers[0].trigger_id',
-      receivedValue: '',
+      receivedValue: undefined,
     });
   });
 
@@ -126,7 +126,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     expect(error).toMatchObject({
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       fieldPath: 'warrantIssuance.exercise_triggers[0].trigger_id',
-      expectedType: 'non-empty string',
+      expectedType: 'string',
       receivedValue: 42,
     });
   });
