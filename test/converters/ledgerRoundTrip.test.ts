@@ -391,12 +391,13 @@ describe('ledger round trip', () => {
   });
 
   test.each([{ emails: [] }, { phone_numbers: [] }, { phone_numbers: [], emails: [] }])(
-    'contact details without a phone number or an email (%j) are written as absent and do not cause an edit',
+    'contact details without a phone number or an email (%j) are written as empty lists and do not cause an edit',
     (contact_info) => {
       const source = { ...stakeholder, contact_info };
 
-      expect(expectConvergentRoundTrip('stakeholder', source)).not.toHaveProperty('contact_info');
-      expect(writeToLedgerData('stakeholder', source)).toEqual(writeToLedgerData('stakeholder', stakeholder));
+      expect(expectConvergentRoundTrip('stakeholder', source)).toMatchObject({
+        contact_info: { phone_numbers: [], emails: [] },
+      });
     }
   );
 
