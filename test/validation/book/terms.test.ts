@@ -257,6 +257,25 @@ describe('what conversions of stock deliver', () => {
     expect(convert('100', '150', [adjusted])).toEqual(['stock_conversion_ratio?']);
     expect(convert('100', '175')).toEqual(['stock_conversion_ratio?']);
   });
+
+  it('may be one certificate for all that a holder converts, share for share', () => {
+    const together = (delivered: string, holder = 'alice') =>
+      findings([
+        stockClass('preferred', { conversion_rights: [ratioRight('common')] }),
+        ...['p', 'q'].flatMap((id) => [
+          stock(id, { stock_class_id: 'preferred' }),
+          tx('TX_STOCK_CONVERSION', `x-${id}`, {
+            security_id: id,
+            quantity_converted: '100',
+            resulting_security_ids: ['s'],
+          }),
+        ]),
+        stock('s', { date: D, quantity: delivered, stakeholder_id: holder }),
+      ]);
+    expect(together('200')).toEqual([]);
+    expect(together('250')).toEqual(['successor_shared?', 'stock_conversion_ratio?']);
+    expect(together('200', 'bob')).toContain('successor_shared?');
+  });
 });
 
 describe('several sellers', () => {

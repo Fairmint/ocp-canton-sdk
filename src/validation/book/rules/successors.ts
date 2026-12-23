@@ -74,7 +74,7 @@ function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], b
 
 /**
  * Whether one holder took it all, as with several exercises on one certificate that holds exactly their sum. The shares
- * are counted as on the day of the certificate, which may follow a split. A conversion may give another number of shares.
+ * are counted as on the day of the certificate, which may follow a split.
  */
 function isExplainedByHolder(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
   const security = book.securities.get(securityId);
@@ -87,7 +87,7 @@ function isExplainedByHolder(securityId: string, claims: readonly SuccessorClaim
     // An event with several results may have brought any part of its quantity to this one.
     if (quantity === undefined || quantity.currency !== security.issued.currency || resultIds.length !== 1)
       return false;
-    if (effect === undefined || holder !== security.stakeholderId || event.action === 'conversion') return false;
+    if (effect === undefined || holder !== security.stakeholderId) return false;
     taken += security.splits.scaleBetween(quantity.units, effect.step.date, security.issuedOn);
   }
   return taken === security.issued.units;

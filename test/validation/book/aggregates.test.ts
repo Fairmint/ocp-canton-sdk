@@ -275,6 +275,19 @@ describe('stock plan pools', () => {
     expect(history('320', '120', split)).toEqual(['return_exceeds_released']);
   });
 
+  it('get back the rest when its issuance is retracted', () => {
+    const history = (returned: string) =>
+      findings([
+        plan('1000'),
+        stock('s', { stock_plan_id: 'small' }),
+        stockCancellation('x', 's', '40'),
+        stockRetraction('y', 's', { date: '2021-03-01' }),
+        back('r', 's', returned, { date: LATER }),
+      ]).filter((finding) => finding.startsWith('return'));
+    expect(history('100')).toEqual([]);
+    expect(history('101')).toEqual(['return_exceeds_released']);
+  });
+
   it('never get back what was granted only later', () => {
     // The return of 150 takes back the 100 of `o`, and not 50 of `p`, whose shares end in the same certificate.
     const history = (others: string) =>
