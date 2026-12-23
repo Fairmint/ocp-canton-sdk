@@ -29,7 +29,7 @@ import { admitContract } from './admission';
 import { contextKey, rejectedContract, sameContext } from './admissionRules';
 import { requireDate } from './dates';
 import { coveringShardPrefix } from './ids';
-import { isVoidedHold, scaleQuantityAcross } from './splits';
+import { isVoidedHold, scaleQuantityAcross, splitsOnOrBefore } from './splits';
 
 /** How to build a {@link RegisterIndex}. */
 export interface RegisterIndexOptions {
@@ -53,18 +53,11 @@ const ISSUANCE_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
 ]);
 
 /**
- * The records of non-terminal stock events: each one a state applied advanced its `seq` by one (`successor` in
- * OpenCapTable-v36's `Events.daml`). Snapshots and restatements advance it with no record, so a state's `seq` is at
- * least the number of these records naming its security.
+ * The records that only an active state takes, each of which advanced its `seq` by one and is never deleted, so a
+ * state's `seq` is at least their number. Acceptances and vesting records do not count: they may be written after the
+ * lot ended, and then a correction that recreates its state gives it a lower `seq`.
  */
-const NON_TERMINAL_EVENT_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
-  'stockAcceptance',
-  'vestingStart',
-  'vestingEvent',
-  'vestingAcceleration',
-  'stockHold',
-  'stockHoldCancellation',
-]);
+const HOLD_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>(['stockHold', 'stockHoldCancellation']);
 
 /** The number of 8-bit-or-longer prefixes' worth of hash space: shards partition `2^256` hashes. */
 const HASH_SPACE = 1n << 256n;
@@ -503,7 +496,7 @@ export class RegisterIndex {
 
   /**
    * What is wrong with the book, computed from the contracts the index holds now. A genuine, completely read book has
-   * no flags.
+   * no flags, except a `stale_split_epoch` for each lot that an open split window has yet to settle.
    */
   flags(): RegisterIndexFlag[] {
     const flags: RegisterIndexFlag[] = [];
@@ -527,11 +520,11 @@ export class RegisterIndex {
     }
     flags.push(...this.shardFlags());
 
-    const eventRecords = new Map<string, number>();
+    const holdRecords = new Map<string, number>();
     for (const record of this.recordsById.values()) {
-      if (!NON_TERMINAL_EVENT_TYPES.has(record.entityType)) continue;
+      if (!HOLD_TYPES.has(record.entityType)) continue;
       for (const securityId of record.securityIds)
-        eventRecords.set(securityId, (eventRecords.get(securityId) ?? 0) + 1);
+        holdRecords.set(securityId, (holdRecords.get(securityId) ?? 0) + 1);
     }
     for (const { contractId, state } of this.statesById.values()) {
       if (!this.recordsByKey.has(recordKey('stockIssuance', state.origin_transaction_id))) {
@@ -542,15 +535,26 @@ export class RegisterIndex {
           contractId,
         });
       }
-      const count = eventRecords.get(state.security_id) ?? 0;
+      const count = holdRecords.get(state.security_id) ?? 0;
       if (state.seq < count) {
         flags.push({
-          kind: 'seq_below_event_records',
+          kind: 'seq_below_hold_records',
           securityId: state.security_id,
           seq: state.seq,
-          eventRecords: count,
+          holdRecords: count,
           contractId,
         });
+      }
+    }
+    for (const ids of this.epochsByClass.values()) {
+      const [entry] = this.collect(ids, this.epochsById);
+      if (ids.size !== 1 || entry === undefined || entry.epoch.splits.length === 0) continue;
+      const { splits, stock_class_id: stockClassId } = entry.epoch;
+      for (const { contractId, state } of this.statesOfClass(stockClassId)) {
+        const expectedSplitEpoch = splitsOnOrBefore(splits, state.last_event_date);
+        const { security_id: securityId, split_epoch: splitEpoch } = state;
+        if (splitEpoch === expectedSplitEpoch) continue;
+        flags.push({ kind: 'stale_split_epoch', securityId, splitEpoch, expectedSplitEpoch, contractId });
       }
     }
     for (const rejection of this.unreadable.values()) {

@@ -387,12 +387,24 @@ export type RegisterIndexFlag =
       readonly originTransactionId: string;
       readonly contractId: string;
     }
-  /** A state whose `seq` is below the number of non-terminal event records naming its security */
+  /** A state whose `seq` is below the number of hold records on its security, each of which raised it by one */
   | {
-      readonly kind: 'seq_below_event_records';
+      readonly kind: 'seq_below_hold_records';
       readonly securityId: string;
       readonly seq: number;
-      readonly eventRecords: number;
+      readonly holdRecords: number;
+      readonly contractId: string;
+    }
+  /**
+   * A lot that has not taken every split of its class dated on or before its last event, so its next event is refused.
+   * It is to be settled for the split (`splitUnitsState`) before its class is unfrozen
+   */
+  | {
+      readonly kind: 'stale_split_epoch';
+      readonly securityId: string;
+      readonly splitEpoch: number;
+      /** The number of splits it should have taken */
+      readonly expectedSplitEpoch: number;
       readonly contractId: string;
     }
   /** A contract signed by this book's three parties that the reader could not admit, so the book reads incomplete */
@@ -673,12 +685,33 @@ export type CorrectOperation =
   | SplitUnitsHoldOperation
   | SplitUnitsStateOperation;
 
+/**
+ * The units of a valuation that a split found on the book and that is effective on or after the split, as its writer
+ * knows them: `stated` when its price was for a share after the split already, `scaled` when it was for one before.
+ */
+export interface ValuationUnits {
+  valuationId: string;
+  mode: SplitMode;
+  /** The amount of its price per share before the split was recorded. A `scaled` one is divided by an edit */
+  priceBefore: string;
+}
+
+/**
+ * Unfreezes a class, closing the window of its split (`UpdateUnfreezeClass`). `CapTableUpdate` refuses it while the
+ * split has left anything unsettled (`register.findUnsettled`).
+ */
+export interface UnfreezeClassOperation {
+  kind: 'unfreezeClass';
+  stockClassId: string;
+  /** One for each valuation of the class effective on or after the split. The SDK checks them; the ledger has none */
+  valuations?: ValuationUnits[];
+}
+
 /** A split's bracket on its stock class. */
 export type ClassOperation =
   /** Freezes the class ahead of recording a split (`UpdateFreezeClass`) */
   | { kind: 'freezeClass'; stockClassId: string }
-  /** Unfreezes the class, closing the split's window (`UpdateUnfreezeClass`) */
-  | { kind: 'unfreezeClass'; stockClassId: string }
+  | UnfreezeClassOperation
   /** Withdraws the split whose window is open while nothing was settled for it (`UpdateWithdrawSplit`) */
   | { kind: 'withdrawSplit'; stockClassId: string };
 

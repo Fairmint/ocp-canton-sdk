@@ -5,7 +5,8 @@
  * the record that created the lot. Other instruments have no such order, so their issuances go first, where a stock
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
  * are one operation. A split is an update of its own (freeze, split, unfreeze), because nothing of its class may come
- * before the freeze in one update; as the book is written in date order, there is nothing to settle for it.
+ * before the freeze in one update. As the book is written in date order, there is nothing to settle for it: an event
+ * whose issuances are on the other side of a split of their class, which would need it, is left out of the plan.
  *
  * The plan does not judge the book: check it with `validateOcfBook` first.
  */
@@ -28,6 +29,7 @@ import { txWeight } from '../utils/cantonOcfExtractor';
 import { parseOcfEntityInput } from '../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../utils/planSecurityAliases';
 import { isRecord } from '../utils/typeConversions';
+import { toUnits } from './numeric';
 import {
   consumedSecurities,
   ISSUANCE_TYPES,
@@ -76,11 +78,12 @@ interface SourceRecord {
   data: object;
 }
 
-/** What one operation writes: a record, with the stock issuances it results in. */
+/** What one operation writes: a record, with the stock issuances it results in; or why none can write them. */
 interface Unit {
   record: SourceRecord;
   resulting: SourceRecord[];
   balance: SourceRecord | null;
+  refusal?: string;
 }
 
 const DEFINITIONS: readonly OcfEntityType[] = [
@@ -213,13 +216,9 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
     const securityId = record.entityType === 'stockIssuance' ? field(record.data, 'security_id') : null;
     if (securityId !== null && !issuances.has(securityId)) issuances.set(securityId, record);
   }
-  const written = new Set<SourceRecord>();
-  const output = (securityId: string): SourceRecord[] => {
-    const issuance = issuances.get(securityId);
-    if (issuance === undefined || written.has(issuance)) return [];
-    written.add(issuance);
-    return [issuance];
-  };
+  const writers = new Map<SourceRecord, SourceRecord>();
+  // Results of an event that an earlier one writes. The ledger refuses an event that does not write its results
+  const shared = new Set<SourceRecord>();
   // Of two events that name one output, the earlier writes it
   const events = records
     .filter(({ entityType, data }) => outputSecurities(entityType, data).length > 0)
@@ -231,15 +230,69 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
     );
   const outputs = new Map(
     events.map((event) => {
-      const balanceId = namedBalance(event.entityType, event.data);
-      const [balance] = balanceId === null ? [] : output(balanceId);
-      const resulting = resultingSecurities(event.entityType, event.data).flatMap(output);
-      return [event, { balance: balance ?? null, resulting }] as const;
+      const balance = issuances.get(namedBalance(event.entityType, event.data) ?? '') ?? null;
+      const writesBalance = balance !== null && !isEmpty(balance) && !writers.has(balance);
+      if (writesBalance) writers.set(balance, event);
+      const resulting = resultingSecurities(event.entityType, event.data).flatMap((securityId) => {
+        const issuance = issuances.get(securityId);
+        if (issuance === undefined) return [];
+        const writer = writers.get(issuance);
+        if (writer === undefined) writers.set(issuance, event);
+        else if (writer !== event) shared.add(issuance);
+        return writer === undefined ? [issuance] : [];
+      });
+      return [event, { balance: writesBalance ? balance : null, resulting }] as const;
     })
   );
+  const splitDates = splitDatesByClass(records);
   return records
-    .filter((record) => !written.has(record))
-    .map((record) => ({ record, ...(outputs.get(record) ?? { balance: null, resulting: [] }) }));
+    .filter((record) => !writers.has(record))
+    .map((record) => {
+      const unit = { record, ...(outputs.get(record) ?? { balance: null, resulting: [] }) };
+      const sharedId = outputSecurities(record.entityType, record.data).find((securityId) => {
+        const issuance = issuances.get(securityId);
+        return issuance !== undefined && shared.has(issuance);
+      });
+      const refusal =
+        sharedId === undefined
+          ? unitsRefusal(unit, splitDates)
+          : `Several events result in security ${sharedId}, but the ledger lets one event write its issuance`;
+      return refusal === undefined ? unit : { ...unit, refusal };
+    });
+}
+
+function splitDatesByClass(records: readonly SourceRecord[]): Map<string, string[]> {
+  const dates = new Map<string, string[]>();
+  for (const { entityType, data } of records) {
+    if (entityType !== 'stockClassSplit') continue;
+    const { stock_class_id: stockClassId, date } = data as OcfStockClassSplit;
+    const known = dates.get(stockClassId);
+    if (known === undefined) dates.set(stockClassId, [date]);
+    else known.push(date);
+  }
+  return dates;
+}
+
+/** Why an event cannot be written with issuances on the other side of a split, whose shares are other shares. */
+function unitsRefusal(
+  { record, resulting, balance }: Unit,
+  splitDates: ReadonlyMap<string, readonly string[]>
+): string | undefined {
+  const date = field(record.data, 'date') ?? '';
+  for (const { id, data } of [...resulting, ...(balance === null ? [] : [balance])]) {
+    const { date: issued, stock_class_id: stockClassId } = data as OcfStockIssuance;
+    const [first, last] = date < issued ? [date, issued] : [issued, date];
+    const between = splitDates.get(stockClassId)?.find((split) => split > first && split <= last);
+    if (between !== undefined) {
+      return `The split of ${between} lies between the event ${record.id} of ${date} and its issuance ${id} of ${issued}, so their quantities are in different units: correct the dates`;
+    }
+  }
+  return undefined;
+}
+
+/** Whether an issuance is of no shares. An event takes all of a lot then, and the ledger takes no balance for it. */
+function isEmpty({ data }: SourceRecord): boolean {
+  return toUnits((data as OcfStockIssuance).quantity) === 0n;
 }
 
 function membersOf({ record, resulting, balance }: Unit): SourceRecord[] {
@@ -386,7 +439,12 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
   const [issuer, ...otherIssuers] = records.filter(({ entityType }) => entityType === 'issuer');
   for (const other of otherIssuers) leaveOut(other, 'A cap table has one issuer');
 
-  const { ordered, stuck } = orderUnits(buildUnits(records.filter(({ entityType }) => entityType !== 'issuer')));
+  const units = buildUnits(records.filter(({ entityType }) => entityType !== 'issuer'));
+  for (const unit of units) {
+    if (unit.refusal === undefined) continue;
+    for (const member of membersOf(unit)) leaveOut(member, unit.refusal);
+  }
+  const { ordered, stuck } = orderUnits(units.filter(({ refusal }) => refusal === undefined));
   for (const unit of stuck) {
     for (const member of membersOf(unit)) leaveOut(member, 'It needs a record that needs it in turn');
   }

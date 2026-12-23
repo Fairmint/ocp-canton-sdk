@@ -31,6 +31,7 @@ import type {
   SplitRatio,
   UpdateOperation,
 } from '../types/register';
+import { Claims } from './claims';
 import { claimHash, encodeFields, isDerivedForm, objectClaimId } from './ids';
 import {
   consumedSecurities,
@@ -104,18 +105,14 @@ function objectKey(entityType: OcfEntityType, id: string): OcfObjectKey {
 }
 
 /** Whether the register marked a security a stock event names as one the event did not write. */
-function isNamedOnly(index: RegisterIndex, key: OcfObjectKey, event: NamedRecord, securityId: string): boolean {
-  const marked = (namespace: IdNamespace, id: string): boolean => {
-    const hash = claimHash(namespace, id);
-    return index.shardFor(hash)?.shard.claimed.includes(hash) ?? false;
-  };
+export function isNamedOnly(claims: Claims, key: OcfObjectKey, event: NamedRecord, securityId: string): boolean {
   if (resultingSecurities(event.entityType, event.data).includes(securityId)) {
     return (
       namesAnyInstrument(event.entityType) &&
-      marked('unwritten_output', encodeFields([key.objectType, key.objectId, securityId]))
+      claims.has('unwritten_output', encodeFields([key.objectType, key.objectId, securityId]))
     );
   }
-  return marked('unwritten_balance', objectClaimId(key));
+  return claims.has('unwritten_balance', objectClaimId(key));
 }
 
 class InputCollector {
@@ -129,6 +126,7 @@ class InputCollector {
   private readonly createdIssuances = new Map<string, NamedRecord>();
   private readonly createdSplits = new Map<string, SplitRatio>();
   private readonly consumed = new Set<string>();
+  private readonly claims: Claims;
   /** How often the update raises each security's `seq` */
   private readonly raised = new Map<string, number>();
   operationIndex = 0;
@@ -137,6 +135,7 @@ class InputCollector {
     private readonly index: RegisterIndex,
     operations: readonly UpdateOperation[] = []
   ) {
+    this.claims = new Claims(index);
     for (const operation of operations) {
       const touched = touchedSecurity(operation);
       if (touched !== null) this.raised.set(touched, (this.raised.get(touched) ?? 0) + 1);
@@ -470,6 +469,17 @@ class InputCollector {
     this.consumers(securityId);
   }
 
+  /** The stock events that name the security of an issuance as their output. */
+  private writersOf(issuanceId: string): OcfObjectKey[] {
+    const record = this.index.record('stockIssuance', issuanceId);
+    if (record === null) return [];
+    const { security_id: securityId } = this.data(record) as OcfStockIssuance;
+    return this.index
+      .recordsNaming(securityId)
+      .filter((named) => outputSecurities(named.entityType, this.data(named)).includes(securityId))
+      .map(({ entityType, objectId: id }) => objectKey(entityType, id));
+  }
+
   /** A stock event a settlement reads: the event, its sources' issuances and all it names. */
   private settledEvent(event: OcfObjectKey): { entityType: OcfEntityType; data: object } | null {
     const type = event.objectType as OcfReadableObjectType;
@@ -489,6 +499,8 @@ class InputCollector {
         if (operation.writtenBy !== undefined && operation.writtenBy !== null) {
           this.settledEvent(operation.writtenBy.event);
         }
+        // Shown the event that wrote the issuance, the ledger refuses to settle it as a root when it is the event's
+        this.writersOf(operation.issuanceId).forEach((event) => this.settledEvent(event));
         return;
       case 'splitUnitsEvent': {
         const { splitId, event, originIssuanceIds, originOffsets, outputIssuanceIds } = operation;
@@ -501,7 +513,7 @@ class InputCollector {
         const ratio = this.splitRatio(stockClassId, splitId);
         if (ratio === undefined) return;
         const offsets = outputOffsets(ratio, settled, originOffsets[0] ?? '0', (securityId) => {
-          if (isNamedOnly(this.index, event, settled, securityId)) return null;
+          if (isNamedOnly(this.claims, event, settled, securityId)) return null;
           const issuance = this.issuance(securityId, false);
           if (issuance?.entityType !== 'stockIssuance') return null;
           const data = issuance.data as OcfStockIssuance;

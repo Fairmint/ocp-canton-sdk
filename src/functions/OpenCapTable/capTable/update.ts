@@ -10,6 +10,7 @@ import { OCP_TEMPLATES, type Fairmint } from '@fairmint/open-captable-protocol-d
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import { describeMissingInput, resolveUpdateInputs } from '../../../register/inputs';
 import type { RegisterIndex } from '../../../register/registerIndex';
+import { assertSettled } from '../../../register/unsettled';
 import type { SubmitAndWaitForTransactionResponse } from '../../../types/common';
 import type {
   BookInputs,
@@ -25,6 +26,7 @@ import type {
   CreateStockTransferOperation,
   StateRestatement,
   UpdateOperation,
+  ValuationUnits,
 } from '../../../types/register';
 import { requireExerciseResult } from '../shared/exerciseResult';
 import {
@@ -61,7 +63,8 @@ export interface CapTableUpdateParams extends CapTableAnchorRef {
   inputs?: BookInputs;
   /**
    * The book's key index, current at the update's submission. When `inputs` are omitted, `build()` resolves them from it
-   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold.
+   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold. It also refuses to
+   * unfreeze a class while its split has left anything unsettled, which without an index is for the caller to see.
    */
   index?: RegisterIndex;
 }
@@ -91,7 +94,7 @@ const UPDATE_ENVELOPES: Readonly<Record<UpdateOperation['kind'], EnvelopeFields>
   splitUnitsHold: { required: ['kind', 'splitId', 'holdId', 'originIssuanceId', 'originOffset'], optional: [] },
   splitUnitsState: { required: ['kind', 'splitId', 'securityId', 'offset'], optional: [] },
   freezeClass: { required: ['kind', 'stockClassId'], optional: [] },
-  unfreezeClass: { required: ['kind', 'stockClassId'], optional: [] },
+  unfreezeClass: { required: ['kind', 'stockClassId'], optional: ['valuations'] },
   withdrawSplit: { required: ['kind', 'stockClassId'], optional: [] },
 };
 
@@ -255,8 +258,8 @@ export class CapTableUpdate {
   }
 
   /** Unfreeze a stock class once every record its split left in pre-split units is settled. */
-  unfreezeClass(stockClassId: string): this {
-    return this.add({ kind: 'unfreezeClass', stockClassId });
+  unfreezeClass(stockClassId: string, valuations: ValuationUnits[] = []): this {
+    return this.add({ kind: 'unfreezeClass', stockClassId, valuations });
   }
 
   /** Withdraw the split whose window is open on a stock class while nothing was settled for it. */
@@ -297,8 +300,8 @@ export class CapTableUpdate {
    * Build the `CapTable_Update` command without submitting it: submit it as `actAs` (the transfer agent).
    *
    * @throws OcpValidationError for an update without operations, as the ledger refuses it, for a payload that is not
-   * JSON-safe, when neither inputs nor an index are given, and as `register.resolveUpdateInputs` refuses an operation
-   * on something the book does not hold
+   * JSON-safe, when neither inputs nor an index are given, as `register.resolveUpdateInputs` refuses an operation on
+   * something the book does not hold, and for a class unfrozen before its split is settled
    */
   build(): CapTableCommand {
     if (this.encoded.length === 0) {
@@ -306,7 +309,8 @@ export class CapTableUpdate {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       });
     }
-    const { batchId } = this.params;
+    const { batchId, index } = this.params;
+    if (index !== undefined) assertSettled(index, this.operations);
     const choiceArgument: Fairmint.OpenCapTable.CapTable.CapTable_Update = {
       batch_id: batchId === undefined || batchId === null ? null : requireText(batchId, 'batchId'),
       inputs: bookInputsToDaml(this.inputs()),

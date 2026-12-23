@@ -141,8 +141,15 @@ the batch wrote, and then end it.
 Stock records dated before the split need nothing else. Those dated on or after it that the book
 already has are settled in the same update by the `splitUnits*` operations, which say whether each
 primary issuance was `scaled` (stated in the units from before the split) or `stated` (already in
-the new ones). The SDK resolves the contracts that these operations need, but does not yet find
-which records must be settled.
+the new ones). A valuation effective on or after the split is settled by an edit of its price if
+need be, and by its place in the `valuations` of the `unfreezeClass` operation. Write such an update
+with `checks: false`.
+
+An update that would unfreeze the class while anything is left unsettled is refused, with or without
+`checks`: such a record would stay in the wrong units for good, and such a lot would refuse its next
+event. `register.findUnsettled(index, operations)` lists what is left. The SDK does not settle it by
+itself, as only you know the units of the source. While the split of a class is open,
+`index.flags()` shows its unsettled lots as `stale_split_epoch`.
 
 `ocp.OpenCapTable.capTable` builds single commands and reads their results, for callers that submit
 on their own.
@@ -150,7 +157,10 @@ on their own.
 ## Load a whole book
 
 `register.planBook` turns the OCF objects of a company, in any order, into the updates that write
-them to a new cap table. In date order no split has anything to settle.
+them to a new cap table, in date order, so that no split has anything to settle. What the ledger
+would refuse, or keep in the wrong units, is in `plan.unplanned` with the reason: for example an
+event with a split between its own date and that of an issuance it results in, or transfers that
+result in the same security.
 
 ```ts
 import {

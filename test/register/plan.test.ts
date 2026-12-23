@@ -136,6 +136,86 @@ describe('planBook', () => {
     ]);
   });
 
+  it.each([
+    ['after', '2024-05-31', '2024-06-01'],
+    ['before', '2024-06-01', '2024-05-31'],
+  ])('leaves out an event with an issuance on the day %s a split parts them', (_name, eventDate, issueDate) => {
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      lot('ISS-A1', 'S-A1', '2024-01-15'),
+      stockTransfer({ date: eventDate }),
+      lot('ISS-B1', 'S-B1', issueDate),
+      stockClassSplit('SPLIT', 'CLS-A', '2024-06-01'),
+      stockClassSplit('SPLIT-OTHER', 'CLS-B', '2024-05-31'),
+    ]);
+    expect(updates.flat().map(shape)).not.toContain('TR-1(ISS-B1)');
+    expect(unplanned).toMatchObject([
+      {
+        position: 4,
+        objectId: 'TR-1',
+        reason: expect.stringMatching(/split of 2024-06-01 lies between .*TR-1.*ISS-B1/),
+      },
+      { position: 5, objectId: 'ISS-B1' },
+    ]);
+  });
+
+  it('plans an event whose issuance is of a later day, when no split of the class parts them', () => {
+    const source = (split: string, stockClassId = 'CLS-A') => [
+      ...DEFINITIONS,
+      stockClass('CLS-B'),
+      lot('ISS-A1', 'S-A1', '2024-01-15'),
+      stockTransfer({ date: '2024-05-01' }),
+      lot('ISS-B1', 'S-B1', '2024-06-01'),
+      stockClassSplit('SPLIT', stockClassId, split),
+    ];
+    expect(planBook(source('2024-05-01')).unplanned).toEqual([]);
+    expect(planBook(source('2024-06-02')).unplanned).toEqual([]);
+    expect(planBook(source('2024-05-15', 'CLS-B')).unplanned).toEqual([]);
+  });
+
+  it('writes a balance of no shares on its own, as an event on a whole lot takes none', () => {
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      lot('ISS-A1', 'S-A1', '2024-01-15'),
+      stockTransfer({ balance_security_id: 'S-B2' }),
+      lot('ISS-B1', 'S-B1', '2024-03-01'),
+      { ...lot('ISS-B2', 'S-B2', '2024-03-01'), quantity: '0.00' },
+    ]);
+    expect(unplanned).toEqual([]);
+    expect(updates.flat().map(shape)).toEqual(['SH-A', 'SH-B', 'CLS-A', 'ISS-A1', 'ISS-B2', 'TR-1(ISS-B1)']);
+  });
+
+  it('leaves out events that share a resulting security, and plans one that shares only a balance', () => {
+    const cancellation = (id: string, securityId: string, date: string) => ({
+      object_type: 'TX_STOCK_CANCELLATION',
+      id,
+      date,
+      security_id: securityId,
+      quantity: '1',
+      balance_security_id: 'S-REST',
+      reason_text: 'Error',
+    });
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      ...['1', '2', '3', '4'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
+      stockTransfer({ id: 'T-1', security_id: 'S-1', resulting_security_ids: ['S-SHARED', 'S-OWN'] }),
+      stockTransfer({ id: 'T-2', security_id: 'S-2', resulting_security_ids: ['S-SHARED'] }),
+      lot('ISS-SHARED', 'S-SHARED', '2024-03-01'),
+      lot('ISS-OWN', 'S-OWN', '2024-03-01'),
+      cancellation('C-3', 'S-3', '2024-03-01'),
+      cancellation('C-4', 'S-4', '2024-03-02'),
+      lot('ISS-REST', 'S-REST', '2024-03-01'),
+    ]);
+    expect(unplanned.map(({ objectId }) => objectId)).toEqual(['T-1', 'T-2', 'ISS-SHARED', 'ISS-OWN']);
+    expect(new Set(unplanned.map(({ reason }) => reason))).toEqual(
+      new Set(['Several events result in security S-SHARED, but the ledger lets one event write its issuance'])
+    );
+    expect(updates.flat().filter(({ kind }) => kind === 'stockCancellation')).toMatchObject([
+      { cancellation: { id: 'C-3' }, balance: { id: 'ISS-REST' } },
+      { cancellation: { id: 'C-4' }, balance: null },
+    ]);
+  });
+
   it('orders a long chain of transfers', () => {
     const count = 3000;
     const source: unknown[] = [...DEFINITIONS, lot('ISS-0', 'S-0', '2024-01-01')];

@@ -11,7 +11,15 @@ export { admitContract, type AdmissionResult, type AdmitContractOptions } from '
 export { OcpBookUpdateError, checkUpdate, findUpdateViolations, type CheckUpdateOptions } from './checks';
 export * from './draw';
 export * from './ids';
-export * from './inputs';
+export {
+  describeMissingInput,
+  resolveCancelHoldsInputs,
+  resolvePlaceHoldsInputs,
+  resolveSettleInputs,
+  resolveUpdateInputs,
+  type MissingInput,
+  type ResolvedInputs,
+} from './inputs';
 export * from './limits';
 export * from './locks';
 export * from './numeric';
@@ -19,5 +27,6 @@ export * from './plan';
 export * from './reader';
 export * from './registerIndex';
 export * from './splits';
+export { describeUnsettled, findUnsettled, type UnsettledItem } from './unsettled';
 export * from './vesting';
 export * from './writer';

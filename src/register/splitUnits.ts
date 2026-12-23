@@ -21,6 +21,15 @@ export function showOffset(offset: string): string {
   return showDaml(toUnits(offset, 'offset'), 'offset');
 }
 
+/** Whether the results of a stock event divide its source, one after the other, so that a balance follows them all. */
+export function partitionsSource(entityType: OcfEntityType, data: object): boolean {
+  return (
+    entityType === 'stockTransfer' ||
+    entityType === 'stockReissuance' ||
+    (entityType === 'stockConsolidation' && consumedSecurities(entityType, data).length === 1)
+  );
+}
+
 /** The stock issuance an event wrote, with its quantity in the lineage's class (0 for one of another class). */
 export interface EventOutput {
   id: string;
@@ -48,10 +57,7 @@ export function outputOffsets(
     const output = outputOf(securityId);
     return output === null ? [] : [output];
   });
-  const partitioned =
-    entityType === 'stockTransfer' ||
-    entityType === 'stockReissuance' ||
-    (entityType === 'stockConsolidation' && consumedSecurities(entityType, data).length === 1);
+  const partitioned = partitionsSource(entityType, data);
   const add = (offset: string, quantity: string): string =>
     addOffsetMod(ratio.denominator, offset, quantity, 'outputOffsets');
 

@@ -265,6 +265,18 @@ describe('resolveUpdateInputs: corrections', () => {
     );
   });
 
+  it('shows the ledger the event that wrote an issuance settled on its own, which it then refuses', () => {
+    const index = baseBook()
+      .record('stockTransfer', stockTransfer({ balance_security_id: 'S-B1' }))
+      .record('stockIssuance', stockIssuance({ id: 'ISS-B1', security_id: 'S-B1' }))
+      .index();
+    const { inputs } = resolveUpdateInputs(index, [
+      { kind: 'splitUnitsIssuance', splitId: 'SPLIT-1', issuanceId: 'ISS-B1', mode: 'scaled' },
+    ]);
+    expect(recordIds(inputs.records)).toEqual(['cid-ISS-A1', 'cid-ISS-B1', 'cid-TR-1']);
+    expect(inputs.shards).toContain(initialShardOf('unwritten_balance', encodeFields(['TX_STOCK_TRANSFER', 'TR-1'])));
+  });
+
   it('names a shard to pre-split by its prefix', () => {
     const index = baseBook().index();
     expect(resolveUpdateInputs(index, [{ kind: 'preSplitShard', prefix: '00000000' }]).inputs.shards).toEqual([

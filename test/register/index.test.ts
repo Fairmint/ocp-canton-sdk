@@ -117,7 +117,7 @@ describe('RegisterIndex flags', () => {
     expect(gap.flags()).toEqual([{ kind: 'incomplete_shard_partition', shardCount: 255 }]);
   });
 
-  it('flags a state whose origin record is missing, and a seq below its event records', () => {
+  it('flags a state whose origin record is missing, and a seq below its hold records', () => {
     const noOrigin = indexOf(withoutContract('cid-issuance'));
     expect(noOrigin.flags()).toEqual([
       {
@@ -128,14 +128,40 @@ describe('RegisterIndex flags', () => {
       },
     ]);
 
-    // An acceptance and a hold each advanced the state's seq; a seq of 1 misses one of them.
-    const behind = indexOf([...withoutContract('cid-state'), stateEvent('cid-state', { seq: '1' })]);
+    // The hold advanced the state's seq
+    const behind = indexOf([...withoutContract('cid-state'), stateEvent('cid-state', { seq: '0' })]);
     expect(behind.flags()).toEqual([
       {
-        kind: 'seq_below_event_records',
+        kind: 'seq_below_hold_records',
         securityId: FOUNDERS_SECURITY_ID,
-        seq: 1,
-        eventRecords: 2,
+        seq: 0,
+        holdRecords: 1,
+        contractId: 'cid-state',
+      },
+    ]);
+  });
+
+  it('flags no lot whose state a correction recreated after acceptances were written on the ended lot', () => {
+    // The book has an acceptance and a hold: a seq of 1 counts the hold alone
+    expect(indexOf([...withoutContract('cid-state'), stateEvent('cid-state', { seq: '1' })]).flags()).toEqual([]);
+  });
+
+  it('flags a lot that has not taken a split dated on or before its last event', () => {
+    const split = (date: string) => ({
+      split_id: 'split-1',
+      date,
+      ratio: { numerator: '2', denominator: '1' },
+      recorded: '0',
+    });
+    const splitOn = (date: string) =>
+      indexOf([...withoutContract('cid-epoch'), epochEvent('cid-epoch', COMMON_CLASS_ID, [split(date)])]);
+    expect(splitOn('2024-06-01').flags()).toEqual([]);
+    expect(splitOn('2024-01-01').flags()).toEqual([
+      {
+        kind: 'stale_split_epoch',
+        securityId: FOUNDERS_SECURITY_ID,
+        splitEpoch: 0,
+        expectedSplitEpoch: 1,
         contractId: 'cid-state',
       },
     ]);
