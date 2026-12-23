@@ -4,9 +4,10 @@
  * The ledger takes stock records in date order: a split applies to what is dated before it, and a lot's records follow
  * the record that created the lot. Other instruments have no such order, so their issuances go first, where a stock
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
- * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. A split is an update of its own (freeze, split, unfreeze), because nothing of its class may come
- * before the freeze in one update. As the book is written in date order, there is nothing to settle for it: an event
- * parted from an issuance it writes, or from a later one it is on, by a split of the class is left out of the plan.
+ * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. A split is an
+ * update of its own (freeze, split, unfreeze), because nothing of its class may come before the freeze in one update. As
+ * the book is written in date order, there is nothing to settle for it: an event parted from an issuance it writes, or
+ * from a later one it is on, by a split of the class is left out of the plan.
  *
  * The plan does not judge the book: check it with `validateOcfBook` first.
  */

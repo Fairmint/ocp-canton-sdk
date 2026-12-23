@@ -108,7 +108,7 @@ describe('estimateRequestSize', () => {
         object_type: 'TX_STOCK_CONSOLIDATION',
         id: 'CON',
         date: TODAY,
-        security_ids: lots.slice(0, count) as [string, ...string[]],
+        security_ids: lots.slice(0, count),
         resulting_security_id: 'S-CON',
       };
       const resultingIssuance = stockIssuance({ id: 'ISS-CON', security_id: 'S-CON', date: TODAY });

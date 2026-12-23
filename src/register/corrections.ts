@@ -347,10 +347,11 @@ class CorrectionRuns {
       'event_before_split',
       operationIndex,
       securityId,
-      `event ${id} of ${date} ends security ${securityId}, which has taken split ${split.split_id} of ${split.date}: ` +
-        (split.date <= lot.issueDate
+      `event ${id} of ${date} ends security ${securityId}, which has taken split ${split.split_id} of ${split.date}: ${
+        split.date <= lot.issueDate
           ? `its issuance is dated ${lot.issueDate}, on or after the split, so correct one of the dates first`
-          : 'set its state back to a date before the split, in the units of that date, earlier in the update (`setState`)')
+          : 'set its state back to a date before the split, in the units of that date, earlier in the update (`setState`)'
+      }`
     );
   }
 
@@ -400,10 +401,11 @@ class CorrectionRuns {
           'output_left',
           operationIndex,
           securityId,
-          `${event} wrote security ${securityId}: with its deletion delete the security's stock issuance too` +
-            (inChain
+          `${event} wrote security ${securityId}: with its deletion delete the security's stock issuance too${
+            inChain
               ? ', or collapse the chain of events from its start, one event an update'
-              : ', and issue the shares again if they stand')
+              : ', and issue the shares again if they stand'
+          }`
         );
       }
     }

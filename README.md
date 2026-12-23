@@ -143,15 +143,66 @@ already has are settled in the same update by the `splitUnits*` operations, whic
 primary issuance was `scaled` (stated in the units from before the split) or `stated` (already in
 the new ones). A valuation effective on or after the split is settled by an edit of its price if
 need be, and by its place in the `valuations` of the `unfreezeClass` operation. Write such an update
-with `checks: false`. If it does not fit into one, look first for what the ledger refuses to settle
-(step 2 of the procedure in the contracts' README, which the SDK does not check): once anything is
-settled, the split can no longer be withdrawn.
+with `checks: false`.
+
+`register.planSettlement(index, split, { scaled })` works out those operations, except the prices of
+valuations. Name in `scaled` the issuances whose figures are in the units from before the split. It
+also lists every problem that would stop the settlement, or leave a wrong quantity, which is step 2
+of the procedure in the contracts' README. Look at them before you record the split: once anything
+is settled, it can no longer be withdrawn.
+
+```ts
+import { register as rules } from '@open-captable-protocol/canton';
+
+const { operations, problems } = rules.planSettlement(index, split, { scaled: ['issuance-7'] });
+if (problems.length > 0) throw new Error(JSON.stringify(problems));
+const update = [
+  { kind: 'freezeClass', stockClassId: split.stock_class_id },
+  { kind: 'record', type: 'stockClassSplit', data: split },
+  ...operations,
+  { kind: 'unfreezeClass', stockClassId: split.stock_class_id },
+];
+rules.estimateRequestSize(index, update); // in bytes, good to about a fifth
+```
+
+An update above the request size of the synchronizer (10 MiB by default) writes nothing: divide the
+settlement over the updates of a batch, in the order given. One event cannot be divided. One that
+names thousands of lots, such as a large consolidation, may be too large to be written, corrected or
+settled at all, and `planSettlement` lists it as `event_too_wide`.
 
 An update that would unfreeze the class while anything is left unsettled is refused, with or without
 `checks`: such a record would stay in the wrong units for good, and such a lot would refuse its next
 event. `register.findUnsettled(index, operations)` lists what is left. The SDK does not settle it by
 itself, as only you know the units of the source. While the split of a class is open,
-`index.flags()` shows its unsettled lots as `stale_split_epoch`.
+`index.flags()` shows its unsettled lots as `stale_split_epoch`. On a book with contracts that the
+SDK cannot read (`unreadable_contract` in `index.flags()`), it neither plans a settlement nor
+unfreezes a class that a split left open, as anything there may be unsettled.
+
+**A correction** is one update that leaves the book whole. With a stock event, delete the issuances
+it wrote and end their states, and recreate the state of each lot it ended (`setState`, with a `seq`
+above every one the security used), or delete that lot's issuance too. A correction that does not
+hold together is refused before it is submitted (`register.findCorrectionProblems`). Say in
+`derived_ids` whether the register ever chose an ID from the security's: if you do not know, `true`.
+
+- **A chain of events** is taken back from its end, or collapsed from its start, one event an
+  update.
+- **A lot that several conversions or reissuances share** stays when one of them is deleted. Correct
+  its quantity in the same update.
+- **An event entered late**, dated before a split its lot has taken, follows a `setState` with
+  `register.restateLotAt(index, securityId, date)` in the same update.
+- **An acceleration** is written with the operations of
+  `register.accelerationOperations(index, acceleration)`. The ledger applies accelerations as they
+  are written; when one comes late, these also correct the tranches to what date order gives.
+
+After a correction, compare the shares outstanding with the corrected records:
+`register.compareClassTotals(index, ocfObjects)`.
+
+**Warnings.** What the ledger accepts and OCF allows, but is worth another look, goes to the
+`logger` of the writer and stops nothing: a class total that a correction changes, an issuance moved
+across a split with the quantity it had, a late acceleration, a split recorded after one of its day
+that comes later by ID, an update above the request size (`maxRequestSize`), and the warnings of
+`validateOcfBook` about what is written. `register.findUpdateWarnings(index, operations)` returns
+the register's own.
 
 `ocp.OpenCapTable.capTable` builds single commands and reads their results, for callers that submit
 on their own.

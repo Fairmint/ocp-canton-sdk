@@ -240,6 +240,43 @@ describe('resolveUpdateInputs: corrections', () => {
     expect(inputs.shards).toEqual([objectShard('STAKEHOLDER', 'SH-B')]);
   });
 
+  it('finds a lot that the update recreates, for the event that ends it again', () => {
+    const recreate: UpdateOperation = {
+      kind: 'setState',
+      state: {
+        security_id: 'S-A1',
+        seq: 3,
+        hold_events_through: '2024-02-10',
+        issue_date: '2024-01-01',
+        last_event_date: '2024-02-10',
+        origin_transaction_id: 'ISS-A1',
+        quantity: '600',
+        stakeholder_id: 'SH-A',
+        stock_class_id: 'CLS-A',
+        vesting: { kind: 'none' },
+        snapshot: null,
+        accelerated_since_snapshot: null,
+        derived_ids: false,
+      },
+    };
+    const ended = (): TestBook =>
+      new TestBook()
+        .record('stakeholder', stakeholder('SH-A'))
+        .record('stakeholder', stakeholder('SH-B'))
+        .record('stockClass', stockClass('CLS-A'))
+        .epoch('CLS-A')
+        .record('stockIssuance', stockIssuance());
+    const { inputs, missing } = resolveUpdateInputs(ended().index(), [recreate, TRANSFER]);
+    expect(missing).toEqual([]);
+    expect(inputs.states).toEqual([]);
+    expect(inputs.epochs).toEqual(['epoch-CLS-A']);
+    expect(inputs.shards).toContain(initialShardOf('hold_history_end', encodeFields(['S-A1', '4', '2024-02-10'])));
+    // Before the lot is there again, nothing ends it
+    expect(resolveUpdateInputs(ended().index(), [TRANSFER, recreate]).missing).toMatchObject([
+      { kind: 'state', id: 'S-A1', operationIndex: 0 },
+    ]);
+  });
+
   it('gives a withdrawn split its record, found through the class’s open window', () => {
     const index = new TestBook()
       .record('stockClass', stockClass('CLS-A'))

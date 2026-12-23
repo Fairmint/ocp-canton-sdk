@@ -28,7 +28,10 @@ export interface ClassTotalDifference {
   actual: string;
 }
 
-type DatedSplit = { readonly date: string; readonly ratio: SplitRatio };
+interface DatedSplit {
+  readonly date: string;
+  readonly ratio: SplitRatio;
+}
 
 /** Shares in the units after a class's last split, and how far rounding at each split may have moved them. */
 interface Total {
@@ -173,30 +176,23 @@ class CorrectedTotals {
 
   private follow(): void {
     for (const operation of this.operations) {
-      switch (operation.kind) {
-        case 'setState': {
-          const {
-            security_id: securityId,
-            stock_class_id: stockClassId,
-            quantity,
-            last_event_date: date,
-          } = operation.state;
-          this.move(securityId, { stockClassId, quantity, date });
-          break;
-        }
-        case 'endState':
-          this.move(operation.securityId, null);
-          break;
-        case 'delete': {
-          const record = this.index.record(operation.type, operation.objectId) as RegisterRecord | null;
-          if (record !== null) this.undo(record);
-          break;
-        }
-        case 'edit':
-          this.edit(operation.type, operation.data);
-          break;
-        default:
-          this.create(operation);
+      if (operation.kind === 'setState') {
+        const {
+          security_id: securityId,
+          stock_class_id: stockClassId,
+          quantity,
+          last_event_date: date,
+        } = operation.state;
+        this.move(securityId, { stockClassId, quantity, date });
+      } else if (operation.kind === 'endState') {
+        this.move(operation.securityId, null);
+      } else if (operation.kind === 'delete') {
+        const record = this.index.record(operation.type, operation.objectId) as RegisterRecord | null;
+        if (record !== null) this.undo(record);
+      } else if (operation.kind === 'edit') {
+        this.edit(operation.type, operation.data);
+      } else {
+        this.create(operation);
       }
     }
   }

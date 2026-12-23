@@ -29,6 +29,7 @@ import type {
   SettleBuyer,
   SettleLot,
   SplitRatio,
+  StateRestatement,
   UpdateOperation,
 } from '../types/register';
 import { Claims } from './claims';
@@ -129,6 +130,8 @@ class InputCollector {
   private readonly claims: Claims;
   /** How often the update raises each security's `seq` */
   private readonly raised = new Map<string, number>();
+  /** The states recreated so far for lots that had ended: later operations of the update find them there */
+  private readonly recreated = new Map<string, StateRestatement>();
   /** The records the update deletes, by entity kind and object ID */
   private readonly deleted = new Set<string>();
   /** The events whose outputs are given, so that many corrections around one wide event stay cheap */
@@ -234,6 +237,11 @@ class InputCollector {
   state(securityId: string, required: boolean): boolean {
     const state = this.index.stateOf(securityId);
     if (state === null) {
+      const recreated = this.recreated.get(securityId);
+      if (recreated !== undefined) {
+        this.epoch(recreated.stock_class_id);
+        return true;
+      }
       const created = this.createdIssuances.get(securityId);
       if (created?.entityType === 'stockIssuance') this.epoch((created.data as OcfStockIssuance).stock_class_id);
       else if (required) this.miss('state', securityId);
@@ -323,11 +331,12 @@ class InputCollector {
     const key = objectKey(entityType, objectId(data));
     for (const securityId of sources) {
       this.state(securityId, true);
-      const held = this.index.stateOf(securityId)?.state;
-      const { hold_events_through: through = null } = held ?? {};
-      if (held === undefined || through === null || isDerivedForm(capTableId, key.objectId)) continue;
-      const last = held.seq + 1 + (this.raised.get(securityId) ?? 0);
-      for (let seq = held.seq + 1; seq <= last; seq += 1) {
+      const held = this.index.stateOf(securityId)?.state ?? this.recreated.get(securityId);
+      const { hold_events_through: through, seq: heldSeq } = held ?? {};
+      if (through === undefined || through === null || isDerivedForm(capTableId, key.objectId)) continue;
+      const first = (heldSeq ?? 0) + 1;
+      const last = first + (this.raised.get(securityId) ?? 0);
+      for (let seq = first; seq <= last; seq += 1) {
         this.shard('hold_history_end', encodeFields([securityId, String(seq), through]));
       }
     }
@@ -443,11 +452,12 @@ class InputCollector {
     this.corrected(entityType, id, next);
   }
 
-  setState(state: Extract<UpdateOperation, { kind: 'setState' }>['state']): void {
+  setState(state: StateRestatement): void {
     const { security_id: securityId, seq, hold_events_through: through } = state;
     this.state(securityId, false);
     this.epoch(state.stock_class_id);
     this.record('stockIssuance', state.origin_transaction_id);
+    if (this.index.stateOf(securityId) === null) this.recreated.set(securityId, state);
     if (seq === undefined || seq === null) return;
     this.shard('hold_history', securityId);
     this.shard('settlement_history', securityId);
