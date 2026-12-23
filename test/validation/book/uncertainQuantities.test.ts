@@ -7,6 +7,7 @@ import {
   option,
   optionCancellation,
   optionExercise,
+  poolReturn,
   ratioRight,
   stock,
   stockCancellation,
@@ -301,6 +302,20 @@ describe('performance units', () => {
       expect(paid({ compensation_type: type }, '200', [])).toEqual(['overdraw']);
     }
   });
+});
+
+it('lets only performance units return more than their grant to the pool', () => {
+  const returned = (fields: OcfJson, quantity: string) =>
+    findings([
+      option('o', fields),
+      release('r', 'o', '60', 's'),
+      stock('s', { date: D, quantity: '60' }),
+      optionCancellation('c', 'o', '40', { date: LATER }),
+      poolReturn('p', 'o', quantity, { date: LATER }),
+    ]);
+  expect(returned(unit, '101')).toEqual(['return_quantity_uncertain?']);
+  expect(returned({}, '100')).toEqual(['return_quantity_uncertain?']);
+  expect(returned({}, '101')).toEqual(['return_exceeds_released']);
 });
 
 describe('a consolidation of lots from both sides of a split day', () => {

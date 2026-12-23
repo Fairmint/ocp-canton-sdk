@@ -254,7 +254,8 @@ const TARGET_DOUBTS: Readonly<Record<SecurityFamily, string | undefined>> = {
   convertible: CONVERTED_UNITS,
 };
 
-const isPerformanceUnit = ({ data }: BookRecord): boolean => textOf(data, 'compensation_type') === 'RSU';
+/** Whether a grant may pay out more or less than it states. */
+export const isPerformanceUnit = ({ data }: BookRecord): boolean => textOf(data, 'compensation_type') === 'RSU';
 
 /** Whether an event takes something of its security, or all of it. */
 export function takesSomething({ action }: BookEvent): boolean {

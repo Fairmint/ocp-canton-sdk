@@ -6,7 +6,7 @@ import { EVER, findExcesses, type LevelChange, type LimitChange } from '../level
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { exactly, type ClassSplits } from '../splits';
-import { leavesRest, takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
+import { isPerformanceUnit, leavesRest, takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { ValidateOcfBookOptions } from '../types';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 import { latestDate, reportExcesses } from './ceilings';
@@ -202,7 +202,12 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         const { action, record, quantity } = step.event;
         if (action === 'exercise' || action === 'release') delivers = true;
         if (action === 'conversion') converts = true;
-        if (action === 'release' && quantity !== undefined && quantity.units > 0n)
+        if (
+          action === 'release' &&
+          isPerformanceUnit(security.issuance) &&
+          quantity !== undefined &&
+          quantity.units > 0n
+        )
           paidOut.push({ date: step.date, units: quantity.units });
         if (action === 'return_to_pool') {
           isUncertain ||= splits.doubtOn(step.date) !== undefined;
