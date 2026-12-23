@@ -57,6 +57,9 @@ an edit.
   vestings above the quantity, or a number with more than 28 digits before the decimal point.
   Before, the ledger refused the whole batch on submission. Expect the error where you build an
   operation. There is no way back, as the ledger does not store the value.
+- A stakeholder's `contact_info` with neither a phone number nor an email, which the ledger refused
+  too, is now written as absent. A `primary_contact` with neither is still refused, because its name
+  would be lost.
 - A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
   a required reference is reported as a placeholder, no longer as a missing or mistyped value.
 
