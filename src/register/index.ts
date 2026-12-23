@@ -9,6 +9,7 @@
 
 export { admitContract, type AdmissionResult, type AdmitContractOptions } from './admission';
 export { OcpBookUpdateError, checkUpdate, findUpdateViolations, type CheckUpdateOptions } from './checks';
+export { findCorrectionProblems, type CorrectionProblem } from './corrections';
 export * from './draw';
 export * from './ids';
 export {

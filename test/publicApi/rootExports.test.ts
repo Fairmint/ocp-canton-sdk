@@ -125,6 +125,7 @@ describe('package root exports', () => {
       'drawTranches',
       'encodeFields',
       'findCapTables',
+      'findCorrectionProblems',
       'findHold',
       'findUnsettled',
       'findUpdateViolations',

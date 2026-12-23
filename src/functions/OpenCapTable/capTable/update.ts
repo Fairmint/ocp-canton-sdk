@@ -8,6 +8,7 @@
 
 import { OCP_TEMPLATES, type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
+import { assertCorrections } from '../../../register/corrections';
 import { describeMissingInput, resolveUpdateInputs } from '../../../register/inputs';
 import type { RegisterIndex } from '../../../register/registerIndex';
 import { assertSettled } from '../../../register/unsettled';
@@ -63,8 +64,9 @@ export interface CapTableUpdateParams extends CapTableAnchorRef {
   inputs?: BookInputs;
   /**
    * The book's key index, current at the update's submission. When `inputs` are omitted, `build()` resolves them from it
-   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold. It also refuses to
-   * unfreeze a class while its split has left anything unsettled, which without an index is for the caller to see.
+   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold. It also refuses
+   * corrections that do not hold together (`register.findCorrectionProblems`), and to unfreeze a class while its split
+   * has left anything unsettled (`register.findUnsettled`). Without an index both are for the caller to see.
    */
   index?: RegisterIndex;
 }
@@ -301,7 +303,8 @@ export class CapTableUpdate {
    *
    * @throws OcpValidationError for an update without operations, as the ledger refuses it, for a payload that is not
    * JSON-safe, when neither inputs nor an index are given, as `register.resolveUpdateInputs` refuses an operation on
-   * something the book does not hold, and for a class unfrozen before its split is settled
+   * something the book does not hold, for corrections that do not hold together, and for a class unfrozen before its
+   * split is settled
    */
   build(): CapTableCommand {
     if (this.encoded.length === 0) {
@@ -310,7 +313,10 @@ export class CapTableUpdate {
       });
     }
     const { batchId, index } = this.params;
-    if (index !== undefined) assertSettled(index, this.operations);
+    if (index !== undefined) {
+      assertCorrections(index, this.operations);
+      assertSettled(index, this.operations);
+    }
     const choiceArgument: Fairmint.OpenCapTable.CapTable.CapTable_Update = {
       batch_id: batchId === undefined || batchId === null ? null : requireText(batchId, 'batchId'),
       inputs: bookInputsToDaml(this.inputs()),
