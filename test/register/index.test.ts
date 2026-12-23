@@ -146,6 +146,28 @@ describe('RegisterIndex flags', () => {
     expect(indexOf([...withoutContract('cid-state'), stateEvent('cid-state', { seq: '1' })]).flags()).toEqual([]);
   });
 
+  it('flags no lot with a stop that cancelled its settlement hold, which is one event with two records', () => {
+    const stop = {
+      ...HOLD_DATA,
+      id: 'stop-1',
+      hold_type: 'OcfHoldTypeStopTransfer',
+      reference: 'case-1',
+      quantity: null,
+    };
+    const { id, date, reason_text, security_id, comments } = HOLD_DATA;
+    const cancellation = { id: 'cancellation-1', date, hold_id: id, reason_text, security_id, comments };
+    const book = [
+      ...withoutContract('cid-state'),
+      recordEvent('cid-cancellation', 'stockHoldCancellation', cancellation),
+      recordEvent('cid-stop', 'stockHold', stop),
+    ];
+    // One event for the hold, one for the stop
+    expect(indexOf([...book, stateEvent('cid-state', { seq: '2' })]).flags()).toEqual([]);
+    expect(indexOf([...book, stateEvent('cid-state', { seq: '1' })]).flags()).toMatchObject([
+      { kind: 'seq_below_hold_records', seq: 1, holdRecords: 2 },
+    ]);
+  });
+
   it('flags a lot that has not taken a split dated on or before its last event', () => {
     const split = (date: string) => ({
       split_id: 'split-1',

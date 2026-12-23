@@ -6,7 +6,7 @@
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
  * are one operation. A split is an update of its own (freeze, split, unfreeze), because nothing of its class may come
  * before the freeze in one update. As the book is written in date order, there is nothing to settle for it: an event
- * whose issuances are on the other side of a split of their class, which would need it, is left out of the plan.
+ * parted from an issuance it writes, or from a later one it is on, by a split of the class is left out of the plan.
  *
  * The plan does not judge the book: check it with `validateOcfBook` first.
  */
@@ -255,7 +255,7 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
       });
       const refusal =
         sharedId === undefined
-          ? unitsRefusal(unit, splitDates)
+          ? unitsRefusal(unit, lotsAhead(record, issuances), splitDates)
           : `Several events result in security ${sharedId}, but the ledger lets one event write its issuance`;
       return refusal === undefined ? unit : { ...unit, refusal };
     });
@@ -273,18 +273,35 @@ function splitDatesByClass(records: readonly SourceRecord[]): Map<string, string
   return dates;
 }
 
+/** The lots issued after the date of an event that takes or vests shares of them, by their issuances. */
+function lotsAhead(record: SourceRecord, issuances: ReadonlyMap<string, SourceRecord>): SourceRecord[] {
+  const { entityType, data } = record;
+  const isAcceleration = entityType === 'vestingAcceleration';
+  // A retraction, an acceptance and the other vesting records state no quantity
+  if (entityType === 'stockRetraction' || (NON_CONSUMING_TYPES.has(entityType) && !isAcceleration)) return [];
+  return subjectSecurities(record).flatMap((securityId) => {
+    const lot = issuances.get(securityId);
+    if (lot === undefined) return [];
+    const { date, vestings, vesting_terms_id: termsId } = lot.data as OcfStockIssuance;
+    // An acceleration changes nothing on a lot that is vested already
+    const isVested = (vestings === undefined || vestings.length === 0) && termsId === undefined;
+    return (field(data, 'date') ?? '') < date && !(isAcceleration && isVested) ? [lot] : [];
+  });
+}
+
 /** Why an event cannot be written with issuances on the other side of a split, whose shares are other shares. */
 function unitsRefusal(
   { record, resulting, balance }: Unit,
+  lots: readonly SourceRecord[],
   splitDates: ReadonlyMap<string, readonly string[]>
 ): string | undefined {
   const date = field(record.data, 'date') ?? '';
-  for (const { id, data } of [...resulting, ...(balance === null ? [] : [balance])]) {
+  for (const { id, data } of [...lots, ...resulting, ...(balance === null ? [] : [balance])]) {
     const { date: issued, stock_class_id: stockClassId } = data as OcfStockIssuance;
     const [first, last] = date < issued ? [date, issued] : [issued, date];
     const between = splitDates.get(stockClassId)?.find((split) => split > first && split <= last);
     if (between !== undefined) {
-      return `The split of ${between} lies between the event ${record.id} of ${date} and its issuance ${id} of ${issued}, so their quantities are in different units: correct the dates`;
+      return `The split of ${between} lies between the event ${record.id} of ${date} and the issuance ${id} of ${issued}, so their quantities are in different units: correct the dates`;
     }
   }
   return undefined;

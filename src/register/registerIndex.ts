@@ -52,13 +52,6 @@ const ISSUANCE_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'equityCompensationIssuance',
 ]);
 
-/**
- * The records that only an active state takes, each of which advanced its `seq` by one and is never deleted, so a
- * state's `seq` is at least their number. Acceptances and vesting records do not count: they may be written after the
- * lot ended, and then a correction that recreates its state gives it a lower `seq`.
- */
-const HOLD_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>(['stockHold', 'stockHoldCancellation']);
-
 /** The number of 8-bit-or-longer prefixes' worth of hash space: shards partition `2^256` hashes. */
 const HASH_SPACE = 1n << 256n;
 
@@ -520,9 +513,11 @@ export class RegisterIndex {
     }
     flags.push(...this.shardFlags());
 
+    // Only an active state takes a hold, which raises its `seq` by one, and no hold record is ever deleted. A hold's
+    // cancellation does not count, as a stop cancels a settlement hold in the event that places the stop. Nor do
+    // acceptances and vesting records: written after the lot ended, they raise no `seq` of a state recreated since.
     const holdRecords = new Map<string, number>();
-    for (const record of this.recordsById.values()) {
-      if (!HOLD_TYPES.has(record.entityType)) continue;
+    for (const record of this.recordsOf('stockHold')) {
       for (const securityId of record.securityIds) holdRecords.set(securityId, (holdRecords.get(securityId) ?? 0) + 1);
     }
     for (const { contractId, state } of this.statesById.values()) {

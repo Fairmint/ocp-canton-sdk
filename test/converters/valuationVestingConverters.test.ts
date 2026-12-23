@@ -1442,7 +1442,6 @@ describe('VestingTerms drift regression', () => {
     ['fractional length', { length_: '1.5', occurrences: '1', cliff_installment: null }, 'length'],
     ['number length', { length_: 1, occurrences: '1', cliff_installment: null }, 'length'],
     ['leading-zero length', { length_: '01', occurrences: '1', cliff_installment: null }, 'length'],
-    ['unsafe length', { length_: '9007199254740992', occurrences: '1', cliff_installment: null }, 'length'],
     ['fractional occurrences', { length_: '1', occurrences: '1.5', cliff_installment: null }, 'occurrences'],
     ['zero occurrences', { length_: '1', occurrences: '0', cliff_installment: null }, 'occurrences'],
     ['negative cliff', { length_: '1', occurrences: '1', cliff_installment: '-1' }, 'cliff_installment'],

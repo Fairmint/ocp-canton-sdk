@@ -159,6 +159,29 @@ describe('planBook', () => {
     ]);
   });
 
+  it('leaves out an event that carries shares of a lot issued later, past a split', () => {
+    const planned = (record: object, issued: Partial<OcfStockIssuance> = {}, split = '2024-06-01'): string[] =>
+      planBook([
+        ...DEFINITIONS,
+        { ...lot('ISS-A1', 'S-A1', '2024-06-02'), ...issued },
+        { id: 'EVENT', date: '2024-05-31', security_id: 'S-A1', ...record },
+        stockClassSplit('SPLIT', 'CLS-A', split),
+      ]).unplanned.map(({ objectId, reason }) => `${objectId}: ${reason}`);
+    const cancellation = { object_type: 'TX_STOCK_CANCELLATION', quantity: '1000', reason_text: 'Error' };
+    const acceleration = { object_type: 'TX_VESTING_ACCELERATION', quantity: '10', reason_text: 'Sale' };
+    const vestings = [{ date: '2025-01-01', amount: '1000' }];
+    const refusal = [expect.stringMatching(/^EVENT: The split of 2024-06-01 lies between .*ISS-A1/)];
+
+    expect(planned(cancellation)).toEqual(refusal);
+    expect(planned(acceleration, { vestings })).toEqual(refusal);
+    // No split parts them, the lot was vested already, or the record carries no shares
+    expect(planned(cancellation, {}, '2024-06-03')).toEqual([]);
+    expect(planned(cancellation, {}, '2024-05-31')).toEqual([]);
+    expect(planned(acceleration)).toEqual([]);
+    expect(planned({ object_type: 'TX_STOCK_RETRACTION', reason_text: 'Error' })).toEqual([]);
+    expect(planned({ object_type: 'TX_STOCK_ACCEPTANCE' }, { vestings })).toEqual([]);
+  });
+
   it('plans an event whose issuance is of a later day, when no split of the class parts them', () => {
     const source = (split: string, stockClassId = 'CLS-A') => [
       ...DEFINITIONS,

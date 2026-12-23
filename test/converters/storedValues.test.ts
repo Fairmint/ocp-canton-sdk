@@ -29,6 +29,7 @@ const EMPTY_IN: Readonly<Record<string, readonly string[]>> = {
   stock_class_id: [],
   stock_plan_id: ['stockIssuance', 'equityCompensationIssuance'],
 };
+const LARGEST_INT = '9223372036854775807';
 const WHOLE_NUMBERS = /^(length_|occurrences|cliff_installment)$/;
 
 /** What to read in place of the text at this path. A few of the numbers are ones that the contract does not store. */
@@ -206,6 +207,31 @@ describe('values that the contract stores', () => {
         },
       },
       { trigger: { type: 'VESTING_SCHEDULE_RELATIVE', relative_to_condition_id: '' } },
+    ],
+    [
+      'a period of the largest integers',
+      {
+        trigger: {
+          tag: 'OcfVestingScheduleRelativeTrigger',
+          value: {
+            relative_to_condition_id: 'start',
+            period: {
+              tag: 'OcfVestingPeriodDays',
+              value: { length_: LARGEST_INT, occurrences: LARGEST_INT, cliff_installment: LARGEST_INT },
+            },
+          },
+        },
+      },
+      {
+        trigger: {
+          period: {
+            type: 'DAYS',
+            length: Number(LARGEST_INT),
+            occurrences: Number(LARGEST_INT),
+            cliff_installment: Number(LARGEST_INT),
+          },
+        },
+      },
     ],
   ])('a vesting condition with %s is read', (_name, stored, expected) => {
     expect(readFromLedgerData('vestingTerms', vestingTerms(stored))).toMatchObject({ vesting_conditions: [expected] });

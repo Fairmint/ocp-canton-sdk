@@ -315,6 +315,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
     expect(index.openHolds(lot.securityId, today)).toMatchObject([
       { hold_id: stop?.hold_id, hold_type: 'STOP_TRANSFER' },
     ]);
+    expect(index.flags()).toEqual([]);
 
     // The canceled hold can no longer be drawn: the draw is refused before it is submitted
     expect(() =>

@@ -387,7 +387,7 @@ export type RegisterIndexFlag =
       readonly originTransactionId: string;
       readonly contractId: string;
     }
-  /** A state whose `seq` is below the number of hold records on its security, each of which raised it by one */
+  /** A state whose `seq` is below the number of holds placed on its security, each of which raised it by one */
   | {
       readonly kind: 'seq_below_hold_records';
       readonly securityId: string;

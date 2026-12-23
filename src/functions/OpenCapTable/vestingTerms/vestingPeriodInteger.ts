@@ -1,7 +1,5 @@
 import { OcpErrorCodes, OcpValidationError, type OcpErrorCode } from '../../../errors';
 
-const MAX_SAFE_INTEGER_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-
 function invalidInteger(
   value: unknown,
   fieldPath: string,
@@ -11,7 +9,7 @@ function invalidInteger(
 ): never {
   throw new OcpValidationError(fieldPath, message, {
     code,
-    expectedType: `safe integer >= ${minimum}`,
+    expectedType: `integer >= ${minimum}`,
     receivedValue: value,
   });
 }
@@ -47,7 +45,10 @@ export function ocfVestingPeriodIntegerToDaml(value: unknown, fieldPath: string,
   return value.toString();
 }
 
-/** Decode an exact generated DAML Int string without first rounding it through Number. */
+/**
+ * Read a generated DAML Int. The contract stores more than a JavaScript number holds exactly: a larger one is read as
+ * the nearest number, as a `seniority` is.
+ */
 export function damlVestingPeriodIntegerToNative(value: unknown, fieldPath: string, minimum: number): number {
   if (value === undefined) {
     return invalidInteger(
@@ -65,14 +66,9 @@ export function damlVestingPeriodIntegerToNative(value: unknown, fieldPath: stri
     return invalidInteger(value, fieldPath, minimum, 'Generated DAML Int must use canonical integer syntax');
   }
 
-  const exact = BigInt(value);
-  if (exact < BigInt(minimum) || exact > MAX_SAFE_INTEGER_BIGINT) {
-    return invalidInteger(
-      value,
-      fieldPath,
-      minimum,
-      `Generated DAML Int must fit safely in a JavaScript number and be at least ${minimum}`
-    );
+  const native = Number(value);
+  if (native < minimum) {
+    return invalidInteger(value, fieldPath, minimum, `Generated DAML Int must be at least ${minimum}`);
   }
-  return Number(exact);
+  return native;
 }

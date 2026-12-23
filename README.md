@@ -143,7 +143,9 @@ already has are settled in the same update by the `splitUnits*` operations, whic
 primary issuance was `scaled` (stated in the units from before the split) or `stated` (already in
 the new ones). A valuation effective on or after the split is settled by an edit of its price if
 need be, and by its place in the `valuations` of the `unfreezeClass` operation. Write such an update
-with `checks: false`.
+with `checks: false`. If it does not fit into one, look first for what the ledger refuses to settle
+(step 2 of the procedure in the contracts' README, which the SDK does not check): once anything is
+settled, the split can no longer be withdrawn.
 
 An update that would unfreeze the class while anything is left unsettled is refused, with or without
 `checks`: such a record would stay in the wrong units for good, and such a lot would refuse its next
@@ -159,8 +161,9 @@ on their own.
 `register.planBook` turns the OCF objects of a company, in any order, into the updates that write
 them to a new cap table, in date order, so that no split has anything to settle. `plan.unplanned`
 lists what it cannot place, with the reason: for example an event with a split between its own date
-and that of an issuance it results in, transfers that result in the same security, and what needs
-any of these. It does not check quantities: run `validateOcfBook` on the objects first.
+and that of an issuance it results in, or a later one of the lot it is on; transfers that result in
+the same security; and what needs any of these. It does not check quantities: run `validateOcfBook`
+on the objects first.
 
 ```ts
 import {
