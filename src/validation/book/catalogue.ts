@@ -104,7 +104,6 @@ export const OCF_BOOK_RULES = {
   two_terminal_events: error('prose', 'A second event ends a security that has already ended.'),
   event_after_end: error('prose', 'An exercise, release or repricing follows the end of its security.'),
   record_after_end: warning('prose', 'An acceptance, vesting or repricing record follows the end of its security.'),
-  used_after_partial: error('prose', 'Events continue on a security after a partial event that named no balance.'),
   multiple_acceptances: warning('prose', 'A security is accepted more than once.'),
   retraction_after_activity: warning('prose', 'A retraction follows an acceptance, exercise or release.'),
   retraction_with_live_outputs: warning('accounting', 'A retracted security resulted from an event that still stands.'),
@@ -116,7 +115,10 @@ export const OCF_BOOK_RULES = {
     'An issuance or event has a quantity or amount of zero. A convertible may explain that in its consideration_text.'
   ),
   overdraw: error('accounting', 'An event takes more than remains of its security.'),
-  partial_without_balance: error('prose', 'An event takes part of a security and names no security for the remainder.'),
+  partial_without_balance: warning(
+    'prose',
+    'An event takes part of a security and names no balance security. OCF allows it, and the remainder stays in the same security.'
+  ),
   balance_on_full_event: warning('prose', 'An event names a balance security although nothing remains.'),
   balance_quantity: error('accounting', 'A balance security does not hold what remains of its source.'),
   transfer_results: error('accounting', 'The results of a transfer do not add up to the quantity transferred.'),
@@ -125,7 +127,7 @@ export const OCF_BOOK_RULES = {
   reissuance_other_class: warning('accounting', 'A reissuance results in another class, so its sum cannot be checked.'),
   quantity_mismatch_uncertain: warning(
     'accounting',
-    'Quantities do not add up, but OCF does not fix the quantity of the source (estimates, interest, payouts, unreadable or missing splits).'
+    'Quantities do not add up, or a security is used after everything was taken, but OCF does not fix the quantity of the source (estimates, interest, payouts, unreadable or missing splits).'
   ),
 
   // Successors
@@ -140,7 +142,10 @@ export const OCF_BOOK_RULES = {
     'Several conversions, exercises, releases or transfers together result in one security. Nothing is said when its holder held all sources and their quantities add up to it.'
   ),
   successor_cycle: error('prose', 'Securities are each created from the other.'),
-  unlinked_successor: warning('accounting', 'An issuance looks like the balance of a partial event that names none.'),
+  unlinked_successor: warning(
+    'accounting',
+    'An issuance looks like the balance of a partial event that names none. The totals count the remainder once.'
+  ),
 
   // Splits
   split_ratio_not_positive: error('accounting', 'A split ratio has a zero or negative part.'),

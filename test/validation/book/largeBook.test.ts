@@ -7,10 +7,13 @@ import {
   monthsAfter,
   ON_START,
   option,
+  optionCancellation,
   optionExercise,
+  poolReturn,
   ratioMechanism,
   ratioRight,
   stock,
+  stockCancellation,
   stockClass,
   stockPlan,
   stockSplit,
@@ -247,6 +250,41 @@ describe('one list for thousands of events', () => {
       expectLinearGrowth(COUNT, (count) => {
         const history = make(count);
         return () => expect(findings(history)).toEqual(expected);
+      });
+    },
+    TIMEOUT_MS
+  );
+
+  it.each<[string, (count: number) => OcfJson[], string[]]>([
+    [
+      'the partial events that leave the rest in one security',
+      (count) => [
+        stockPlan('wide', { initial_shares_reserved: `${2 * count}` }),
+        option('o', { stock_plan_id: 'wide', quantity: `${2 * count}` }),
+        ...each(count, (index) => [optionCancellation(`x${index}`, 'o', '1', { date: day(index) })]),
+        option('p', { stock_plan_id: 'wide', quantity: `${count}`, date: day(count) }),
+        poolReturn('r', 'o', `${count}`, { stock_plan_id: 'wide', date: day(count) }),
+      ],
+      ['partial_without_balance?'],
+    ],
+    [
+      'the issuances that look like the balances of one security',
+      (count) => [
+        stockClass('b', { initial_shares_authorized: `${2 * count}` }),
+        stock('s', { stock_class_id: 'b', quantity: `${2 * count}` }),
+        ...each(count, (index) => [
+          stockCancellation(`x${index}`, 's', '1', { date: day(index) }),
+          stock(`t${index}`, { stock_class_id: 'b', quantity: `${2 * count - index - 1}`, date: day(index) }),
+        ]),
+      ],
+      ['class_over_authorized?', 'partial_without_balance?', 'unlinked_successor?'],
+    ],
+  ])(
+    'is read once: %s',
+    (_name, make, expected) => {
+      expectLinearGrowth(COUNT, (count) => {
+        const history = make(count);
+        return () => expect([...new Set(findings(history))].sort()).toEqual(expected);
       });
     },
     TIMEOUT_MS

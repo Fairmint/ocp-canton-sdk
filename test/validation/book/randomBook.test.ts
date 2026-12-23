@@ -9,9 +9,11 @@ const KINDS = [
   { splits: false, oddGrants: true },
   { splits: true, oddGrants: true },
 ];
+/** The same, where what an event leaves often stays in its security. */
+const IN_PLACE = KINDS.map((options) => ({ ...options, inPlace: true }));
 
 describe('books made at random', () => {
-  it.each(KINDS)('have no error when they are legal: %o', (options) => {
+  it.each([...KINDS, ...IN_PLACE])('have no error when they are legal: %o', (options) => {
     const errors = SEEDS.flatMap((seed) =>
       validateOcfBook(randomBook(seed, options))
         .violations.filter(({ severity }) => severity === 'error')
@@ -22,7 +24,7 @@ describe('books made at random', () => {
 
   const MISTAKES: readonly Mistake[] = ['wrong balance', 'over-draw', 'over-authorized'];
 
-  it.each(KINDS)('have the same report in any order, legal or not: %o', (options) => {
+  it.each([...KINDS, ...IN_PLACE])('have the same report in any order, legal or not: %o', (options) => {
     for (const seed of SEEDS) {
       const random = new Random(seed);
       const legal = randomBook(seed, options);
@@ -32,7 +34,7 @@ describe('books made at random', () => {
     }
   });
 
-  it.each(KINDS)('have no error when the ids give another order within each day: %o', (options) => {
+  it.each([...KINDS, ...IN_PLACE])('have no error when the ids give another order within each day: %o', (options) => {
     const errors = SEEDS.flatMap((seed) =>
       validateOcfBook(renamed(randomBook(seed, options), new Random(seed)))
         .violations.filter(({ severity }) => severity === 'error')
@@ -40,6 +42,20 @@ describe('books made at random', () => {
     );
     expect(errors).toEqual([]);
   });
+
+  // Without its source, a balance that was never adjusted for a split does look wrong, so odd grants are left out.
+  it.each([...KINDS, ...IN_PLACE].filter(({ splits, oddGrants }) => !(splits && oddGrants)))(
+    'have no error when events do not name the balances that were issued: %o',
+    (options) => {
+      const errors = SEEDS.flatMap((seed) => {
+        const book = randomBook(seed, options).map(({ balance_security_id: _, ...object }) => object);
+        return validateOcfBook(book)
+          .violations.filter(({ severity }) => severity === 'error')
+          .map(({ message }) => `${seed}: ${message}`);
+      });
+      expect(errors).toEqual([]);
+    }
+  );
 
   /** How a mistake shows in each book that has a place for it. */
   const outcomes = (mistake: Mistake, options: (typeof KINDS)[number]): string[] =>
@@ -53,13 +69,9 @@ describe('books made at random', () => {
       const changed = [...findingsOf(wrong)].filter(([key, { message }]) => before.get(key)?.message !== message);
       if (mistake === 'over-authorized')
         return changed.some(([, { rule }]) => rule === 'class_over_authorized') ? ['warning'] : ['missed'];
-      return [
-        changed.length === 0
-          ? 'missed'
-          : changed.some(([, { severity }]) => severity === 'error')
-            ? 'error'
-            : 'warning',
-      ];
+      if (changed.length === 0) return ['missed'];
+      if (changed.some(([, { severity }]) => severity === 'error')) return ['error'];
+      return changed.some(([, { rule }]) => rule === 'partial_without_balance') ? ['partial'] : ['warning'];
     });
   const share = (found: string[], outcome: string): number =>
     found.filter((other) => other === outcome).length / found.length;
@@ -68,7 +80,11 @@ describe('books made at random', () => {
     for (const mistake of ['wrong balance', 'over-draw'] as const) {
       const found = outcomes(mistake, options);
       expect(found.length).toBeGreaterThan(100);
-      expect(share(found, 'error')).toBeGreaterThan(0.9);
+      // On the day of a split, taking too much can also be taking a part in the units from before it.
+      const partial = share(found, 'partial');
+      expect(partial).toBeLessThan(options.splits && mistake === 'over-draw' ? 0.3 : 0.03);
+      expect(share(found, 'error')).toBeGreaterThan(0.7);
+      expect(share(found, 'error') + partial).toBeGreaterThan(0.9);
       // Rounding after a split and performance units leave a few that a truthful history explains just as well.
       expect(share(found, 'missed')).toBeLessThan(0.03);
     }

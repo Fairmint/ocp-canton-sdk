@@ -5,6 +5,7 @@ import { indexSplits, NO_SPLITS, type ClassSplits } from './splits';
 import { findSplitsAhead } from './splitsAhead';
 import { buildTimeline, mayAccrueInterest, type SecurityStep, type SecurityTimeline } from './timeline';
 import { parseUnits, type Units } from './units';
+import { findUnnamedBalances, type UnnamedBalanceIndex } from './unnamedBalances';
 import { readVestingGraph, type VestingGraph } from './vestingGraph';
 
 /** An event that says it creates a security. */
@@ -50,6 +51,8 @@ export interface Book {
   readonly effectsOf: (event: BookEvent) => readonly EventEffect[];
   /** Per security, the events that name it as their balance or result. An event never claims its own source. */
   readonly claims: ReadonlyMap<string, readonly SuccessorClaim[]>;
+  /** The issuances that look like the balances that partial events do not name. */
+  readonly unnamedBalances: UnnamedBalanceIndex;
   readonly splitsOf: (classId: string | undefined) => ClassSplits;
   /** The days of the splits of all classes. */
   readonly splitDays: ReadonlySet<string | undefined>;
@@ -121,6 +124,11 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     return others;
   };
 
+  const unitsDoubt: Book['unitsDoubt'] = (family, ...dates) =>
+    full || family === 'convertible' || new Set(dates).size < 2
+      ? undefined
+      : 'the input is part of a book, which may lack a split';
+
   const planUnits = new Map<BookRecord, UnitsClass>();
   const securities = new Map<string, SecurityTimeline>();
   for (const [securityId, issuancesOfId] of issuances) {
@@ -128,6 +136,10 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     const family = issuance === undefined ? undefined : ISSUANCE_FAMILIES.get(issuance.type);
     if (issuance === undefined || family === undefined) continue;
     const units = unitsClass(issuance, family, { find, splitsOf, anySplits: splits.size > 0 }, planUnits);
+    const isShared = issuancesOfId.length > 1;
+    const uncertainty = splitsAhead.ofSeveral.has(securityId)
+      ? 'the certificate was made ahead of several splits'
+      : units.uncertainty;
     securities.set(
       securityId,
       buildTimeline({
@@ -136,12 +148,10 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
         issuance,
         classId: units.classId,
         splits: splitsOn(securityId, units.classId),
-        uncertainty:
-          issuancesOfId.length > 1
-            ? 'several issuances share the security_id'
-            : splitsAhead.ofSeveral.has(securityId)
-              ? 'the certificate was made ahead of several splits'
-              : units.uncertainty,
+        uncertainty: isShared ? 'several issuances share the security_id' : uncertainty,
+        // Several issuances of one security are wrong already, and do not make it larger.
+        mayHoldMore: (date) =>
+          isShared ? undefined : (uncertainty ?? unitsDoubt(family, issuance.date ?? date, date)),
         events: eventsOn.get(securityId) ?? [],
         issuedBy: (id) => {
           const issued = issuances.get(id)?.[0];
@@ -150,6 +160,8 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
       })
     );
   }
+
+  const unnamedBalances = findUnnamedBalances(securities.values(), claims);
 
   const effects = new Map<BookEvent, EventEffect[]>();
   for (const security of securities.values()) {
@@ -182,10 +194,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     allRecords,
     records,
     full,
-    unitsDoubt: (family, ...dates) =>
-      full || family === 'convertible' || new Set(dates).size < 2
-        ? undefined
-        : 'the input is part of a book, which may lack a split',
+    unitsDoubt,
     ofType,
     find,
     findAnyType: (id) => byId.get(id),
@@ -194,6 +203,7 @@ export function buildBook(allRecords: readonly BookRecord[], full: boolean): Boo
     events,
     effectsOf: (event) => effects.get(event) ?? [],
     claims,
+    unnamedBalances,
     splitsOf,
     splitDays: new Set(ofType('TX_STOCK_CLASS_SPLIT').map(({ date }) => date)),
     triggersOf,

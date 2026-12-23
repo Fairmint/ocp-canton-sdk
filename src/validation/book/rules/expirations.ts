@@ -21,7 +21,7 @@ export function checkExpirations(book: Book, report: Reporter, options: Validate
     const exercises = security.steps.filter(({ event }) => event.action === 'exercise');
     if (expiresOn !== undefined) {
       checkExpiration(security, expiresOn, exercises, book, report);
-      if (options.asOf !== undefined && book.full) checkExpired(security, expiresOn, options.asOf, report);
+      if (options.asOf !== undefined && book.full) checkExpired(security, expiresOn, options.asOf, book, report);
     }
     if (security.family === 'equity_compensation' && exercises.length > 0) {
       const changes = statuses.get(security.stakeholderId ?? '') ?? [];
@@ -60,9 +60,12 @@ function checkExpiration(
   }
 }
 
-function checkExpired(security: SecurityTimeline, expiresOn: string, asOf: string, report: Reporter): void {
+function checkExpired(security: SecurityTimeline, expiresOn: string, asOf: string, book: Book, report: Reporter): void {
   const { family, securityId, issuance, issuedOn, steps } = security;
   if (expiresOn >= asOf || issuedOn > asOf) return;
+  const replacedOn = book.unnamedBalances.of.get(security)?.replacedOn;
+  // The issuance that looks like its balance has an expiration of its own.
+  if (replacedOn !== undefined && replacedOn <= asOf) return;
   const held = security.quantityOn(asOf);
   // Nobody can tell whether an exercised warrant has a remainder.
   const isExercised = steps.some(({ event, date }) => event.action === 'exercise' && date <= asOf);

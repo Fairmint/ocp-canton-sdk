@@ -253,7 +253,10 @@ It checks:
 - **Objects and references:** the OCF schemas, unique ids, that every id names an object of the
   right kind.
 - **Order and quantities:** events before the issuance or after the end of a security, balances,
-  transfers, consolidations and reissuances that do not add up, and stock splits.
+  transfers, consolidations and reissuances that do not add up, and stock splits. An event that
+  takes part of a security and names no balance security is only a warning, because
+  `balance_security_id` is optional in OCF. The remainder then stays in the same security, and later
+  events can take that much and no more.
 - **Terms:** what balances, exercises and conversions take over from their source, conversion
   triggers, expirations, currencies and approval dates.
 - **Vesting:** the graph of vesting conditions, vesting records against it, and explicit `vestings`
@@ -289,9 +292,9 @@ assertValidOcfBook(ocfObjects, {
   strict: true,
   acknowledged: [
     {
-      rule: 'partial_without_balance',
+      rule: 'balance_quantity',
       subject: 'TX_STOCK_CANCELLATION:cancellation-1',
-      reason: 'The source never recorded the remainder',
+      reason: 'The paper certificate of the balance has a typing error',
     },
   ],
 });

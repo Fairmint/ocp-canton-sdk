@@ -247,13 +247,10 @@ describe('stock plan pools', () => {
     expect(history('100', '100', '100')).toEqual(['two_terminal_events']);
     expect(history('100', '100', '200')).toEqual(['two_terminal_events', 'return_exceeds_released']);
     // A cancellation that names no balance leaves the rest to a later one.
-    expect(history('40', '60', '100')).toEqual(['partial_without_balance', 'used_after_partial']);
+    expect(history('40', '60', '100')).toEqual(['partial_without_balance?']);
     // But no more than that rest.
-    expect(history('40', '80', '120')).toEqual([
-      'partial_without_balance',
-      'used_after_partial',
-      'return_exceeds_released',
-    ]);
+    expect(history('40', '80', '100')).toEqual(['overdraw', 'partial_without_balance?']);
+    expect(history('40', '80', '120')).toEqual(['overdraw', 'return_exceeds_released', 'partial_without_balance?']);
   });
 
   it('get back no more than the rest, however often its cancellation is recorded and whatever splits follow', () => {

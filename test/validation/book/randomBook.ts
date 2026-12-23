@@ -67,6 +67,8 @@ export interface RandomBookOptions {
   readonly splits: boolean;
   /** Stock units that pay out more or less than their target, and grants that no split adjusts. */
   readonly oddGrants: boolean;
+  /** Events that take part of a security and name no balance, so that the rest stays in it. */
+  readonly inPlace?: boolean;
 }
 
 /** Something a person or company holds, in the units its next record is written in. */
@@ -208,9 +210,13 @@ class RandomHistory {
     lot.quantity = 0;
   }
 
-  /** Takes part of a lot, or all of it, and gives the balance a certificate, which may come late. */
+  /** Takes part of a lot, or all of it. The rest stays in the lot or gets a certificate, which may come late. */
   private takePart(lot: Lot): { quantity: number; fields: OcfJson } {
     const quantity = this.part(lot.quantity);
+    if (this.options.inPlace === true && this.random.chance(0.6)) {
+      lot.quantity -= quantity;
+      return { quantity, fields: { date: this.date } };
+    }
     const balance = this.lot(lot.kind, lot.holder, lot.quantity - quantity, lot.shares);
     lot.quantity = 0;
     if (balance.quantity === 0) return { quantity, fields: { date: this.date } };

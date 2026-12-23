@@ -71,7 +71,7 @@ describe('partial exercises', () => {
   it('leave the original security in use until its remainder is gone', () => {
     expect(findings([...exercised, optionCancellation('z', 'o', '40', { date: LATER })])).toEqual([]);
     expect(findings([...exercised, optionCancellation('z', 'o', '39', { date: LATER })])).toEqual([
-      'partial_without_balance',
+      'partial_without_balance?',
     ]);
     expect(findings([...exercised, optionCancellation('z', 'o', '41', { date: LATER })])).toEqual(['overdraw']);
   });
@@ -132,7 +132,7 @@ describe('splits', () => {
   it.each([
     ['after the split', '200', []],
     ['before the split', '100', ['split_units_ambiguous?']],
-    ['neither', '150', ['partial_without_balance']],
+    ['neither', '150', ['partial_without_balance?']],
   ])('accept an event of the same day in units from %s', (_name, quantity, expected) => {
     expect(findings([stock('s'), ...forward(), stockCancellation('x', 's', quantity)])).toEqual(expected);
   });
@@ -157,7 +157,7 @@ describe('splits', () => {
         stockCancellation('c', 's', quantity),
       ]);
     expect(history('2')).toEqual(['split_units_ambiguous?']);
-    expect(history('3')).toContain('partial_without_balance');
+    expect(history('3')).toContain('partial_without_balance?');
   });
 
   it('accept a lot issued on the day of a split in either units', () => {
@@ -177,7 +177,7 @@ describe('splits', () => {
       'split_units_ambiguous?',
     ]);
     expect(findings([stock('s'), ...forward(), stockCancellation('x', 's', '100', cancel)])).toEqual([
-      'partial_without_balance',
+      'partial_without_balance?',
     ]);
   });
 
@@ -214,7 +214,7 @@ describe('splits', () => {
       expect(quiet(sold)).toEqual(['quantity_mismatch_uncertain?']);
     }
     const later = [stock('s'), ...splits, stockCancellation('c', 's', '200', { date: LATER })];
-    expect(findings(later)).toEqual(['partial_without_balance']);
+    expect(findings(later)).toEqual(['partial_without_balance?']);
   });
 
   it('may leave a grant from the day of an earlier split unadjusted', () => {
@@ -253,10 +253,10 @@ describe('splits', () => {
     expect(cancel('50.5')).toEqual([]);
     expect(cancel('50')).toEqual(['split_rounding?']);
     expect(cancel('51')).toEqual(['split_rounding?']);
-    expect(cancel('49.5')).toEqual(['partial_without_balance']);
+    expect(cancel('49.5')).toEqual(['partial_without_balance?']);
     expect(cancel('51.5')).toEqual(['overdraw']);
     expect(findings([stock('s', { quantity: '50.5' }), stockCancellation('x', 's', '50')])).toEqual([
-      'partial_without_balance',
+      'partial_without_balance?',
     ]);
   });
 
@@ -270,7 +270,7 @@ describe('splits', () => {
     const plan = stockPlan('wide', { stock_class_ids: ['common', 'b'] });
     const grant = option('o', { stock_plan_id: 'wide', stock_class_id: undefined });
     const cancel = optionCancellation('x', 'o', '70', { date: LATER });
-    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual(['partial_without_balance']);
+    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual(['partial_without_balance?']);
     expect(findings([stockClass('b'), plan, grant, cancel, ...forward()])).toEqual([
       'quantity_mismatch_uncertain?',
       'plan_split_ambiguous?',
@@ -378,7 +378,7 @@ describe('warrants', () => {
 
   it('may grow by their own terms, but do not shrink', () => {
     expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['quantity_mismatch_uncertain?']);
-    expect(findings([warrant('w'), warrantCancellation('x', 'w', '80')])).toEqual(['partial_without_balance']);
+    expect(findings([warrant('w'), warrantCancellation('x', 'w', '80')])).toEqual(['partial_without_balance?']);
   });
 
   it('without a quantity are not compared', () => {
@@ -421,7 +421,7 @@ describe('convertibles', () => {
         convertibleTransfer('x', 'c', '40', ['d']),
         safe('d', { date: D, investment_amount: usd('40'), stakeholder_id: 'bob' }),
       ])
-    ).toEqual(['partial_without_balance']);
+    ).toEqual(['partial_without_balance?']);
   });
 
   it('may transfer more than the principal only where interest can accrue', () => {
@@ -480,7 +480,7 @@ describe('convertibles', () => {
         tx('TX_STOCK_CONVERSION', 'x', { security_id: 'p', quantity_converted: '1', resulting_security_ids: ['s'] }),
         stock('s', { date: D, quantity: '1' }),
       ])
-    ).toEqual(['partial_without_balance']);
+    ).toEqual(['partial_without_balance?']);
   });
 });
 

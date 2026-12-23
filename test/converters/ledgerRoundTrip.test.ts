@@ -390,6 +390,30 @@ describe('ledger round trip', () => {
     });
   });
 
+  test.each([{ emails: [] }, { phone_numbers: [] }, { phone_numbers: [], emails: [] }])(
+    'contact details without a phone number or an email (%j) are written as absent and do not cause an edit',
+    (contact_info) => {
+      const source = { ...stakeholder, contact_info };
+
+      expect(expectConvergentRoundTrip('stakeholder', source)).not.toHaveProperty('contact_info');
+      expect(writeToLedgerData('stakeholder', source)).toEqual(writeToLedgerData('stakeholder', stakeholder));
+    }
+  );
+
+  test('contact details with only one of the two lists filled are kept', () => {
+    const emails = [{ email_type: 'OTHER', email_address: 'alice@example.com' }];
+    const phone_numbers = [{ phone_type: 'OTHER', phone_number: '+1 555 010 0000' }];
+
+    for (const contact_info of [
+      { phone_numbers: [], emails },
+      { phone_numbers, emails: [] },
+    ]) {
+      expect(expectConvergentRoundTrip('stakeholder', { ...stakeholder, contact_info })).toMatchObject({
+        contact_info,
+      });
+    }
+  });
+
   test('relationships are written as given, with a missing legacy one appended', () => {
     expect(
       expectConvergentRoundTrip('stakeholder', {

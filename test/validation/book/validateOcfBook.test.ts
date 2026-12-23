@@ -348,15 +348,23 @@ describe('validateOcfBook findings', () => {
       stockCancellation('x', 's', '100'),
       stockCancellation('y', 's', '70', { date: '2022-01-01' }),
       option('o'),
-      optionCancellation('v', 'o', '40'),
+      optionCancellation('v', 'o', '110'),
       optionCancellation('w', 'o', '60', { date: '2022-01-01' }),
+      option('p', { custom_id: 'ES-2' }),
+      optionCancellation('y2', 'p', '40'),
+      optionCancellation('z', 'p', '70', { date: '2022-01-01' }),
     ]);
-    const causes = Object.fromEntries(report.violations.map(({ rule, causedBy }) => [rule, causedBy]));
+    const causes = Object.fromEntries(
+      report.violations.map(({ rule, recordIds, causedBy }) => [`${rule} ${recordIds.join()}`, causedBy])
+    );
     expect(causes).toEqual({
-      duplicate_security_id: undefined,
-      two_terminal_events: { rule: 'duplicate_security_id', subject: 'SECURITY:s' },
-      partial_without_balance: undefined,
-      used_after_partial: { rule: 'partial_without_balance', subject: 'TX_EQUITY_COMPENSATION_CANCELLATION:v' },
+      'duplicate_security_id iss-s,iss-s-again': undefined,
+      'two_terminal_events y': { rule: 'duplicate_security_id', subject: 'SECURITY:s' },
+      'overdraw v': undefined,
+      'two_terminal_events w': { rule: 'overdraw', subject: 'TX_EQUITY_COMPENSATION_CANCELLATION:v' },
+      'partial_without_balance y2': undefined,
+      // An error does not follow from a warning, which may be the truth.
+      'overdraw z': undefined,
     });
   });
 
@@ -422,21 +430,21 @@ describe('validateOcfBook options', () => {
     const book = [
       ...definitions(),
       option('o'),
-      optionCancellation('x', 'o', '40'),
+      optionCancellation('x', 'o', '140'),
       option('p'),
-      optionCancellation('y', 'p', '40', { stakeholder_id: undefined }),
+      optionCancellation('y', 'p', '140', { stakeholder_id: undefined }),
     ];
     const acknowledged = (id: string) =>
       ({
-        rule: 'partial_without_balance',
+        rule: 'overdraw',
         subject: `TX_EQUITY_COMPENSATION_CANCELLATION:${id}`,
-        reason: 'The source never recorded the balance',
+        reason: 'The source never recorded an earlier grant',
       }) as const;
 
     const one = validateOcfBook(book, { acknowledged: [acknowledged('x'), acknowledged('z')] });
     expect(one.ok).toBe(false);
     expect(one.violations.map(({ acknowledged: reason }) => reason)).toEqual([
-      'The source never recorded the balance',
+      'The source never recorded an earlier grant',
       undefined,
     ]);
     expect(one.counts).toMatchObject({ errors: 2, acknowledged: 1 });

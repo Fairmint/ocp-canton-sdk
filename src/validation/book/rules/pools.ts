@@ -6,11 +6,10 @@ import { EVER, findExcesses, type LevelChange, type LimitChange } from '../level
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { exactly, type ClassSplits } from '../splits';
-import type { SecurityStep, SecurityTimeline } from '../timeline';
+import { isPerformanceUnit, leavesRest, takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { ValidateOcfBookOptions } from '../types';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
 import { latestDate, reportExcesses } from './ceilings';
-import { losesRemainder } from './lifecycle';
 
 /**
  * Stock plan pools, counted from the events: what a plan granted, less what returned to it. OCF asks for this ('The
@@ -58,6 +57,8 @@ interface Released {
   readonly security: SecurityTimeline;
   readonly date: string;
   readonly units: Units;
+  /** The most that it may have been: a retraction states no quantity, so the readings of its security tell. */
+  readonly most: Units;
 }
 
 type Dated = Pick<Released, 'date' | 'units'>;
@@ -106,6 +107,16 @@ interface Lineage {
 
 const isPooled = ({ family }: SecurityTimeline): boolean => family === 'stock' || family === 'equity_compensation';
 
+const planOf = ({ issuance }: SecurityTimeline): string | undefined => textOf(issuance.data, 'stock_plan_id');
+
+/** The security of the same plan that an issuance may hold the rest of, although no event says so. */
+function unnamedSourceOf(securityId: string, book: Book): SecurityTimeline | undefined {
+  const source = book.unnamedBalances.sourceOf.get(securityId);
+  const balance = book.securities.get(securityId);
+  if (source === undefined || balance === undefined || planOf(source) === undefined) return undefined;
+  return planOf(source) === planOf(balance) ? source : undefined;
+}
+
 /**
  * Groups the securities made of the same granted shares. Grants of different plans that end in one certificate stay
  * apart, and so does the certificate, whose shares have no one plan: it is among the returned `mixed`.
@@ -120,6 +131,8 @@ function groupByGrant(book: Book): {
   mixes: DisjointSets<string>;
 } {
   const sourcesOf = (securityId: string): string[] => {
+    const unnamed = unnamedSourceOf(securityId, book);
+    if (unnamed !== undefined) return [unnamed.securityId];
     const claims = (book.claims.get(securityId) ?? []).filter(({ event }) => event.action !== 'conversion');
     return [...new Set(claims.flatMap(({ event }) => event.sourceIds))].filter((id) => book.securities.has(id));
   };
@@ -147,7 +160,8 @@ function groupByGrant(book: Book): {
       origins.set(id, planId === undefined ? 'no plan' : `plan ${planId}`);
     } else if (origin !== undefined && others.length === 0) {
       origins.set(id, origin);
-      derived.add(id);
+      // What only looks like a balance may have been granted itself.
+      if (book.claims.has(id)) derived.add(id);
       for (const source of sources) {
         sets.merge(source, id);
         mixes.merge(source, id);
@@ -183,15 +197,17 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
     for (const security of securities) {
       const { splits } = security;
       isUncertain ||= security.issued === undefined || security.uncertainty !== undefined;
-      // What is left after an end that did not say where the rest went.
-      let rest: Dated | undefined;
+      let isReduced = false;
       for (const step of security.steps) {
         const { action, record, quantity } = step.event;
-        if (step.endedBy === undefined && losesRemainder(step))
-          rest = { date: step.date, units: step.draw?.remainder ?? 0n };
         if (action === 'exercise' || action === 'release') delivers = true;
         if (action === 'conversion') converts = true;
-        if (action === 'release' && quantity !== undefined && quantity.units > 0n)
+        if (
+          action === 'release' &&
+          isPerformanceUnit(security.issuance) &&
+          quantity !== undefined &&
+          quantity.units > 0n
+        )
           paidOut.push({ date: step.date, units: quantity.units });
         if (action === 'return_to_pool') {
           isUncertain ||= splits.doubtOn(step.date) !== undefined;
@@ -211,20 +227,28 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         }
         if (action !== 'cancellation' && action !== 'repurchase' && action !== 'retraction') continue;
         // Shares are set free once, however often their end is recorded.
-        if (step.endedBy !== undefined && !losesRemainder(step.endedBy)) continue;
+        if (step.endedBy !== undefined) {
+          isUncertain ||= step.endedBy.endDoubt !== undefined;
+          continue;
+        }
         isUncertain ||= splits.doubtOn(step.date) !== undefined;
         let units = action === 'retraction' ? step.before?.[0]?.units : quantity?.units;
-        if (step.endedBy !== undefined && rest !== undefined) {
-          const left = splits.scaleBetween(rest.units, rest.date, step.date);
-          if (action === 'retraction') units = left;
-          if (units !== undefined && units > 0n) {
-            units = smallest([units, left]);
-            rest = { date: step.date, units: left - units };
-          }
-        }
+        // Once part of a security is gone, no more than the rest is set free.
+        const { draw } = step;
+        if (isReduced && draw !== undefined && draw.remainder < 0n && !takesEverything(draw))
+          units = step.uncertainty === undefined ? draw.reading.units : units;
+        isReduced ||= leavesRest(step);
         if (units === undefined) isUncertain = true;
-        else if (units > 0n)
-          released.push({ step, security, date: step.date, units: splits.inUnitsOf(step.date, units) });
+        else if (units > 0n) {
+          const read = action === 'retraction' ? (step.before ?? []).map((reading) => reading.units) : [];
+          released.push({
+            step,
+            security,
+            date: step.date,
+            units: splits.inUnitsOf(step.date, units),
+            most: splits.inUnitsOf(step.date, largest([units, ...read])),
+          });
+        }
       }
     }
     const mix = mixes.find(securities[0]?.securityId ?? '');
@@ -433,13 +457,14 @@ function tallyOn(end: string, { securities, splits, ...lineage }: Lineage): Tall
   const [returns, released, granted] = [known(lineage.returns), known(lineage.released), known(lineage.granted)];
   const mostOf = (entries: readonly Dated[]): Units =>
     sum(entries.map((entry) => largest(readingsOf(entry, splits, end))));
+  const freedAtMost = released.map(({ date, most }) => ({ date, units: most }));
   return {
     returns,
     returned: totalOn(end, returns, splits),
     freed: totalOn(end, released, splits),
     outstanding: sum(securities.map(({ splits: own, quantityOn }) => own.inUnitsOf(end, quantityOn(end) ?? 0n))),
     least: sum(returns.map((entry) => leastOf(entry, splits, end))),
-    most: mostOf(released),
+    most: mostOf(freedAtMost),
     grantedAtMost: mostOf(granted),
     tolerance: toleranceOf({ splits, returns, released }),
   };
@@ -458,7 +483,7 @@ function firstExcess(lineage: Lineage, end: string): Tally | undefined {
       grant += 1;
     }
     for (let next = released[release]; next !== undefined && next.date <= date; next = released[release]) {
-      most += largest(readingsOf(next, splits, end));
+      most += largest(readingsOf({ date: next.date, units: next.most }, splits, end));
       release += 1;
     }
     const allowance = splits.splits.length > 0 ? ONE * BigInt(index + 1 + release) : 0n;
@@ -525,15 +550,22 @@ function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: 
     poolOf(ownPlan).granted.push({ date: issuedOn, units: issued.units, record: issuance });
     granted.push({ date: issuedOn, units: issued.units });
   }
-  granted.sort((a, b) => compareText(a.date, b.date));
 
   const unreturned = unreturnedOf(lineage);
   const back = [
-    ...returns.map(({ date, units, planId: to }) => ({ date, units, to: to ?? planId })),
+    ...returns.map(({ date, units, securityId, planId: to }) => ({ date, units, securityId, to: to ?? planId })),
     ...(retiresShares(planId, book)
       ? []
-      : [...unreturned, ...expired(lineage, lastDay)].map(({ date, units }) => ({ date, units, to: planId }))),
+      : [
+          ...unreturned.map(({ date, units, security }) => ({ date, units, securityId: security.securityId })),
+          ...expired(lineage, book, lastDay),
+        ].map((entry) => ({ ...entry, to: planId }))),
   ].sort((a, b) => compareText(a.date, b.date));
+  for (const { date, units, ownPlan } of grantedTwice(lineage, back, book)) {
+    poolOf(ownPlan).granted.push({ date, units: -units });
+    granted.push({ date, units: -units });
+  }
+  granted.sort((a, b) => compareText(a.date, b.date));
   let [left, day, next] = [0n, EVER, 0];
   for (const { date, units, to } of back) {
     left = splits.scaleBetween(left, day, date);
@@ -549,6 +581,58 @@ function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: 
     else poolOf(to).fromOthers.push({ date, units: taken });
   }
   return unreturned;
+}
+
+type ReturnedBy = Dated & Pick<PoolReturn, 'securityId'>;
+
+/**
+ * How the shares change that both a security and what looks like its balance count as granted. They are granted once.
+ * When the security is not used any more, the balance has them, and otherwise either may give them back.
+ */
+function grantedTwice(
+  { securities, splits }: Lineage,
+  back: readonly ReturnedBy[],
+  book: Book
+): Array<Dated & { ownPlan: string }> {
+  const shared = securities.flatMap((source) => {
+    const unnamed = book.unnamedBalances.of.get(source);
+    const balances = unnamed?.balances.filter(({ securityId }) => unnamedSourceOf(securityId, book) === source) ?? [];
+    // A retracted grant never took effect, so what looks like its balance is all there is.
+    const ownPlan = planOf(source);
+    if (source.end?.event.action === 'retraction' || balances.length === 0 || ownPlan === undefined) return [];
+    return [{ source, ownPlan, balances, replacedOn: unnamed?.replacedOn }];
+  });
+  if (shared.length === 0) return [];
+
+  const returnedBy = groupBy(back, ({ securityId }) => securityId);
+  return shared.flatMap(({ source, ownPlan, balances, replacedOn }) => {
+    const issuedUnits = ({ splits: own, issuedOn, issued }: SecurityTimeline): Units =>
+      own.inUnitsOf(issuedOn, issued?.units ?? 0n);
+    const returns = (id: string): readonly ReturnedBy[] => returnedBy.get(id) ?? [];
+    const changes = [
+      ...balances.map((balance) => ({ date: balance.issuedOn, own: 0n, others: issuedUnits(balance) })),
+      ...returns(source.securityId).map(({ date, units }) => ({ date, own: -units, others: 0n })),
+      ...balances.flatMap(({ securityId }) =>
+        returns(securityId).map(({ date, units }) => ({ date, own: 0n, others: -units }))
+      ),
+    ].sort((a, b) => compareText(a.date, b.date));
+
+    const last = balances[balances.length - 1];
+    let [own, others, twice, day] = [issuedUnits(source), 0n, 0n, source.issuedOn];
+    return changes.flatMap((change) => {
+      const { date } = change;
+      const scaled = (units: Units): Units => splits.scaleBetween(units, day, date);
+      own = largest([scaled(own) + change.own, 0n]);
+      others = largest([scaled(others) + change.others, 0n]);
+      const before = scaled(twice);
+      twice =
+        replacedOn !== undefined && last !== undefined && date >= replacedOn
+          ? splits.scaleBetween(issuedUnits(last), last.issuedOn, date)
+          : smallest([own, others]);
+      day = date;
+      return twice === before ? [] : [{ date, units: twice - before, ownPlan }];
+    });
+  });
 }
 
 function retiresShares(planId: string | undefined, book: Book): boolean {
@@ -582,16 +666,18 @@ function unreturnedOf({ released, returns, splits, delivers }: Lineage): Release
  * Grants that lapsed by the last day of the book with no event to say so. Nobody can hold them any more, so they count
  * as returned. One that is still to lapse cures nothing yet.
  */
-function expired({ securities }: Lineage, lastDay: string): Array<{ date: string; units: Units }> {
+function expired({ securities }: Lineage, book: Book, lastDay: string): ReturnedBy[] {
   return securities.flatMap((security) => {
     const { family, issuance, end, steps } = security;
     const expiresOn = textOf(issuance.data, 'expiration_date');
     if (family !== 'equity_compensation' || end !== undefined || expiresOn === undefined) return [];
     if (steps.some(({ date }) => date > expiresOn)) return [];
+    // What stayed in it is counted in the security that looks like its balance.
+    if (book.unnamedBalances.of.get(security)?.replacedOn !== undefined) return [];
     const date = addPeriod(expiresOn, 1, 'DAYS');
     if (date === undefined || date < security.issuedOn || date > lastDay) return [];
     const units = security.quantityOn(date);
-    return units === undefined || units === 0n ? [] : [{ date, units }];
+    return units === undefined || units === 0n ? [] : [{ date, units, securityId: security.securityId }];
   });
 }
 

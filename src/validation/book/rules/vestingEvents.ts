@@ -27,7 +27,7 @@ export function checkVestingEvents(book: Book, report: Reporter): void {
     const own = met.length > 0 ? checkRecords(security, met, graph, inherited, book, report) : [];
     paths.set(securityId, { termsId, inherited, own });
     if (graph?.start !== undefined && book.full && !started.has(securityId)) {
-      checkNotStarted(security, graph.start, report);
+      checkNotStarted(security, graph.start, book, report);
     }
   }
 }
@@ -253,9 +253,13 @@ function isOffPath(
 
 const comesTo = (from: string, to: string, graph: VestingGraph): boolean => from === to || graph.leadsTo(from, to);
 
-function checkNotStarted(security: SecurityTimeline, start: VestingNode, report: Reporter): void {
+function checkNotStarted(security: SecurityTimeline, start: VestingNode, book: Book, report: Reporter): void {
   const { securityId, issuance, end, intervals } = security;
-  const isGone = end !== undefined || intervals[intervals.length - 1]?.units === 0n || usedUpOn(security) !== undefined;
+  const isGone =
+    end !== undefined ||
+    intervals[intervals.length - 1]?.units === 0n ||
+    usedUpOn(security) !== undefined ||
+    book.unnamedBalances.of.get(security)?.replacedOn !== undefined;
   // Explicit vestings stand in for the terms, and then nothing depends on a start.
   if (isGone || objectsOf(issuance.data, 'vestings').length > 0) return;
   report.add('vesting_not_started', {

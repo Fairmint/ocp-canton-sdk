@@ -7,6 +7,7 @@ import {
   option,
   optionCancellation,
   optionExercise,
+  poolReturn,
   ratioRight,
   stock,
   stockCancellation,
@@ -283,7 +284,7 @@ describe('performance units', () => {
 
   it('are certain until the first release, and options always', () => {
     expect(findings([option('o', unit), cancelled('101')])).toEqual(['overdraw']);
-    expect(findings([option('o', unit), cancelled('99')])).toEqual(['partial_without_balance']);
+    expect(findings([option('o', unit), cancelled('99')])).toEqual(['partial_without_balance?']);
     expect(
       findings([
         option('o'),
@@ -301,6 +302,20 @@ describe('performance units', () => {
       expect(paid({ compensation_type: type }, '200', [])).toEqual(['overdraw']);
     }
   });
+});
+
+it('lets only performance units return more than their grant to the pool', () => {
+  const returned = (fields: OcfJson, quantity: string) =>
+    findings([
+      option('o', fields),
+      release('r', 'o', '60', 's'),
+      stock('s', { date: D, quantity: '60' }),
+      optionCancellation('c', 'o', '40', { date: LATER }),
+      poolReturn('p', 'o', quantity, { date: LATER }),
+    ]);
+  expect(returned(unit, '101')).toEqual(['return_quantity_uncertain?']);
+  expect(returned({}, '100')).toEqual(['return_quantity_uncertain?']);
+  expect(returned({}, '101')).toEqual(['return_exceeds_released']);
 });
 
 describe('a consolidation of lots from both sides of a split day', () => {
@@ -369,7 +384,7 @@ describe('part of a book', () => {
     const cases: Array<[OcfJson[], string]> = [
       [[...lot, ...sale()], 'overdraw'],
       [[option('o'), optionCancellation('x', 'o', '1000')], 'overdraw'],
-      [[...lot, stockCancellation('x', 's', '10')], 'partial_without_balance'],
+      [[...lot, stockCancellation('x', 's', '10')], 'partial_without_balance?'],
       [
         [...lot, stockCancellation('x', 's', '10', { balance_security_id: 'b' }), stock('b', { date: D })],
         'balance_quantity',
@@ -497,7 +512,7 @@ describe('several events on the days of splits', () => {
     expect(history('20')).toEqual(['split_units_ambiguous?']);
     // 24 less 13 before the split and 1 after it.
     expect(history('21')).toEqual(['split_units_ambiguous?']);
-    expect(history('22')).toEqual(['partial_without_balance']);
+    expect(history('22')).toEqual(['partial_without_balance?']);
   });
 
   it('make a mismatch uncertain when there are too many readings to follow', () => {
@@ -535,7 +550,7 @@ describe('a quantity that a split rounded', () => {
       ]);
     expect(history('13')).toEqual([]);
     expect(history('12')).toEqual(['split_rounding?']);
-    expect(history('9')).toEqual(['partial_without_balance']);
+    expect(history('9')).toEqual(['partial_without_balance?']);
     expect(history('40')).toEqual(['overdraw']);
   });
 
@@ -840,7 +855,7 @@ describe('exercises on the day of a split', () => {
       // Of 200: both after the split, either one before it, or both.
       expect(history(quantities, '110')).toEqual([]);
       for (const left of ['60', '70', '20']) expect(history(quantities, left)).toEqual(['split_units_ambiguous?']);
-      for (const left of ['61', '19', '100']) expect(history(quantities, left)).toEqual(['partial_without_balance']);
+      for (const left of ['61', '19', '100']) expect(history(quantities, left)).toEqual(['partial_without_balance?']);
       expect(history(quantities, '111')).toEqual(['overdraw']);
     }
   });
@@ -886,7 +901,7 @@ describe('exercises on the day of a split', () => {
     expect(outcome(least)).toEqual(['split_units_ambiguous?']);
     expect(outcome(most - 5)).toEqual(['quantity_mismatch_uncertain?']);
     expect(outcome(most + 1)).toEqual(['overdraw']);
-    expect(outcome(least - 1)).toEqual(['partial_without_balance']);
+    expect(outcome(least - 1)).toEqual(['partial_without_balance?']);
   });
 });
 
@@ -994,7 +1009,7 @@ describe('a certificate that was reissued ahead of its split', () => {
     expect(sold('2021-01-08', '600')).toEqual(['quantity_mismatch_uncertain?']);
     // After the first split only the second is still to come.
     expect(sold('2021-01-20', '600')).toEqual(['quantity_mismatch_uncertain?']);
-    expect(sold('2021-02-02', '500')).toEqual(['partial_without_balance', 'quantity_mismatch_uncertain?']);
+    expect(sold('2021-02-02', '500')).toEqual(['quantity_mismatch_uncertain?', 'partial_without_balance?']);
   });
 
   it('may be reissued again ahead of an earlier split, and sold between the two', () => {
@@ -1010,8 +1025,8 @@ describe('a certificate that was reissued ahead of its split', () => {
         cancelled('p', cancelledQuantity),
       ]);
     expect(sold('2021-01-09', '600')).toEqual(['quantity_mismatch_uncertain?']);
-    expect(sold('2021-01-11', '600')).not.toContain('partial_without_balance');
-    expect(sold('2021-01-11', '500')).toContain('partial_without_balance');
+    expect(sold('2021-01-11', '600')).not.toContain('partial_without_balance?');
+    expect(sold('2021-01-11', '500')).toContain('partial_without_balance?');
   });
 
   it('may come from one that was issued on the day of an earlier split, in the units before that', () => {

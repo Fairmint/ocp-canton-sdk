@@ -1,5 +1,5 @@
 import { objectOf, textOf, textsOf, unitsOf, type BookRecord } from './records';
-import type { Units } from './units';
+import { ONE, type Units } from './units';
 
 export type SecurityFamily = 'stock' | 'equity_compensation' | 'warrant' | 'convertible';
 
@@ -89,17 +89,44 @@ export function isTerminal(action: EventAction): boolean {
   return TERMINAL_ACTIONS.has(action);
 }
 
+/**
+ * Whether what the event does not take stays in its security: it can take part of one, and names no other for the rest.
+ * OCF does not require a balance on any such event. One that names its own source says the same.
+ */
+export function mayLeaveRest({ action, balanceId, sourceIds }: BookEvent): boolean {
+  if (action === 'reissuance' || action === 'consolidation' || action === 'retraction') return false;
+  return balanceId === undefined || sourceIds.includes(balanceId);
+}
+
 /** Whether the results of the event need not be of its own instrument. */
 export function resultsMayChangeFamily(action: EventAction): boolean {
   return action === 'conversion' || action === 'exercise' || action === 'release';
 }
 
-/** Order of one security's events within a day: the day's paperwork first, then what draws on it, then its end. */
-export function rankWithinDay(action: EventAction): number {
-  if (isTerminal(action)) return 3;
+/**
+ * Order of one security's events within a day: the day's paperwork first, then what draws on it, then what may take only
+ * part of it, then its end. The quantity of a converted convertible need not say whether that was all, so it comes last
+ * among those that may leave something.
+ */
+export function rankWithinDay(event: BookEvent): number {
+  const { action, quantity } = event;
+  if (action === 'return_to_pool') return 6;
+  if (isTerminal(action)) {
+    if (!mayLeaveRest(event) || quantity === undefined || isWholeNote(event)) return 5;
+    return countsOtherUnits(event) ? 4 : 3;
+  }
   if (action === 'exercise' || action === 'release') return 2;
-  if (action === 'repricing') return 1;
-  return action === 'return_to_pool' ? 4 : 0;
+  return action === 'repricing' ? 1 : 0;
+}
+
+/** Whether a converted quantity need not count the money that the convertible holds. */
+export function countsOtherUnits({ action, families }: BookEvent): boolean {
+  return action === 'conversion' && families.includes('convertible');
+}
+
+/** Whether the event converts one unit of a convertible and names no balance: that is the whole note. */
+export function isWholeNote(event: BookEvent): boolean {
+  return countsOtherUnits(event) && event.quantity?.units === ONE && event.balanceId === undefined;
 }
 
 /** A quantity of shares, or an amount of money for convertibles. */
