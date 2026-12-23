@@ -225,7 +225,8 @@ that has not changed, because it now sees differences that it used to miss:
 
 - **`vestings` are compared.** If your source computes them instead of recording them, pass
   `ignoredFields: ['vestings']`. `DEFAULT_INTERNAL_FIELDS` no longer has the field, so
-  `stripInternalFields` keeps it.
+  `stripInternalFields` keeps it. An edit that another field causes still writes the vestings of the
+  source: put the ones on the ledger into it first if those are the record.
 - **`stock_class_id` is compared** on every type but a stock plan. The way back is
   `ignoredFields: ['stock_class_id']`.
 - **Text and decimals are compared exactly**, in `ocfCompare`, `ocfDeepEqual` and `diffOcfObjects`
@@ -273,6 +274,9 @@ that field where you relied on the error.
   vestings above the quantity, or a number with more than 28 digits before the decimal point.
   Before, the ledger refused the whole batch on submission. Expect the error where you build an
   operation. There is no way back, as the ledger does not store the value.
+- A stakeholder's `contact_info` with neither a phone number nor an email, which the ledger refused
+  too, is now written as absent. A `primary_contact` with neither is still refused, because its name
+  would be lost.
 - A bad number is reported at its own field path, no longer at `numericString`. The all-zero UUID in
   a required reference is reported as a placeholder, no longer as a missing or mistyped value.
 - An object too large to check has the code `OUT_OF_RANGE` and the classification
