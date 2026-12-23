@@ -1,8 +1,8 @@
 /** A lot's state as a record entered late needs it. */
 
-import { accelerationOperations, restateLotAt } from '../../src/register/restate';
+import { accelerationOperations, restateLotAfter, restateLotAt } from '../../src/register/restate';
 import type { OcfStockIssuance, OcfVestingAcceleration } from '../../src/types/native';
-import type { RecordedSplit, StockSecurityState } from '../../src/types/register';
+import type { RecordedSplit, StockSecurityState, UpdateOperation } from '../../src/types/register';
 import { baseBook, stakeholder, stockClass, stockIssuance, stockState, TestBook } from './bookFixtures';
 import { split } from './registerFixtures';
 
@@ -101,6 +101,67 @@ describe('accelerationOperations', () => {
     const ended = new TestBook().record('stockIssuance', stockIssuance());
     expect(accelerationOperations(ended.index(), late)).toHaveLength(1);
   });
+
+  describe('of several at once', () => {
+    const vestings = [
+      { date: '2025-01-01', amount: '100' },
+      { date: '2026-01-01', amount: '100' },
+    ];
+    /** A lot of 200 shares, 50 of the first tranche accelerated to June 2025. */
+    const accelerated = (): TestBook =>
+      vestingBook(
+        {
+          quantity: '200',
+          vesting: {
+            kind: 'tranches',
+            tranches: [
+              { date: '2025-01-01', amount: '100' },
+              { date: '2025-06-01', amount: '50' },
+              { date: '2026-01-01', amount: '50' },
+            ],
+          },
+        },
+        [],
+        { quantity: '200', vestings }
+      ).record('vestingAcceleration', acceleration('AC-9', '2025-06-01', '50'));
+    const tranchesAfter = (operations: UpdateOperation[]): unknown => {
+      const last = operations[operations.length - 1];
+      return last?.kind === 'setState' && last.state.vesting.kind === 'tranches' ? last.state.vesting.tranches : null;
+    };
+
+    it('writes them in date order, and states each lot once, with all of them', () => {
+      const [later, earlier] = [acceleration('AC-1', '2025-08-01', '20'), acceleration('AC-2', '2024-07-01', '120')];
+      const operations = accelerationOperations(accelerated().index(), [later, earlier]);
+      expect(operations.map(({ kind }) => kind)).toEqual(['record', 'record', 'setState']);
+      expect(operations.slice(0, 2)).toMatchObject([{ data: { id: 'AC-2' } }, { data: { id: 'AC-1' } }]);
+      expect(tranchesAfter(operations)).toEqual([
+        { date: '2024-07-01', amount: '120' },
+        { date: '2025-06-01', amount: '50' },
+        { date: '2025-08-01', amount: '20' },
+        { date: '2026-01-01', amount: '10' },
+      ]);
+    });
+
+    it('states the lot when each one alone would do and both together do not', () => {
+      const both = [acceleration('AC-1', '2024-06-01', '70'), acceleration('AC-2', '2024-07-01', '60')];
+      for (const one of both) expect(accelerationOperations(accelerated().index(), one)).toHaveLength(1);
+      expect(tranchesAfter(accelerationOperations(accelerated().index(), both))).toEqual([
+        { date: '2024-06-01', amount: '70' },
+        { date: '2024-07-01', amount: '60' },
+        { date: '2025-06-01', amount: '50' },
+        { date: '2026-01-01', amount: '20' },
+      ]);
+    });
+
+    it('needs no state for those that come after all others', () => {
+      const both = [acceleration('AC-2', '2025-09-01', '10'), acceleration('AC-1', '2025-08-01', '20')];
+      expect(accelerationOperations(accelerated().index(), both)).toMatchObject([
+        { data: { id: 'AC-1' } },
+        { data: { id: 'AC-2' } },
+      ]);
+      expect(accelerationOperations(accelerated().index(), [])).toEqual([]);
+    });
+  });
 });
 
 describe('restateLotAt', () => {
@@ -171,5 +232,96 @@ describe('restateLotAt', () => {
       vesting: { kind: 'on_terms', vesting_terms_id: 'VT' },
       snapshot,
     });
+  });
+
+  it('refuses a snapshot that is dated after the date, as the ledger does', () => {
+    const book = (): TestBook =>
+      vestingBook({
+        last_event_date: '2024-04-20',
+        vesting: { kind: 'on_terms', vesting_terms_id: 'VT' },
+        snapshot: { as_of: '2024-04-20', vested: '40' },
+      });
+    expect(() => restateLotAt(book().index(), 'S-A1', '2024-04-10')).toThrow(/as of 2024-04-20.*needs no restatement/);
+    const dated = (as_of: string) => ({ snapshot: { as_of, vested: '30' } });
+    expect(() => restateLotAt(book().index(), 'S-A1', '2024-04-10', dated('2024-04-11'))).toThrow('as of 2024-04-11');
+    expect(restateLotAt(book().index(), 'S-A1', '2024-04-10', dated('2024-04-10'))).toMatchObject(dated('2024-04-10'));
+    expect(restateLotAt(book().index(), 'S-A1', '2024-04-10', { snapshot: null }).snapshot).toBeNull();
+    expect(restateLotAt(book().index(), 'S-A1', '2024-04-20')).toMatchObject({ snapshot: { as_of: '2024-04-20' } });
+  });
+});
+
+describe('restateLotAfter', () => {
+  const vestings = [
+    { date: '2030-01-01', amount: '100' },
+    { date: '2031-01-01', amount: '100' },
+  ];
+  const issuance = stockIssuance({ quantity: '200', vestings });
+  /** A lot of 200 shares with 150 accelerated. */
+  const accelerated = (state: Partial<StockSecurityState> = {}): TestBook =>
+    vestingBook(
+      {
+        quantity: '200',
+        vesting: {
+          kind: 'tranches',
+          tranches: [
+            { date: '2024-06-01', amount: '150' },
+            { date: '2031-01-01', amount: '50' },
+          ],
+        },
+        ...state,
+      },
+      [],
+      { quantity: '200', vestings }
+    ).record('vestingAcceleration', acceleration('AC', '2024-06-01', '150'));
+  const after = (operations: UpdateOperation[], book = accelerated()) =>
+    restateLotAfter(book.index(), 'S-A1', operations);
+
+  it('replays the vesting from the records as the update leaves them', () => {
+    const edit: UpdateOperation = {
+      kind: 'edit',
+      type: 'vestingAcceleration',
+      data: acceleration('AC', '2024-06-01', '15'),
+    };
+    expect(after([edit]).vesting).toEqual({
+      kind: 'tranches',
+      tranches: [
+        { date: '2024-06-01', amount: '15' },
+        { date: '2030-01-01', amount: '85' },
+        { date: '2031-01-01', amount: '100' },
+      ],
+    });
+    const gone: UpdateOperation = { kind: 'delete', type: 'vestingAcceleration', objectId: 'AC' };
+    expect(after([gone])).toMatchObject({ quantity: '200', vesting: { kind: 'tranches', tranches: vestings } });
+    expect(after([gone])).not.toHaveProperty('seq');
+  });
+
+  it('takes over what an edit of the issuance changes', () => {
+    const next = {
+      ...issuance,
+      date: '2024-02-01',
+      quantity: '300',
+      stakeholder_id: 'SH-B',
+      vestings: [{ date: '2035-01-01', amount: '300' }],
+    };
+    const edit: UpdateOperation = { kind: 'edit', type: 'stockIssuance', data: next };
+    expect(after([edit])).toMatchObject({
+      issue_date: '2024-02-01',
+      last_event_date: '2024-02-01',
+      quantity: '300',
+      stakeholder_id: 'SH-B',
+      vesting: {
+        kind: 'tranches',
+        tranches: [
+          { date: '2024-06-01', amount: '150' },
+          { date: '2035-01-01', amount: '150' },
+        ],
+      },
+    });
+    const { vestings: _, ...vested } = issuance;
+    expect(after([{ kind: 'edit', type: 'stockIssuance', data: vested }]).vesting).toEqual({ kind: 'none' });
+  });
+
+  it('refuses a lot that the update leaves without a state', () => {
+    expect(() => after([{ kind: 'endState', securityId: 'S-A1' }])).toThrow('not outstanding');
   });
 });

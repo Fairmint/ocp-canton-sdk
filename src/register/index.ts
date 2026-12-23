@@ -36,7 +36,7 @@ export * from './plan';
 export * from './reader';
 export * from './registerIndex';
 export { estimateRequestSize } from './requestSize';
-export { accelerationOperations, restateLotAt, type RestateLotOptions } from './restate';
+export { accelerationOperations, restateLotAfter, restateLotAt, type RestateLotOptions } from './restate';
 export * from './settlement';
 export * from './splits';
 export { describeUnsettled, findUnsettled, type UnsettledItem } from './unsettled';

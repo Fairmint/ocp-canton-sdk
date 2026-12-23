@@ -159,6 +159,7 @@ describe('package root exports', () => {
       'resolvePlaceHoldsInputs',
       'resolveSettleInputs',
       'resolveUpdateInputs',
+      'restateLotAfter',
       'restateLotAt',
       'reviewUpdate',
       'roleNamespace',

@@ -8,7 +8,10 @@
  * - A lot that two reissuances share, with the one that wrote it deleted, and settled for a split after that
  * - A transfer entered late, dated before a split its lot has taken
  * - An acceleration entered late, before a split and another acceleration
+ * - An acceleration and a vesting schedule corrected, with the lot they are on
  * - A split recorded late, settled as `planSettlement` plans it
+ * - Corrections that need the epochs of other classes: a converted lot's issuance deleted, a consolidated one moved
+ * - A conversion corrected after the issuance of its result went, and a source recreated after a hold
  *
  * Run with:
  *
@@ -17,7 +20,7 @@
  * ```
  */
 
-import { accelerationOperations, restateLotAt } from '../../../src/register/restate';
+import { accelerationOperations, restateLotAfter, restateLotAt } from '../../../src/register/restate';
 import { planSettlement } from '../../../src/register/settlement';
 import { findUpdateWarnings } from '../../../src/register/warnings';
 import type { OcfStockClassSplit, OcfStockReissuance } from '../../../src/types/native';
@@ -25,11 +28,15 @@ import type { UpdateOperation } from '../../../src/types/register';
 import { createIntegrationTestSuite } from '../setup';
 import {
   applyOperations,
+  cancelHolds,
+  createTestStockClassData,
+  createTestStockConversionData,
   createTestStockIssuanceData,
   createTestStockTransferData,
   createTestVestingAccelerationData,
   generateDateString,
   generateTestId,
+  placeHolds,
   readTestBook,
   recordSplit,
   setupStockSecurity,
@@ -172,6 +179,148 @@ createIntegrationTestSuite('Corrections of stock events', (getContext) => {
     expect(index.currentQuantity(first.securityId, LATE)).toBe('300');
   });
 
+  test('keeps a shared lot that a reissuance of the same update results in too', async () => {
+    const book = await setupTestBook(getContext());
+    const first = await setupLot(book);
+    const second = lotOf(first, '200', ISSUED);
+    const shared = lotOf(first, '100', LATE);
+    const reissuance = (source: string): OcfStockReissuance => ({
+      object_type: 'TX_STOCK_REISSUANCE',
+      id: generateTestId('reissuance'),
+      date: LATE,
+      security_id: source,
+      resulting_security_ids: [shared.security_id],
+    });
+    const [writer, other] = [reissuance(first.securityId), reissuance(second.security_id)];
+    await applyOperations(book, [
+      { kind: 'record', type: 'stockIssuance', data: second },
+      { kind: 'stockReissuance', reissuance: writer, resulting: [shared] },
+    ]);
+    const kept: UpdateOperation = { kind: 'edit', type: 'stockIssuance', data: { ...shared, quantity: '200' } };
+    const operations: UpdateOperation[] = [
+      { kind: 'stockReissuance', reissuance: other, resulting: [] },
+      { kind: 'delete', type: 'stockReissuance', objectId: writer.id },
+      recreated(first.issuance, 1),
+      kept,
+    ];
+    operations.push({ kind: 'setState', state: restateLotAfter(book.index, shared.security_id, operations) });
+    expect(findUpdateWarnings(book.index, operations)).toEqual([]);
+    await applyOperations(book, operations);
+
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.stateOf(shared.security_id)?.state.quantity).toBe('200');
+    expect(index.stateOf(first.securityId)?.state.quantity).toBe('100');
+    expect(index.stateOf(second.security_id)).toBeNull();
+  });
+
+  test('corrects issuances around events that cross classes', async () => {
+    const book = await setupTestBook(getContext());
+    const lot = await setupLot(book);
+    const [target, other] = [createTestStockClassData(), createTestStockClassData()];
+    const inClass = (stockClassId: string, quantity: string, date: string) => ({
+      ...lotOf(lot, quantity, date),
+      stock_class_id: stockClassId,
+    });
+    const [source, second] = [inClass(target.id, '100', ISSUED), inClass(target.id, '100', ISSUED)];
+    const [result, merged] = [inClass(target.id, '100', EARLY), inClass(target.id, '200', EARLY)];
+    const conversion = createTestStockConversionData({
+      security_id: lot.securityId,
+      quantity_converted: '100',
+      date: EARLY,
+      resulting_security_ids: [result.security_id],
+    });
+    await applyOperations(book, [
+      { kind: 'record', type: 'stockClass', data: target },
+      { kind: 'record', type: 'stockClass', data: other },
+      { kind: 'record', type: 'stockIssuance', data: source },
+      { kind: 'record', type: 'stockIssuance', data: second },
+    ]);
+    await applyOperations(book, [
+      { kind: 'stockConversion', conversion, resulting: [result], balance: null },
+      {
+        kind: 'stockConsolidation',
+        consolidation: {
+          object_type: 'TX_STOCK_CONSOLIDATION',
+          id: generateTestId('consolidation'),
+          date: EARLY,
+          security_ids: [source.security_id, second.security_id],
+          resulting_security_id: merged.security_id,
+        },
+        resultingIssuance: merged,
+      },
+    ]);
+
+    // The conversion stays, and its source's class must not be frozen
+    await applyOperations(book, [
+      { kind: 'endState', securityId: result.security_id },
+      { kind: 'delete', type: 'stockIssuance', objectId: result.id },
+    ]);
+    // As must the class of what the consolidation made
+    await applyOperations(book, [
+      { kind: 'edit', type: 'stockIssuance', data: { ...source, stock_class_id: other.id } },
+    ]);
+    // The conversion corrected after the issuance of its result went
+    await applyOperations(book, [
+      { kind: 'delete', type: 'stockConversion', objectId: conversion.id },
+      recreated(lot.issuance, 1),
+    ]);
+
+    const index = await readTestBook(book);
+    expect(index.record('stockIssuance', result.id)).toBeNull();
+    expect(index.record('stockIssuance', source.id)?.data).toMatchObject({ stock_class_id: other.id });
+    expect(index.stateOf(lot.securityId)?.state).toMatchObject({ quantity: '100', stock_class_id: lot.stockClassId });
+  });
+
+  test('recreates a lot that was once on hold, as of its last hold event', async () => {
+    const book = await setupTestBook(getContext());
+    const lot = await setupLot(book);
+    // A hold is dated on the day it is written
+    const today = generateDateString(0);
+    const [hold] = await placeHolds(book, {
+      holdType: 'STOP_TRANSFER',
+      reference: generateTestId('hold'),
+      date: today,
+      reasonText: 'Lost certificate',
+      lots: [{ security_id: lot.securityId, quantity: null, origin_issuance: lot.stockIssuanceContractId }],
+    });
+    if (hold === undefined) throw new Error('no hold');
+    await cancelHolds(book, {
+      date: today,
+      holds: [{ security_id: lot.securityId, hold_id: hold.hold_id, reason_text: 'Found' }],
+    });
+    const ended = (await readTestBook(book)).stateOf(lot.securityId)?.state;
+    if (ended === undefined) throw new Error('no state');
+    expect(ended).toMatchObject({ holds: [], hold_events_through: today });
+    const result = lotOf(lot, '100', today);
+    const transfer = createTestStockTransferData({
+      security_id: lot.securityId,
+      date: today,
+      quantity: '100',
+      resulting_security_ids: [result.security_id],
+    });
+    await applyOperations(book, [{ kind: 'stockTransfer', transfer, resulting: [result], balance: null }]);
+    // One that was on hold is recreated with the `seq` after its last, and with the date of its hold events
+    const { state } = recreated(lot.issuance, ended.seq + 1) as Extract<UpdateOperation, { kind: 'setState' }>;
+    const undo = (hold_events_through: string | null): UpdateOperation[] => [
+      { kind: 'delete', type: 'stockTransfer', objectId: transfer.id },
+      { kind: 'setState', state: { ...state, last_event_date: today, hold_events_through, derived_ids: true } },
+      { kind: 'endState', securityId: result.security_id },
+      { kind: 'delete', type: 'stockIssuance', objectId: result.id },
+    ];
+    await expect(applyOperations(book, undo(null))).rejects.toThrow('hold_events_through');
+    await applyOperations(book, undo(today));
+
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.stateOf(lot.securityId)?.state).toMatchObject({
+      quantity: '100',
+      holds: [],
+      hold_events_through: today,
+      derived_ids: true,
+    });
+  });
+
   test('writes a transfer entered late, dated before a split its lot has taken', async () => {
     const book = await setupTestBook(getContext());
     const lot = await setupLot(book);
@@ -242,6 +391,61 @@ createIntegrationTestSuite('Corrections of stock events', (getContext) => {
         ],
       },
     });
+  });
+
+  test('states a lot again after a corrected acceleration and schedule', async () => {
+    const book = await setupTestBook(getContext());
+    const [first, last] = [generateDateString(300), generateDateString(600)];
+    const lot = await setupLot(book, {
+      issuanceOverrides: {
+        vestings: [
+          { date: first, amount: '50' },
+          { date: last, amount: '50' },
+        ],
+      },
+    });
+    const wrong = createTestVestingAccelerationData({ security_id: lot.securityId, date: EARLY, quantity: '60' });
+    await applyOperations(book, accelerationOperations(book.index, wrong));
+
+    const correct = async (operation: UpdateOperation) => {
+      expect(findUpdateWarnings(book.index, [operation]).map(({ kind }) => kind)).toEqual(['vesting_differs']);
+      const state = restateLotAfter(book.index, lot.securityId, [operation]);
+      const corrected: UpdateOperation[] = [operation, { kind: 'setState', state }];
+      expect(findUpdateWarnings(book.index, corrected)).toEqual([]);
+      await applyOperations(book, corrected);
+      return book.index.stateOf(lot.securityId)?.state.vesting;
+    };
+    expect(await correct({ kind: 'edit', type: 'vestingAcceleration', data: { ...wrong, quantity: '6' } })).toEqual({
+      kind: 'tranches',
+      tranches: [
+        { date: EARLY, amount: '6' },
+        { date: first, amount: '44' },
+        { date: last, amount: '50' },
+      ],
+    });
+    const vestings = [{ date: last, amount: '100' }];
+    expect(await correct({ kind: 'edit', type: 'stockIssuance', data: { ...lot.issuance, vestings } })).toEqual({
+      kind: 'tranches',
+      tranches: [
+        { date: EARLY, amount: '6' },
+        { date: last, amount: '94' },
+      ],
+    });
+    expect(await correct({ kind: 'delete', type: 'vestingAcceleration', objectId: wrong.id })).toEqual({
+      kind: 'tranches',
+      tranches: vestings,
+    });
+    expect((await readTestBook(book)).flags()).toEqual([]);
+  });
+
+  test('sets a lot back before its snapshot only without it', async () => {
+    const book = await setupTestBook(getContext());
+    const lot = await setupLot(book, { withVestingTerms: true });
+    await applyOperations(book, [{ kind: 'vestingSnapshot', securityId: lot.securityId, asOf: LATE, vested: '40' }]);
+    expect(() => restateLotAt(book.index, lot.securityId, EARLY)).toThrow(`as of ${LATE}`);
+    const state = restateLotAt(book.index, lot.securityId, EARLY, { snapshot: null });
+    await applyOperations(book, [{ kind: 'setState', state }]);
+    expect(book.index.stateOf(lot.securityId)?.state).toMatchObject({ last_event_date: EARLY, snapshot: null });
   });
 
   test('records a split late, settled as planned from the book', async () => {

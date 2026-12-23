@@ -148,8 +148,8 @@ with `checks: false`.
 `register.planSettlement(index, split, { scaled })` works out those operations, except the prices of
 valuations. Name in `scaled` the issuances whose figures are in the units from before the split. It
 also lists every problem that would stop the settlement, or leave a wrong quantity, which is step 2
-of the procedure in the contracts' README. Look at them before you record the split: once anything
-is settled, it can no longer be withdrawn.
+of the procedure in the contracts' README. An ID in `scaled` that scales nothing is one too. Look at
+them before you record the split: once anything is settled, it can no longer be withdrawn.
 
 ```ts
 import { register as rules } from '@open-captable-protocol/canton';
@@ -188,21 +188,28 @@ hold together is refused before it is submitted (`register.findCorrectionProblem
   update.
 - **A lot that several conversions or reissuances share** stays when one of them is deleted. Correct
   its quantity in the same update.
+- **An acceleration or a vesting schedule** that is corrected does not change its lot by itself, and
+  the ledger does not compare the two. End the update with a `setState` of
+  `register.restateLotAfter(index, securityId, operations)`, the lot as its records give it after
+  the operations before.
 - **An event entered late**, dated before a split its lot has taken, follows a `setState` with
-  `register.restateLotAt(index, securityId, date)` in the same update.
+  `register.restateLotAt(index, securityId, date)` in the same update. A lot whose snapshot is as of
+  a later date needs one as of that date or before it, or `null`, in the options.
 - **An acceleration** is written with the operations of
   `register.accelerationOperations(index, acceleration)`. The ledger applies accelerations as they
-  are written; when one comes late, these also correct the tranches to what date order gives.
+  are written; when one comes late, these also correct the tranches to what date order gives. Give
+  all the accelerations of an update in one call.
 
 After a correction, compare the shares outstanding with the corrected records:
 `register.compareClassTotals(index, ocfObjects)`.
 
 **Warnings.** What the ledger accepts and OCF allows, but is worth another look, goes to the
-`logger` of the writer and stops nothing: a class total that a correction changes, an issuance moved
-across a split with the quantity it had, a late acceleration, a split recorded after one of its day
-that comes later by ID, an update above the request size (`maxRequestSize`), and the warnings of
-`validateOcfBook` about what is written. `register.findUpdateWarnings(index, operations)` returns
-the register's own.
+`logger` of the writer and stops nothing: a class total that a correction changes, a lot shared
+across classes that keeps the part of a deleted conversion, an issuance moved across a split with
+the quantity it had, a late acceleration, a lot whose vesting is not what its corrected records
+give, a split recorded after one of its day that comes later by ID, an update above the request size
+(`maxRequestSize`), and the warnings of `validateOcfBook` about what is written.
+`register.findUpdateWarnings(index, operations)` returns the register's own.
 
 `ocp.OpenCapTable.capTable` builds single commands and reads their results, for callers that submit
 on their own.
