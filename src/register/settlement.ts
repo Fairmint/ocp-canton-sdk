@@ -30,6 +30,7 @@ import { Claims } from './claims';
 import { maxDate, requireDate, todayUtc } from './dates';
 import { deriveId, isDerivedForm, objectClaimId } from './ids';
 import { isNamedOnly } from './inputs';
+import { DEFAULT_MAX_REQUEST_SIZE } from './limits';
 import { floorMulDivAt, fromUnits, sameWholeRatio, toUnits, wholeRatio } from './numeric';
 import {
   consumedSecurities,
@@ -39,6 +40,7 @@ import {
   resultingSecurities,
 } from './references';
 import type { RegisterIndex } from './registerIndex';
+import { estimateRequestSize } from './requestSize';
 import { scaleBalanceTranches, scaleQuantityAcross, splitsOnOrBefore } from './splits';
 import { outputOffsets, splitOffset } from './splitUnits';
 import { requireReadable } from './unsettled';
@@ -67,6 +69,7 @@ export interface SettlementProblem {
    * - `hold_drawn_after`: a hold placed before the split was drawn after it
    * - `hold_would_void`: a hold placed before a future split is open on a lot dated after it
    * - `state_not_current`: a lot misses another split than this one
+   * - `event_too_wide`: an event names so many lots that settling it is likely above the synchronizer's request size
    */
   kind:
     | 'share_numbers'
@@ -84,7 +87,8 @@ export interface SettlementProblem {
     | 'unbalanced_event'
     | 'hold_drawn_after'
     | 'hold_would_void'
-    | 'state_not_current';
+    | 'state_not_current'
+    | 'event_too_wide';
   /** The type of the record it is about; `null` for a lot */
   objectType: OcfReadableObjectType | null;
   /** The object ID of the record; for a lot, its security ID */
@@ -102,6 +106,8 @@ export interface SettlementOptions {
   scaled?: Iterable<string>;
   /** Today's date, against which a split is in the future (default: the current UTC date) */
   today?: string;
+  /** The synchronizer's `maxRequestSize` (default `DEFAULT_MAX_REQUEST_SIZE`) */
+  maxRequestSize?: number;
 }
 
 /** The settlement of a split's window. */
@@ -128,6 +134,32 @@ const EVENT_TYPES = [
 
 /** How far a derived issuance ID's `seq` is looked for. Every event on a lot raises it by one. */
 const MAX_SEQ_SEARCHED = 10_000;
+
+/** The issuances an event names from which on its size is worth an estimate: some 100 KB, which any limit allows. */
+const WIDE_EVENT = 50;
+
+/** Nothing divides an event over updates, so its settlement has to fit into one. */
+function findWideEvents(
+  index: RegisterIndex,
+  operations: readonly SettlementOperation[],
+  maxRequestSize: number
+): SettlementProblem[] {
+  return operations.flatMap((operation): SettlementProblem[] => {
+    if (operation.kind !== 'splitUnitsEvent') return [];
+    if (operation.originIssuanceIds.length + operation.outputIssuanceIds.length < WIDE_EVENT) return [];
+    const size = estimateRequestSize(index, [operation]);
+    if (size <= maxRequestSize) return [];
+    const { objectType, objectId } = operation.event;
+    return [
+      {
+        kind: 'event_too_wide',
+        objectType: objectType as OcfReadableObjectType,
+        id: objectId,
+        message: `Settling ${objectType} ${objectId} takes an estimated ${size} bytes in one update, above the request size of ${maxRequestSize}`,
+      },
+    ];
+  });
+}
 
 interface StockEvent {
   record: RegisterRecord;
@@ -753,5 +785,7 @@ export function planSettlement(
   }
   if (window?.converted === true) throw refuse(`Something is settled for split ${id} already`);
   requireReadable(index);
-  return new SettlementPlanner(index, split, new Set(options.scaled ?? []), options.today ?? todayUtc()).plan();
+  const plan = new SettlementPlanner(index, split, new Set(options.scaled ?? []), options.today ?? todayUtc()).plan();
+  const wide = findWideEvents(index, plan.operations, options.maxRequestSize ?? DEFAULT_MAX_REQUEST_SIZE);
+  return { operations: plan.operations, problems: [...plan.problems, ...wide] };
 }

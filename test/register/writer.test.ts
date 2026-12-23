@@ -85,6 +85,22 @@ describe('RegisterWriter', () => {
     expect(ledger.submitted).toHaveLength(1);
   });
 
+  it('logs what to look at again in an update, and writes it', async () => {
+    const ledger = new FakeLedger().next({ outcome: 'commit', effects: updateEffects('SH-C') });
+    const warn = jest.fn();
+    const logger = { debug: jest.fn(), info: jest.fn(), warn, error: jest.fn() };
+    const writer = writerOf(ledger, { logger, maxRequestSize: 1_000 });
+
+    await writer.update([NEW_HOLDER]);
+
+    expect(ledger.submitted).toHaveLength(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('above the request size of 1000'),
+      expect.objectContaining({ kind: 'request_size', operationIndex: null, capTableId: CONTEXT.cap_table_id })
+    );
+  });
+
   it('runs the writes of one book one after another', async () => {
     const gate = deferred();
     const ledger = new FakeLedger().next(

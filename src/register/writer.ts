@@ -30,6 +30,7 @@ import { catchUp, findCompletion, readLedgerEnd, readTransactionById, type Comma
 import { InProcessLockProvider, type LockLease, type WriterLockProvider } from './locks';
 import { registerEventFormat } from './reader';
 import type { RegisterIndex } from './registerIndex';
+import { findUpdateWarnings } from './warnings';
 
 const DEFAULT_OUTCOME_TIMEOUT_MS = 120_000;
 const DEFAULT_POLL_MS = 1_000;
@@ -63,6 +64,8 @@ export interface RegisterWriterOptions extends OcpObservabilityOptions {
   capTableTemplateId?: string;
   /** Updates or completions read per request (default 100) */
   pageSize?: number;
+  /** The synchronizer's `maxRequestSize`, above which the writer warns of an update (default 10 MiB) */
+  maxRequestSize?: number;
 }
 
 /** Options of an update. */
@@ -249,7 +252,8 @@ export class RegisterWriter {
   }
 
   /**
-   * Write one `CapTable_Update`: every operation or none.
+   * Write one `CapTable_Update`: every operation or none. What to look at again in it (`findUpdateWarnings` and the
+   * validator's warnings about what it writes) goes to the `logger`, and does not stop it.
    *
    * @throws OcpBookUpdateError when the update makes the book wrong; nothing is submitted
    * @throws OcpValidationError when the update cannot be built from the book
@@ -362,14 +366,31 @@ export class RegisterWriter {
   ): WriterSubmission<BookWriteResult> {
     return {
       build: (index) => {
-        if (options.checks !== false) checkUpdate(index, operations, options.checks);
-        return buildUpdateCommand(
+        const found = options.checks === false ? [] : checkUpdate(index, operations, options.checks);
+        const command = buildUpdateCommand(
           { ...this.anchorRef(), index, ...(options.batchId !== undefined ? { batchId: options.batchId } : {}) },
           operations
         );
+        for (const { rule, subject, message } of found) {
+          this.warn(`The book after the update: ${message}`, { rule, subject });
+        }
+        this.warnOf(index, operations);
+        return command;
       },
       decode: (response) => readUpdateResult(response),
     };
+  }
+
+  /** Log what to look at again in an update that is about to be submitted. It never stops the write. */
+  private warnOf(index: RegisterIndex, operations: readonly UpdateOperation[]): void {
+    if (this.options.logger === undefined) return;
+    const { maxRequestSize } = this.options;
+    try {
+      const warnings = findUpdateWarnings(index, operations, maxRequestSize !== undefined ? { maxRequestSize } : {});
+      for (const { kind, operationIndex, message } of warnings) this.warn(message, { kind, operationIndex });
+    } catch (error) {
+      this.warn('Looking for warnings about a register update failed', { errorMessage: messageOf(error) });
+    }
   }
 
   private anchorRef(): { capTableContractId: string; capTableTemplateId?: string; transferAgent: string } {

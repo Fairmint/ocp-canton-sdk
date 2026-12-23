@@ -82,6 +82,58 @@ function applyOperation(records: Map<string, unknown>, operation: UpdateOperatio
   }
 }
 
+/** What the validator says of an update. */
+export interface UpdateReview {
+  /** The errors the book has after the update and not before it */
+  errors: OcfBookViolation[];
+  /** The warnings of the book after the update that name a record or a security the update writes on */
+  warnings: OcfBookViolation[];
+}
+
+/** The object and security IDs that the records an update writes have. */
+function writtenIds(operations: readonly UpdateOperation[]): { records: Set<string>; securities: Set<string> } {
+  const records = new Set<string>();
+  const securities = new Set<string>();
+  for (const operation of operations) {
+    const written = operation.kind === 'edit' ? [operation.data] : createdRecords(operation).map(({ data }) => data);
+    for (const record of written) {
+      const { id, security_id: securityId } = record as { id: string; security_id?: string };
+      records.add(id);
+      if (securityId !== undefined) securities.add(securityId);
+    }
+  }
+  return { records, securities };
+}
+
+/**
+ * The errors an update would add to its book, and the warnings about what it writes, in the order `validateOcfBook`
+ * reports them.
+ *
+ * @throws OcpValidationError when the index holds no payloads, or the update settles a split's units
+ */
+export function reviewUpdate(
+  index: RegisterIndex,
+  operations: readonly UpdateOperation[],
+  options: CheckUpdateOptions = {}
+): UpdateReview {
+  const findingsOf = (records: ReadonlyMap<string, unknown>): OcfBookViolation[] =>
+    validateOcfBook([...records.values()], options).violations.filter(({ acknowledged }) => acknowledged === undefined);
+  const records = bookRecords(index);
+  const before = new Map(records);
+  operations.forEach((operation, place) => applyOperation(records, operation, place));
+  const after = findingsOf(records);
+  const written = writtenIds(operations);
+  const warnings = after.filter(
+    ({ severity, recordIds, securityIds }) =>
+      severity === 'warning' &&
+      (recordIds.some((id) => written.records.has(id)) || securityIds.some((id) => written.securities.has(id)))
+  );
+  const errors = after.filter(({ severity }) => severity === 'error');
+  if (errors.length === 0) return { errors, warnings };
+  const known = new Set(findingsOf(before).map(({ rule, subject }) => JSON.stringify([rule, subject])));
+  return { errors: errors.filter(({ rule, subject }) => !known.has(JSON.stringify([rule, subject]))), warnings };
+}
+
 /**
  * The errors an update would add to its book, in the order `validateOcfBook` reports them. An error the book already
  * has, by rule and subject, is not among them; nor is a warning.
@@ -93,21 +145,11 @@ export function findUpdateViolations(
   operations: readonly UpdateOperation[],
   options: CheckUpdateOptions = {}
 ): OcfBookViolation[] {
-  const errorsOf = (records: ReadonlyMap<string, unknown>): OcfBookViolation[] =>
-    validateOcfBook([...records.values()], options).violations.filter(
-      ({ severity, acknowledged }) => severity === 'error' && acknowledged === undefined
-    );
-  const records = bookRecords(index);
-  const before = new Map(records);
-  operations.forEach((operation, place) => applyOperation(records, operation, place));
-  const after = errorsOf(records);
-  if (after.length === 0) return [];
-  const known = new Set(errorsOf(before).map(({ rule, subject }) => JSON.stringify([rule, subject])));
-  return after.filter(({ rule, subject }) => !known.has(JSON.stringify([rule, subject])));
+  return reviewUpdate(index, operations, options).errors;
 }
 
 /**
- * Refuse an update that makes its book wrong.
+ * Refuse an update that makes its book wrong. Returns the warnings about what it writes, which refuse nothing.
  *
  * @throws OcpBookUpdateError with every error the update adds; otherwise as {@link findUpdateViolations}
  */
@@ -115,7 +157,8 @@ export function checkUpdate(
   index: RegisterIndex,
   operations: readonly UpdateOperation[],
   options: CheckUpdateOptions = {}
-): void {
-  const violations = findUpdateViolations(index, operations, options);
-  if (violations.length > 0) throw new OcpBookUpdateError(violations);
+): OcfBookViolation[] {
+  const { errors, warnings } = reviewUpdate(index, operations, options);
+  if (errors.length > 0) throw new OcpBookUpdateError(errors);
+  return warnings;
 }

@@ -423,6 +423,21 @@ describe('planSettlement', () => {
       expect(problems(held(), undefined, { today: SPLIT_DATE })).toEqual([]);
     });
 
+    it('an event too wide for one update', () => {
+      const sources = Array.from({ length: 60 }, (_, place) => `W${place}`);
+      const ids = sources.map((source) => `S-${source}`) as [string, ...string[]];
+      const book = (): TestBook => {
+        const wide = emptyBook()
+          .record('stockConsolidation', consolidation(ids, AFTER))
+          .record('stockIssuance', lot('C', AFTER, { quantity: '6000' }))
+          .state(live('C', AFTER, { quantity: '6000' }));
+        for (const source of sources) wide.record('stockIssuance', lot(source, BEFORE));
+        return wide;
+      };
+      expect(problems(book())).toEqual([]);
+      expect(problems(book(), undefined, { maxRequestSize: 50_000 })).toEqual(['event_too_wide CON']);
+    });
+
     it('a lot that misses another split', () => {
       const book = emptyBook({ splits: [split('EARLY', '2024-04-01', '2', '1')] })
         .record('stockIssuance', lot('A', BEFORE))
