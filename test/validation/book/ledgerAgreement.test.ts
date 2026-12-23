@@ -77,6 +77,11 @@ function inCurrentSpelling(object: OcfRecord): OcfRecord {
     delete result.current_relationship;
   }
   delete result.option_grant_type;
+  // Contact details with only empty lists say as much as none.
+  const contact = result.contact_info;
+  if (isRecord(contact) && Object.values(contact).every((list) => Array.isArray(list) && list.length === 0)) {
+    delete result.contact_info;
+  }
   if (objectType === 'TX_WARRANT_ISSUANCE') {
     if ('quantity' in result) result.quantity_source ??= 'UNSPECIFIED';
     else if (result.quantity_source === 'UNSPECIFIED') delete result.quantity_source;
