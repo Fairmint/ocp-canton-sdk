@@ -842,6 +842,45 @@ describe('computeReplicationDiff', () => {
       expect(diff.total).toBe(0);
     });
 
+    describe('contact details without a phone number or an email', () => {
+      const stakeholder = {
+        object_type: 'STAKEHOLDER',
+        id: 'sh-1',
+        name: { legal_name: 'Alice Doe' },
+        stakeholder_type: 'INDIVIDUAL',
+      };
+      const reachable = { contact_info: { emails: [{ email_type: 'OTHER', email_address: 'alice@example.com' }] } };
+      const nameOnly = { primary_contact: { name: { legal_name: 'Bob Roe' }, emails: [] } };
+
+      const plannedEdits = async (source: object, canton: object): Promise<number> => {
+        const sourceData = { ...stakeholder, ...source };
+        const cantonData = { ...stakeholder, ...canton };
+        await validateOcfObject(sourceData);
+        const cantonState = createEmptyCantonState();
+        cantonState.entities.set('stakeholder', new Set(['sh-1']));
+        const diff = computeReplicationDiff([{ entityType: 'stakeholder', data: sourceData }], cantonState, {
+          cantonOcfData: new Map([['stakeholder', new Map([['sh-1', cantonData]])]]),
+        });
+        return diff.edits.length;
+      };
+
+      it.each([{ emails: [] }, { phone_numbers: [] }, { phone_numbers: [], emails: [] }])(
+        'treats contact_info %j as absent, which is how it is stored',
+        async (contact_info) => {
+          expect(await plannedEdits({ contact_info }, {})).toBe(0);
+          expect(await plannedEdits({ contact_info }, { contact_info: null })).toBe(0);
+          expect(await plannedEdits({}, { contact_info })).toBe(0);
+
+          expect(await plannedEdits({ contact_info }, reachable)).toBe(1);
+          expect(await plannedEdits(reachable, { contact_info })).toBe(1);
+        }
+      );
+
+      it('reports a primary contact that has only a name', async () => {
+        expect(await plannedEdits(nameOnly, {})).toBe(1);
+      });
+    });
+
     it('throws when cantonOcfData is incomplete', () => {
       const sourceItems: SourceReplicationItem[] = [{ entityType: 'stakeholder', data: { id: 'sh-1' } }];
       const cantonState = createEmptyCantonState();
