@@ -132,6 +132,10 @@ export const OCF_BOOK_RULES = {
 
   // Successors
   successor_is_source: error('prose', 'An event names its own source as its balance or result.'),
+  result_is_source: warning(
+    'prose',
+    'A conversion or reissuance names its own source among its results. The source ends all the same, and nothing is created for that name.'
+  ),
   balance_also_result: error('prose', 'One event names the same security as its balance and as a result.'),
   successor_claimed_twice: error(
     'prose',
@@ -139,7 +143,7 @@ export const OCF_BOOK_RULES = {
   ),
   successor_shared: warning(
     'prose',
-    'Several conversions, exercises, releases or transfers together result in one security. Nothing is said when its holder held all sources and their quantities add up to it.'
+    'Several conversions, exercises, releases, reissuances or transfers together result in one security. Nothing is said when its holder held all sources and their quantities add up to it.'
   ),
   successor_cycle: error('prose', 'Securities are each created from the other.'),
   unlinked_successor: warning(

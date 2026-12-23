@@ -181,6 +181,57 @@ describe('resolveUpdateInputs: corrections', () => {
     }
   });
 
+  it('gives the mark of another event that results in a shared lot, when the event that wrote it is deleted', () => {
+    const reissuance = (id: string, source: string) => ({
+      object_type: 'TX_STOCK_REISSUANCE' as const,
+      id,
+      date: '2024-03-01',
+      security_id: source,
+      resulting_security_ids: ['S-SHARED'],
+    });
+    const mark = (id: string) => encodeFields(['TX_STOCK_REISSUANCE', id, 'S-SHARED']);
+    const shared = () =>
+      baseBook()
+        .record('stockIssuance', stockIssuance({ id: 'ISS-A2', security_id: 'S-A2' }))
+        .record('stockIssuance', stockIssuance({ id: 'ISS-A3', security_id: 'S-A3' }))
+        .record('stockIssuance', stockIssuance({ id: 'ISS-SHARED', security_id: 'S-SHARED' }))
+        .record('stockReissuance', reissuance('RE-1', 'S-A1'))
+        .record('stockReissuance', reissuance('RE-2', 'S-A2'))
+        .record('stockReissuance', reissuance('RE-3', 'S-A3'))
+        .claim('written_output', 'S-SHARED')
+        .claim('unwritten_output', mark('RE-2'))
+        .claim('unwritten_output', mark('RE-3'))
+        .index();
+    const deletion = (id: string) => ({ kind: 'delete' as const, type: 'stockReissuance' as const, objectId: id });
+
+    const { inputs } = resolveUpdateInputs(shared(), [deletion('RE-1')]);
+    expect(recordIds(inputs.records)).toEqual(['cid-ISS-A1', 'cid-ISS-SHARED', 'cid-RE-1', 'cid-RE-2']);
+    expect(inputs.shards).toContain(initialShardOf('unwritten_output', mark('RE-2')));
+    // One that goes too shows nothing
+    const both = resolveUpdateInputs(shared(), [deletion('RE-1'), deletion('RE-2')]);
+    expect(recordIds(both.inputs.records)).toContain('cid-RE-3');
+    // The events that only name the lot say nothing about its own deletion
+    const lot = resolveUpdateInputs(shared(), [{ kind: 'delete', type: 'stockIssuance', objectId: 'ISS-SHARED' }]);
+    expect(recordIds(lot.inputs.records)).toEqual(['cid-ISS-A1', 'cid-ISS-SHARED', 'cid-RE-1']);
+    expect(lot.inputs.shards).toContain(initialShardOf('retired_output', 'S-SHARED'));
+  });
+
+  it('gives a wide event’s outputs once, however many of them the update corrects', () => {
+    const outputs = Array.from({ length: 3_000 }, (_, place) => `S-B${place}`);
+    const book = baseBook().record('stockTransfer', stockTransfer({ resulting_security_ids: outputs }));
+    for (const id of outputs) book.record('stockIssuance', stockIssuance({ id: `ISS-${id}`, security_id: id }));
+    const index = book.index();
+    const started = performance.now();
+    const { inputs, missing } = resolveUpdateInputs(
+      index,
+      outputs.map((id) => ({ kind: 'delete', type: 'stockIssuance', objectId: `ISS-${id}` }))
+    );
+    // Each output of each deletion again would be nine million claims to hash
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(inputs.records).toHaveLength(outputs.length + 2);
+    expect(missing).toEqual([]);
+  });
+
   it('releases a deleted record’s claim', () => {
     const { inputs } = resolveUpdateInputs(baseBook().index(), [
       { kind: 'delete', type: 'stakeholder', objectId: 'SH-B' },

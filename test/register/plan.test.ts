@@ -239,6 +239,97 @@ describe('planBook', () => {
     ]);
   });
 
+  const reissuance = (id: string, securityId: string, results: string[], date = '2024-03-01') => ({
+    object_type: 'TX_STOCK_REISSUANCE',
+    id,
+    date,
+    security_id: securityId,
+    resulting_security_ids: results,
+  });
+  const conversion = (id: string, securityId: string, results: string[], date = '2024-03-01') => ({
+    object_type: 'TX_STOCK_CONVERSION',
+    id,
+    date,
+    security_id: securityId,
+    quantity_converted: '600',
+    resulting_security_ids: results,
+  });
+
+  it('lets one conversion or reissuance write a lot that several result in, before the others name it', () => {
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      ...['1', '2', '3'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
+      reissuance('R-EARLY', 'S-1', ['S-SHARED', 'S-OWN'], '2024-02-01'),
+      stockClassSplit('SPLIT', 'CLS-A', '2024-02-15'),
+      reissuance('R-WRITES', 'S-2', ['S-SHARED'], '2024-03-01'),
+      conversion('C-LATE', 'S-3', ['S-OTHER', 'S-SHARED'], '2024-03-02'),
+      lot('ISS-SHARED', 'S-SHARED', '2024-03-01'),
+      lot('ISS-OWN', 'S-OWN', '2024-02-01'),
+      lot('ISS-OTHER', 'S-OTHER', '2024-03-02'),
+    ]);
+    expect(unplanned).toEqual([]);
+    const events = updates.flat().flatMap((operation) => {
+      if (operation.kind === 'stockReissuance') {
+        return [[operation.reissuance.id, ...operation.resulting.map(({ id }) => id)]];
+      }
+      return operation.kind === 'stockConversion'
+        ? [[operation.conversion.id, ...operation.resulting.map(({ id }) => id)]]
+        : [];
+    });
+    // The first event is parted from the lot by the split, so the second writes it, and the first waits for it
+    expect(events).toEqual([
+      ['R-WRITES', 'ISS-SHARED'],
+      ['R-EARLY', 'ISS-OWN'],
+      ['C-LATE', 'ISS-OTHER'],
+    ]);
+  });
+
+  it('plans a conversion that names its own source, which writes nothing for it', () => {
+    const { updates, unplanned } = planBook([
+      ...DEFINITIONS,
+      lot('ISS-1', 'S-1', '2024-01-15'),
+      conversion('C-1', 'S-1', ['S-1', 'S-2']),
+      lot('ISS-2', 'S-2', '2024-03-01'),
+    ]);
+    expect(unplanned).toEqual([]);
+    expect(updates.flat().filter(({ kind }) => kind === 'stockConversion')).toMatchObject([
+      { conversion: { id: 'C-1' }, resulting: [{ id: 'ISS-2' }] },
+    ]);
+  });
+
+  it('leaves out a transfer into a lot that holds more than its quantity because another event shares it', () => {
+    const planned = (quantity: string) =>
+      planBook([
+        ...DEFINITIONS,
+        ...['1', '2'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
+        stockTransfer({ id: 'T-1', security_id: 'S-1', resulting_security_ids: ['S-SHARED'], quantity: '600' }),
+        conversion('C-2', 'S-2', ['S-SHARED']),
+        { ...lot('ISS-SHARED', 'S-SHARED', '2024-03-01'), quantity },
+      ]).unplanned.map(({ objectId, reason }) => `${objectId}: ${reason}`);
+    expect(planned('600')).toEqual([]);
+    expect(planned('1200')).toEqual([
+      expect.stringMatching(/^T-1: Several events result in the lot of ISS-SHARED.*T-1 moves 600/),
+      'C-2: It needs T-1, which is left out',
+      expect.stringMatching(/^ISS-SHARED: Several events/),
+    ]);
+  });
+
+  it('writes same-day splits of a class in the order of their IDs, whatever the order of the source', () => {
+    const source = [
+      ...DEFINITIONS,
+      lot('ISS-1', 'S-1', '2024-01-15'),
+      { ...stockClassSplit('SPLIT-B', 'CLS-A', '2024-06-01'), split_ratio: { numerator: '1', denominator: '3' } },
+      { ...stockClassSplit('SPLIT-A', 'CLS-A', '2024-06-01'), split_ratio: { numerator: '3', denominator: '1' } },
+    ];
+    const splits = (objects: unknown[]) =>
+      planBook(objects)
+        .updates.flat()
+        .map(shape)
+        .filter((name) => name.startsWith('SPLIT'));
+    expect(splits(source)).toEqual(['SPLIT-A', 'SPLIT-B']);
+    expect(splits([...source].reverse())).toEqual(['SPLIT-A', 'SPLIT-B']);
+  });
+
   it('leaves out what needs something it leaves out, and nothing else', () => {
     const { updates, unplanned } = planBook([
       ...DEFINITIONS,

@@ -1,4 +1,6 @@
 import { dayNumber, parseDate } from '../../../src/validation/book/dates';
+import type { BookRecord } from '../../../src/validation/book/records';
+import { indexSplits } from '../../../src/validation/book/splits';
 import { formatUnits, parseUnits, scaleUnits } from '../../../src/validation/book/units';
 
 const units = (text: string): bigint => {
@@ -31,6 +33,29 @@ describe('units', () => {
     ['99999999999999.9999999999', '99999999999.9999999999', '100000000000', '99999999999999.9999998999'],
   ])('scales %s by %s / %s, rounding down', (quantity, numerator, denominator, result) => {
     expect(formatUnits(scaleUnits(units(quantity), units(numerator), units(denominator)))).toBe(result);
+  });
+});
+
+describe('splits of one day', () => {
+  const split = (id: string, numerator: string, denominator: string): BookRecord =>
+    ({
+      id,
+      type: 'TX_STOCK_CLASS_SPLIT',
+      subject: `TX_STOCK_CLASS_SPLIT:${id}`,
+      date: '2024-05-01',
+      data: { stock_class_id: 'c', split_ratio: { numerator, denominator } },
+    }) as unknown as BookRecord;
+
+  // The order planBook writes them in, and so the one the ledger applies
+  it('are applied in the order of their ids, which changes what rounding leaves', () => {
+    const left = (splits: BookRecord[]): string => {
+      const ofClass = indexSplits(splits).get('c');
+      return formatUnits(ofClass?.scaleBetween(units('100'), '2024-01-01', '2024-05-01') ?? 0n);
+    };
+    const [up, down] = [split('a', '3', '1'), split('b', '1', '3')];
+    expect([left([up, down]), left([down, up])]).toEqual(['100', '100']);
+    const [first, second] = [split('a', '1', '3'), split('b', '3', '1')];
+    expect([left([first, second]), left([second, first])]).toEqual(['99.9999999999', '99.9999999999']);
   });
 });
 

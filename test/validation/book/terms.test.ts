@@ -278,6 +278,24 @@ describe('what conversions of stock deliver', () => {
   });
 });
 
+describe('several certificates', () => {
+  const reissue = (id: string, from: string, to: string) =>
+    tx('TX_STOCK_REISSUANCE', id, { security_id: from, resulting_security_ids: [to] });
+
+  it('may be reissued as one', () => {
+    const joined = [stock('s'), stock('t'), reissue('x', 's', 'u'), reissue('y', 't', 'u')];
+    expect(findings([...joined, stock('u', { date: D, quantity: '200' })])).toEqual(['successor_shared?']);
+  });
+
+  it('may not be reissued into what a balance is, or a consolidation makes', () => {
+    const mixed = (other: OcfJson) =>
+      findings([stock('s'), stock('t'), reissue('x', 's', 'u'), other, stock('u', { date: D, quantity: '200' })]);
+    const consolidation = tx('TX_STOCK_CONSOLIDATION', 'y', { security_ids: ['t'], resulting_security_id: 'u' });
+    expect(mixed(consolidation)).toContain('successor_claimed_twice');
+    expect(mixed(stockCancellation('y', 't', '50', { balance_security_id: 'u' }))).toContain('successor_claimed_twice');
+  });
+});
+
 describe('several sellers', () => {
   const sale = (quantity: string, second = D) =>
     findings([

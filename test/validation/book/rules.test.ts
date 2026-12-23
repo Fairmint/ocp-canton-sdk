@@ -544,6 +544,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
     [stock('s'), stockTransfer('x', 's', '100', ['s'])]
   ),
+  result_is_source: book(
+    [stock('s'), reissue('x', 's', ['t']), stock('t', { date: D })],
+    [stock('s'), reissue('x', 's', ['s', 't']), stock('t', { date: D })]
+  ),
   balance_also_result: book(
     [
       stock('s'),

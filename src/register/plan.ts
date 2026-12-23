@@ -4,7 +4,7 @@
  * The ledger takes stock records in date order: a split applies to what is dated before it, and a lot's records follow
  * the record that created the lot. Other instruments have no such order, so their issuances go first, where a stock
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
- * are one operation. A split is an update of its own (freeze, split, unfreeze), because nothing of its class may come
+ * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. A split is an update of its own (freeze, split, unfreeze), because nothing of its class may come
  * before the freeze in one update. As the book is written in date order, there is nothing to settle for it: an event
  * parted from an issuance it writes, or from a later one it is on, by a split of the class is left out of the plan.
  *
@@ -34,6 +34,7 @@ import {
   consumedSecurities,
   ISSUANCE_TYPES,
   namedBalance,
+  namesAnyInstrument,
   NON_CONSUMING_TYPES,
   outputSecurities,
   referencesOf,
@@ -216,10 +217,6 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
     const securityId = record.entityType === 'stockIssuance' ? field(record.data, 'security_id') : null;
     if (securityId !== null && !issuances.has(securityId)) issuances.set(securityId, record);
   }
-  const writers = new Map<SourceRecord, SourceRecord>();
-  // Results of an event that an earlier one writes. The ledger refuses an event that does not write its results
-  const shared = new Set<SourceRecord>();
-  // Of two events that name one output, the earlier writes it
   const events = records
     .filter(({ entityType, data }) => outputSecurities(entityType, data).length > 0)
     .sort((a, b) =>
@@ -228,37 +225,120 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
         [0, field(b.data, 'date') ?? '', 0, '', '', b.position]
       )
     );
-  const outputs = new Map(
-    events.map((event) => {
-      const balance = issuances.get(namedBalance(event.entityType, event.data) ?? '') ?? null;
-      const writesBalance = balance !== null && !isEmpty(balance) && !writers.has(balance);
-      if (writesBalance) writers.set(balance, event);
-      const resulting = resultingSecurities(event.entityType, event.data).flatMap((securityId) => {
-        const issuance = issuances.get(securityId);
-        if (issuance === undefined) return [];
-        const writer = writers.get(issuance);
-        if (writer === undefined) writers.set(issuance, event);
-        else if (writer !== event) shared.add(issuance);
-        return writer === undefined ? [issuance] : [];
-      });
-      return [event, { balance: writesBalance ? balance : null, resulting }] as const;
-    })
-  );
   const splitDates = splitDatesByClass(records);
+  const claims = findWriters(events, issuances, splitDates);
+  const { writers } = claims;
+  const outputsOf = (event: SourceRecord): Omit<Unit, 'record'> => {
+    const written = (securityId: string | null): SourceRecord[] => {
+      const issuance = securityId === null ? undefined : issuances.get(securityId);
+      return issuance !== undefined && writers.get(issuance) === event ? [issuance] : [];
+    };
+    const balanceId = namedBalance(event.entityType, event.data);
+    const balance = written(balanceId).find((issuance) => !isEmpty(issuance)) ?? null;
+    // A security that is the balance and a result is one lot, the balance
+    const results = resultingSecurities(event.entityType, event.data).filter(
+      (id) => balance === null || id !== balanceId
+    );
+    return { balance, resulting: results.flatMap(written) };
+  };
   return records
     .filter((record) => !writers.has(record))
     .map((record) => {
-      const unit = { record, ...(outputs.get(record) ?? { balance: null, resulting: [] }) };
-      const sharedId = outputSecurities(record.entityType, record.data).find((securityId) => {
-        const issuance = issuances.get(securityId);
-        return issuance !== undefined && shared.has(issuance);
-      });
+      const unit = { record, ...outputsOf(record) };
       const refusal =
-        sharedId === undefined
-          ? unitsRefusal(unit, lotsAhead(record, issuances), splitDates)
-          : `Several events result in security ${sharedId}, but the ledger lets one event write its issuance`;
+        disputeOver(unit, issuances, claims) ?? unitsRefusal(unit, lotsAhead(record, issuances), splitDates);
       return refusal === undefined ? unit : { ...unit, refusal };
     });
+}
+
+/** Which event writes each issuance that events result in. */
+interface Writers {
+  writers: ReadonlyMap<SourceRecord, SourceRecord>;
+  /** The issuances that several events would have to write */
+  disputed: ReadonlySet<SourceRecord>;
+  /** The conversions and reissuances that result in an issuance: they need not write it */
+  sharing: ReadonlyMap<SourceRecord, readonly SourceRecord[]>;
+}
+
+/**
+ * The event that writes each issuance. Several conversions and reissuances may result in one lot: one of them writes
+ * it whole and the others name it. A transfer, a consolidation and an event with a balance write what they name
+ * themselves, so a lot that two of these claim is disputed.
+ */
+function findWriters(
+  events: readonly SourceRecord[],
+  issuances: ReadonlyMap<string, SourceRecord>,
+  splitDates: SplitDates
+): Writers {
+  const writers = new Map<SourceRecord, SourceRecord>();
+  const disputed = new Set<SourceRecord>();
+  const sharing = new Map<SourceRecord, SourceRecord[]>();
+  for (const event of events) {
+    const { entityType, data } = event;
+    const balanceId = namedBalance(entityType, data);
+    const sources = new Set(consumedSecurities(entityType, data));
+    for (const securityId of outputSecurities(entityType, data)) {
+      const issuance = issuances.get(securityId);
+      // No event writes its own source, though a conversion or a reissuance may name it
+      if (issuance === undefined || sources.has(securityId)) continue;
+      // An event takes all of a lot when its balance is of no shares, and the ledger takes no balance for it
+      const isBalance = securityId === balanceId && !isEmpty(issuance);
+      if (securityId === balanceId && !isBalance && !resultingSecurities(entityType, data).includes(securityId)) {
+        continue;
+      }
+      if (namesAnyInstrument(entityType) && !isBalance) {
+        const others = sharing.get(issuance);
+        if (others === undefined) sharing.set(issuance, [event]);
+        else others.push(event);
+      } else if (!writers.has(issuance)) {
+        writers.set(issuance, event);
+      } else if (!isBalance) {
+        // An event that takes all of its source may name the balance of another one, but only names it
+        disputed.add(issuance);
+      }
+    }
+  }
+  for (const [issuance, claimants] of sharing) {
+    if (writers.has(issuance)) continue;
+    // The earliest whose shares are the same shares as the lot's, with no split between them
+    const writer = claimants.find((event) => splitBetween(event, issuance, splitDates) === undefined) ?? claimants[0];
+    if (writer !== undefined) writers.set(issuance, writer);
+  }
+  return { writers, disputed, sharing };
+}
+
+/** Why an event cannot be written as it shares a lot; `undefined` when it can. */
+function disputeOver(
+  { record, resulting }: Unit,
+  issuances: ReadonlyMap<string, SourceRecord>,
+  { disputed, sharing }: Pick<Writers, 'disputed' | 'sharing'>
+): string | undefined {
+  const { entityType, data } = record;
+  const names = outputSecurities(entityType, data);
+  const disputedId = names.find((securityId) => {
+    const issuance = issuances.get(securityId);
+    return issuance !== undefined && disputed.has(issuance);
+  });
+  if (disputedId !== undefined) {
+    return `Several events result in security ${disputedId}, but the ledger lets one event write its issuance`;
+  }
+  if (entityType !== 'stockTransfer') return undefined;
+  const { id, quantity } = data as OcfStockTransfer;
+  const received = resulting.reduce((sum, lot) => sum + toUnits((lot.data as OcfStockIssuance).quantity), 0n);
+  const shared = resulting.find((lot) => sharing.has(lot));
+  return shared === undefined || received === toUnits(quantity)
+    ? undefined
+    : `Several events result in the lot of ${shared.id}, but the ledger lets a transfer write only lots that hold exactly its quantity: ${id} moves ${quantity}`;
+}
+
+type SplitDates = ReadonlyMap<string, readonly string[]>;
+
+/** The date of a split that lies between an event and an issuance of the split's class, if one does. */
+function splitBetween(event: SourceRecord, { data }: SourceRecord, splitDates: SplitDates): string | undefined {
+  const date = field(event.data, 'date') ?? '';
+  const { date: issued, stock_class_id: stockClassId } = data as OcfStockIssuance;
+  const [first, last] = date < issued ? [date, issued] : [issued, date];
+  return splitDates.get(stockClassId)?.find((split) => split > first && split <= last);
 }
 
 function splitDatesByClass(records: readonly SourceRecord[]): Map<string, string[]> {
@@ -293,15 +373,13 @@ function lotsAhead(record: SourceRecord, issuances: ReadonlyMap<string, SourceRe
 function unitsRefusal(
   { record, resulting, balance }: Unit,
   lots: readonly SourceRecord[],
-  splitDates: ReadonlyMap<string, readonly string[]>
+  splitDates: SplitDates
 ): string | undefined {
-  const date = field(record.data, 'date') ?? '';
-  for (const { id, data } of [...lots, ...resulting, ...(balance === null ? [] : [balance])]) {
-    const { date: issued, stock_class_id: stockClassId } = data as OcfStockIssuance;
-    const [first, last] = date < issued ? [date, issued] : [issued, date];
-    const between = splitDates.get(stockClassId)?.find((split) => split > first && split <= last);
+  for (const lot of [...lots, ...resulting, ...(balance === null ? [] : [balance])]) {
+    const between = splitBetween(record, lot, splitDates);
     if (between !== undefined) {
-      return `The split of ${between} lies between the event ${record.id} of ${date} and the issuance ${id} of ${issued}, so their quantities are in different units: correct the dates`;
+      const [date, issued] = [record, lot].map(({ data }) => field(data, 'date') ?? '');
+      return `The split of ${between} lies between the event ${record.id} of ${date} and the issuance ${lot.id} of ${issued}, so their quantities are in different units: correct the dates`;
     }
   }
   return undefined;
@@ -351,6 +429,9 @@ function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } 
       const references = referencesOf(entityType, data);
       for (const named of references.records) needed.add(writers.get(keyOf(named.entityType, named.objectId)));
       for (const securityId of references.securities) needed.add(creators.get(securityId));
+      // What a conversion or a reissuance results in and does not write exists before it
+      const results = namesAnyInstrument(entityType) ? resultingSecurities(entityType, data) : [];
+      for (const securityId of results) needed.add(creators.get(securityId));
     }
     needed.delete(undefined);
     needed.delete(place);

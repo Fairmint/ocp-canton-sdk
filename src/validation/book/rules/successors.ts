@@ -9,11 +9,17 @@ import { transferDoubt } from './quantities';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
-  for (const { record, sourceIds, balanceId, resultIds } of book.events) {
-    const own = [...new Set([...(balanceId === undefined ? [] : [balanceId]), ...resultIds])].filter((id) =>
-      sourceIds.includes(id)
-    );
-    if (own.length > 0) {
+  for (const { record, action, sourceIds, balanceId, resultIds } of book.events) {
+    const names = [...new Set([...(balanceId === undefined ? [] : [balanceId]), ...resultIds])];
+    const own = names.filter((id) => sourceIds.includes(id));
+    // The certificate that a holder converted or gave up may be named as where the shares went, which adds nothing.
+    if (own.length > 0 && !own.some((id) => id === balanceId) && canNameSource(action)) {
+      report.add('result_is_source', {
+        record,
+        message: `${record.subject} names its own source ${nameSome(own)} as a result, so nothing is created under that name`,
+        securityIds: own,
+      });
+    } else if (own.length > 0) {
       report.add('successor_is_source', {
         record,
         message: `${record.subject} names its own source ${nameSome(own)} as its output, although an event creates its outputs`,
@@ -59,7 +65,9 @@ export function checkSuccessors(book: Book, report: Reporter): void {
  * Whether the events can have created a security together. One certificate can truthfully settle several conversions,
  * exercises or releases: an investor's notes that convert together, affiliates who hold through one fund, or a week of
  * exercises. A buyer can take one certificate for what several holders sold, which then holds no less, and exactly that
- * when nothing else went into it. A reissuance, consolidation or balance creates its outputs alone.
+ * when nothing else went into it. Several certificates can be reissued as one too, which the ledger takes as it takes
+ * conversions: one of the events writes the lot and the others name it. A consolidation or balance creates its outputs
+ * alone.
  */
 function isSharedOutput(securityId: string, claims: readonly SuccessorClaim[], book: Book): boolean {
   if (claims.some(({ event, role }) => role !== 'result' || !canShareResults(event.action))) return false;
@@ -207,7 +215,11 @@ function rangeTransferred(
   return { least, most };
 }
 
-const canShareResults = (action: EventAction): boolean => action === 'transfer' || resultsMayChangeFamily(action);
+const canShareResults = (action: EventAction): boolean =>
+  action === 'transfer' || action === 'reissuance' || resultsMayChangeFamily(action);
+
+/** A stock conversion or a reissuance names its results without creating all of them. */
+const canNameSource = (action: EventAction): boolean => action === 'conversion' || action === 'reissuance';
 
 function successorGraph(book: Book): Map<string, string[]> {
   const successors = new Map<string, string[]>();

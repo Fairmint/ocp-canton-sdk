@@ -34,6 +34,10 @@ export const exactly = (units: Units): RoundedUnits => ({ units, tolerance: 0n }
  * Units rule: a split dated D changes the units of quantities dated before D, and a quantity dated D or later is
  * already in the new units. OCF dates have no time of day, so a record dated D may truthfully mean either side. The
  * timeline keeps both readings for such a record.
+ *
+ * Splits of one day are in the order of their ids. OCF gives them none, and with ratios that round the order changes the
+ * shares: 3:1 and 1:3 leave 100 shares as they are one way round, and round them the other. The writer of a whole book
+ * (`planBook`) records them in this order too, and the ledger applies them in the order they were recorded.
  */
 export class ClassSplits {
   constructor(
@@ -236,7 +240,7 @@ export function indexSplits(records: readonly BookRecord[]): ReadonlyMap<string,
     [...usable].map(([classId, splits]) => [
       classId,
       new ClassSplits(
-        splits.sort((a, b) => compareText(a.date, b.date)),
+        splits.sort((a, b) => compareText(a.date, b.date) || compareText(a.record.id, b.record.id)),
         unreadable.has(classId)
       ),
     ])

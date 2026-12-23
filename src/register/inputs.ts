@@ -129,6 +129,12 @@ class InputCollector {
   private readonly claims: Claims;
   /** How often the update raises each security's `seq` */
   private readonly raised = new Map<string, number>();
+  /** The records the update deletes, by entity kind and object ID */
+  private readonly deleted = new Set<string>();
+  /** The events whose outputs are given, so that many corrections around one wide event stay cheap */
+  private readonly shownOutputs = new Set<string>();
+  /** For each lot looked at, an event that stays and names it as its result without having written it */
+  private readonly sharers = new Map<string, RegisterRecord | null>();
   operationIndex = 0;
 
   constructor(
@@ -137,6 +143,7 @@ class InputCollector {
   ) {
     this.claims = new Claims(index);
     for (const operation of operations) {
+      if (operation.kind === 'delete') this.deleted.add(`${operation.type}:${operation.objectId}`);
       const touched = touchedSecurity(operation);
       if (touched !== null) this.raised.set(touched, (this.raised.get(touched) ?? 0) + 1);
       for (const created of createdRecords(operation)) {
@@ -274,6 +281,9 @@ class InputCollector {
 
   /** What shows each security a stock event names: its issuance, and the marks that say whether the event wrote it. */
   private outputs(entityType: OcfEntityType, id: string, data: object): void {
+    const shown = `${entityType}:${id}`;
+    if (this.shownOutputs.has(shown)) return;
+    this.shownOutputs.add(shown);
     const key = objectKey(entityType, id);
     for (const securityId of outputSecurities(entityType, data)) {
       this.issuance(securityId, false);
@@ -338,6 +348,31 @@ class InputCollector {
     }
   }
 
+  /**
+   * An event that results in a lot too, with the mark that says it did not write it. The lot may then outlive the event
+   * that wrote it: the ledger keeps it for the other one.
+   */
+  private sharer(securityId: string): void {
+    let sharer = this.sharers.get(securityId);
+    if (sharer === undefined) {
+      sharer =
+        this.index.recordsNaming(securityId).find((record) => {
+          const { entityType, objectId: id } = record;
+          if (!namesAnyInstrument(entityType) || this.deleted.has(`${entityType}:${id}`)) return false;
+          const event = { entityType, data: this.data(record) };
+          return (
+            resultingSecurities(entityType, event.data).includes(securityId) &&
+            isNamedOnly(this.claims, objectKey(entityType, id), event, securityId)
+          );
+        }) ?? null;
+      this.sharers.set(securityId, sharer);
+    }
+    if (sharer === null) return;
+    this.give(sharer);
+    const { objectType } = objectKey(sharer.entityType, sharer.objectId);
+    this.shard('unwritten_output', encodeFields([objectType, sharer.objectId, securityId]));
+  }
+
   /** What a correction of a stock issuance reads: its lot, what consumed it, what wrote it and its marks. */
   private correctedIssuance(data: OcfStockIssuance): void {
     const { security_id: securityId, stock_class_id: stockClassId } = data;
@@ -349,11 +384,14 @@ class InputCollector {
     }
     this.consumers(securityId);
     for (const record of this.index.recordsNaming(securityId)) {
+      const { entityType, objectId: id } = record;
       const event = this.data(record);
-      if (!outputSecurities(record.entityType, event).includes(securityId)) continue;
+      if (!outputSecurities(entityType, event).includes(securityId)) continue;
+      // One that only named the lot has no part in it, and there may be many
+      if (isNamedOnly(this.claims, objectKey(entityType, id), { entityType, data: event }, securityId)) continue;
       this.give(record);
-      for (const source of consumedSecurities(record.entityType, event)) this.issuance(source, false);
-      this.outputs(record.entityType, record.objectId, event);
+      for (const source of consumedSecurities(entityType, event)) this.issuance(source, false);
+      this.outputs(entityType, id, event);
     }
   }
 
@@ -385,6 +423,7 @@ class InputCollector {
     this.outputs(entityType, id, data);
     for (const securityId of written) {
       this.shard('written_output', securityId);
+      if (this.deleted.has(`${entityType}:${id}`)) this.sharer(securityId);
       const issuance = this.issuance(securityId, false);
       if (issuance?.entityType === 'stockIssuance') {
         this.epoch((issuance.data as OcfStockIssuance).stock_class_id);
@@ -469,14 +508,20 @@ class InputCollector {
     this.consumers(securityId);
   }
 
-  /** The stock events that name the security of an issuance as their output. */
+  /** The stock events that name the security of an issuance as their output, but for those that only name it. */
   private writersOf(issuanceId: string): OcfObjectKey[] {
     const record = this.index.record('stockIssuance', issuanceId);
     if (record === null) return [];
     const { security_id: securityId } = this.data(record) as OcfStockIssuance;
     return this.index
       .recordsNaming(securityId)
-      .filter((named) => outputSecurities(named.entityType, this.data(named)).includes(securityId))
+      .filter((named) => {
+        const event = { entityType: named.entityType, data: this.data(named) };
+        return (
+          outputSecurities(event.entityType, event.data).includes(securityId) &&
+          !isNamedOnly(this.claims, objectKey(named.entityType, named.objectId), event, securityId)
+        );
+      })
       .map(({ entityType, objectId: id }) => objectKey(entityType, id));
   }
 
