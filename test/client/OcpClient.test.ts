@@ -128,6 +128,7 @@ describe('OcpClient', () => {
       'buildEndBatch',
       'buildPlaceHolds',
       'buildPurge',
+      'buildRemove',
       'buildSettle',
       'findSettleResults',
       'readBeginBatchResult',

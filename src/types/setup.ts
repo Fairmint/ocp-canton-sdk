@@ -45,7 +45,7 @@ export interface LiveOcpFactory {
   readonly templateId: string;
   readonly factoryId: string;
   readonly systemOperator: string;
-  /** The number the next cap table gets; its ID is `<factoryId>-<nextCapTableNumber>` */
+  /** The number the next cap table gets; its ID is `<factoryId>-<nextCapTableNumber>-<t>`, `t` the ledger time in µs */
   readonly nextCapTableNumber: number;
 }
 
@@ -67,7 +67,7 @@ export interface AuthorizeIssuerResult {
   readonly authorizationContractId: string;
   /** The template ID the ledger reports for the authorization */
   readonly authorizationTemplateId: string;
-  /** The cap table's ID, `<factory_id>-<n>` */
+  /** The cap table's ID, `<factory_id>-<n>-<t>` */
   readonly capTableId: string;
   readonly response: SubmitAndWaitForTransactionResponse;
 }
@@ -78,7 +78,7 @@ export interface AuthorizeIssuerResult {
  * authorization.
  */
 export interface IssuerAuthorizationRef extends DisclosedContract {
-  /** The cap table's ID, `<factory_id>-<n>` */
+  /** The cap table's ID, `<factory_id>-<n>-<t>` */
   readonly capTableId: string;
   /** The party that submits `IssuerAuthorization_CreateCapTable` */
   readonly issuer: string;

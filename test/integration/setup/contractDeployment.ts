@@ -106,7 +106,7 @@ export interface TestFactory {
 
 /**
  * Create the `OcpFactory` a run takes its cap table IDs from, signed by the system operator, and an `OcpClient` bound
- * to its identity. The factory ID is unique to the run, so cap table IDs (`<factory_id>-<n>`) are too.
+ * to its identity. The factory ID is unique to the run, so cap table IDs (`<factory_id>-<n>-<t>`) are too.
  *
  * @param ledger - The ledger client; its party ID is set to the transfer agent, which every contract of a book is
  * visible to, for the reads that name no party
@@ -129,7 +129,7 @@ export async function createTestFactory(
 
 /** A cap table the three-step setup created. */
 export interface CreatedCapTable extends CreateCapTableResult {
-  /** The cap table's ID, `<factory_id>-<n>` */
+  /** The cap table's ID, `<factory_id>-<n>-<t>` */
   capTableId: string;
 }
 

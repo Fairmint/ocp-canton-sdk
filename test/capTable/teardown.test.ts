@@ -3,6 +3,7 @@ import {
   buildBeginTeardownCommand,
   buildCloseCommand,
   buildPurgeCommand,
+  buildRemoveCommand,
   readBeginTeardownResult,
   readCloseResult,
 } from '../../src/functions/OpenCapTable/capTable/teardown';
@@ -46,6 +47,16 @@ describe('teardown', () => {
         { capTableContractId: 'anchor-tearing-down' }
       )
     ).toBe('anchor-closed');
+  });
+
+  it('removes a closed anchor as system_operator', () => {
+    const remove = buildRemoveCommand({ capTableContractId: 'anchor-closed', systemOperator: SYSTEM_OPERATOR });
+    expect(remove.actAs).toEqual([SYSTEM_OPERATOR]);
+    expect(exerciseOf(remove)).toMatchObject({
+      contractId: 'anchor-closed',
+      choice: 'CapTable_Remove',
+      choiceArgument: {},
+    });
   });
 
   it('purges up to 500 contracts of every kind as system_operator', () => {

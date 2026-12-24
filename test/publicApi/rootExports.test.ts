@@ -52,6 +52,7 @@ describe('package root exports', () => {
       'buildEndBatchCommand',
       'buildPlaceHoldsCommand',
       'buildPurgeCommand',
+      'buildRemoveCommand',
       'buildSettleCommand',
       'buildUpdateCommand',
       'createSharedSecretTokenGenerator',

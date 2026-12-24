@@ -12,7 +12,7 @@ export const SYSTEM_OPERATOR = 'system-operator::1220aaaa';
 export const ISSUER = 'issuer::1220bbbb';
 export const TRANSFER_AGENT = 'transfer-agent::1220cccc';
 export const FACTORY_ID = 'acme';
-export const CAP_TABLE_ID = `${FACTORY_ID}-1`;
+export const CAP_TABLE_ID = `${FACTORY_ID}-1-1735689600000000`;
 
 export const FACTORY_TEMPLATE_ID = Fairmint.OpenCapTable.OcpFactory.OcpFactory.templateIdWithPackageId;
 export const AUTHORIZATION_TEMPLATE_ID =

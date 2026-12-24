@@ -50,11 +50,13 @@ export {
   buildBeginTeardownCommand,
   buildCloseCommand,
   buildPurgeCommand,
+  buildRemoveCommand,
   readBeginTeardownResult,
   readCloseResult,
   type BeginTeardownParams,
   type CloseParams,
   type PurgeParams,
+  type RemoveParams,
 } from './functions/OpenCapTable/capTable/teardown';
 export {
   CapTableUpdate,

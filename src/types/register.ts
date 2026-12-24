@@ -35,7 +35,7 @@ import type {
 
 /** The identity every register contract carries (`Fairmint.OpenCapTable.Types.Core.Context`). */
 export interface RegisterContext {
-  /** `<factory_id>-<n>`, from the factory's counter */
+  /** `<factory_id>-<n>-<t>`, from the factory's counter and the ledger time of the authorization in µs */
   cap_table_id: string;
   issuer: string;
   system_operator: string;
@@ -470,7 +470,7 @@ export interface RegisterTransactionResult {
  * its controller signs, so none is disclosed.
  */
 export interface CapTableCommand extends CommandWithDisclosedContracts {
-  /** The choice's controller: the transfer agent, or `system_operator` for `CapTable_Purge` and `CapTable_Close` */
+  /** The choice's controller: the transfer agent, or `system_operator` for a purge, close or removal */
   readonly actAs: string[];
 }
 

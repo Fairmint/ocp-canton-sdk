@@ -23,7 +23,7 @@ export interface ExpectedIssuerAuthorization {
   issuer: string;
   /** The `system_operator` that must have created the authorization: its only signatory */
   systemOperator: string;
-  /** The factory whose counter must have issued its cap table ID (`<factoryId>-<n>`) */
+  /** The factory whose counter must have issued its cap table ID (`<factoryId>-<n>-<t>`) */
   factoryId: string;
   /** The cap table ID it must name, when the caller knows it (`authorizeIssuer`'s `capTableId`) */
   capTableId?: string;
@@ -81,10 +81,10 @@ function validateExpected(expected: unknown): asserts expected is ExpectedIssuer
   }
 }
 
-/** Whether a cap table ID is one the factory's counter issues: `<factoryId>-<n>`, `n` from 1. */
+/** Whether a cap table ID is one the factory's counter issues: `<factoryId>-<n>-<t>`, `n` from 1 and `t` a time in µs. */
 function issuedByFactory(capTableId: string, factoryId: string): boolean {
   const prefix = `${factoryId}-`;
-  return capTableId.startsWith(prefix) && /^[1-9][0-9]*$/.test(capTableId.slice(prefix.length));
+  return capTableId.startsWith(prefix) && /^[1-9][0-9]*-(?:0|[1-9][0-9]*)$/.test(capTableId.slice(prefix.length));
 }
 
 /**
