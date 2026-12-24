@@ -457,6 +457,29 @@ describe('ledger round trip', () => {
     expect(replicationEdits('stakeholder', source, { ...stakeholder, current_relationships: ['INVESTOR'] })).toBe(1);
   });
 
+  test.each<[OcfEntityType, Record<string, unknown>]>([
+    ['stockIssuance', stockIssuance],
+    ['warrantIssuance', { ...warrantIssuance, exercise_triggers: [], quantity: '100' }],
+    ['equityCompensationIssuance', equityCompensationIssuance],
+  ])('vestings of a %s survive in any order, and only a changed one is an edit', (entityType, issuance) => {
+    const first = { date: '2024-02-01', amount: '40.50' };
+    const second = { date: '2024-03-01', amount: '9.5' };
+    const withVestings = (vestings: unknown) => ({ ...issuance, vestings });
+
+    const ledgerObject = expectConvergentRoundTrip(
+      entityType,
+      withVestings([second, { date: '2024-04-01', amount: '0' }, first])
+    );
+    expect(ledgerObject.vestings).toEqual([second, { ...first, amount: '40.5' }]);
+
+    expect(replicationEdits(entityType, withVestings([first, second]), ledgerObject)).toBe(0);
+    expect(replicationEdits(entityType, withVestings([first]), ledgerObject)).toBe(1);
+    expect(replicationEdits(entityType, withVestings([{ ...first, date: '2025-02-01' }, second]), ledgerObject)).toBe(
+      1
+    );
+    expect(replicationEdits(entityType, issuance, ledgerObject)).toBe(1);
+  });
+
   test('a contradicting option_grant_type is refused, and INTL is stored as a plain option', () => {
     expect(() =>
       writeToLedgerData('equityCompensationIssuance', {
@@ -499,6 +522,9 @@ describe('ledger round trip', () => {
   test('a comment of spaces is kept, and an empty one, which the contract cannot store, does not cause an edit', () => {
     const source = { ...stockIssuance, comments: ['', '   ', 'Board note'] };
     expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({ comments: ['   ', 'Board note'] });
+
+    const ledgerObject = expectConvergentRoundTrip('stockIssuance', stockIssuance);
+    expect(replicationEdits('stockIssuance', { ...stockIssuance, comments: ['   '] }, ledgerObject)).toBe(1);
   });
 
   test('an issuer with a blank subdivision name can be read back', () => {

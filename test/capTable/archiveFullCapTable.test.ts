@@ -196,19 +196,23 @@ describe('archiveFullCapTable', () => {
       ],
     });
 
-    const result = await archiveFullCapTable(mockClient, mockClient, 'issuer::party-123', {
+    const cantonState = {
       capTableContractId: 'cap-table-v34',
       entities: new Map<OcfEntityType, Set<string>>([
         ['issuer', new Set(['issuer-ocf-id-123'])],
         ['stakeholder', new Set(['stakeholder-1'])],
       ]),
-    });
+    };
+    const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const result = await archiveFullCapTable(mockClient, mockClient, 'issuer::party-123', cantonState, { logger });
 
     expect(mockCapTableBatch).toHaveBeenCalledWith(
       {
         capTableContractId: 'cap-table-v34',
         capTableContractDetails: { templateId: HASH_FORM_CAP_TABLE_TEMPLATE_ID },
         actAs: ['issuer::party-123'],
+        logger,
+        capacity: { currentState: cantonState },
       },
       mockClient
     );

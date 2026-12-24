@@ -14,8 +14,18 @@ import {
   type CommandObservabilityOptions,
 } from '../../../observability';
 import type { CommandWithDisclosedContracts } from '../../../types/common';
+import { runBestEffort } from '../../../utils/bestEffort';
 import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
+import { assertExactBatchOperationEnvelope } from './batchEnvelope';
 import { type OcfCreateData, type OcfDeleteData, type OcfEditData, type UpdateCapTableResult } from './batchTypes';
+import {
+  assertCapTableCapacity,
+  assessCapTableCapacity,
+  CAP_TABLE_CAPACITY_EXCEEDED,
+  describeCapTableCapacity,
+  isMaxViewSizeError,
+  type CapTableCapacityOptions,
+} from './capacity';
 import {
   isOcfDeletableEntityType,
   type CapTableBatchExecuteResult,
@@ -36,6 +46,18 @@ import {
   buildOcfEditData,
   buildOcfEditDataFromOperation,
 } from './generatedBatchOperations';
+import type { CapTableState } from './getCapTableState';
+
+/** How a batch checks its size against the limit of the v34 contract. */
+export interface CapTableBatchCapacityCheck extends CapTableCapacityOptions {
+  /** The state of the cap table that the batch updates, from `getCapTableState` */
+  currentState: Pick<CapTableState, 'entities'>;
+  /**
+   * Refuse to build a batch over the limit, instead of only logging a warning. Default: false, because the limit is an
+   * estimate and the ledger may still take the batch.
+   */
+  enforce?: boolean;
+}
 
 /** Parameters for initializing a batch update. */
 export interface CapTableBatchParams extends CommandObservabilityOptions {
@@ -52,47 +74,16 @@ export interface CapTableBatchParams extends CommandObservabilityOptions {
   actAs: string[];
   /** Optional additional party IDs for read access */
   readAs?: string[];
+  /**
+   * Check the size of the write when the batch is built. A batch close to or over the limit is reported to
+   * `logger.warn`, so this needs a `logger`, or `enforce`. Without this the batch does not know how large the cap
+   * table is, and nothing is checked.
+   */
+  capacity?: CapTableBatchCapacityCheck;
 }
 
 function createUpdateCapTableCommandId(): string {
   return `update-captable-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-}
-
-type BatchOperationEnvelopeKind = 'create' | 'edit' | 'delete';
-
-const BATCH_OPERATION_ENVELOPE_FIELDS = {
-  create: ['type', 'data'],
-  edit: ['type', 'data'],
-  delete: ['type', 'id'],
-} as const satisfies Record<BatchOperationEnvelopeKind, readonly string[]>;
-
-/** Validate the exact public operation envelope before any field is read. */
-function assertExactBatchOperationEnvelope(
-  operation: unknown,
-  kind: BatchOperationEnvelopeKind,
-  fieldPath: string
-): void {
-  assertSafeOcfJson(operation, fieldPath);
-  const record = operation as Record<string, unknown>;
-  const expectedFields = BATCH_OPERATION_ENVELOPE_FIELDS[kind];
-  const allowedFields = new Set<string>(expectedFields);
-  const unknownField = Object.keys(record).find((field) => !allowedFields.has(field));
-  if (unknownField !== undefined) {
-    throw new OcpValidationError(`${fieldPath}.${unknownField}`, `Unexpected ${kind} operation field ${unknownField}`, {
-      code: OcpErrorCodes.INVALID_FORMAT,
-      expectedType: `only ${expectedFields.join(', ')}`,
-      receivedValue: record[unknownField],
-    });
-  }
-
-  for (const field of expectedFields) {
-    if (!Object.prototype.hasOwnProperty.call(record, field) || record[field] === undefined) {
-      throw new OcpValidationError(`${fieldPath}.${field}`, `${kind} operation is missing required field ${field}`, {
-        code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        expectedType: expectedFields.join(', '),
-      });
-    }
-  }
 }
 
 /** Metadata for a batch operation item, used for debugging and error reporting. */
@@ -134,7 +125,14 @@ export class CapTableBatch {
   private editMetas: BatchItemMeta[] = [];
   private deleteMetas: BatchItemMeta[] = [];
 
+  /** @throws OcpValidationError for a `capacity` check that could report to nobody: no `logger` and no `enforce` */
   constructor(params: CapTableBatchParams, client: LedgerJsonApiClient | null = null) {
+    if (params.capacity && !params.capacity.enforce && !params.logger) {
+      throw new OcpValidationError('batch.logger', 'A capacity check needs a logger to warn, or enforce: true', {
+        code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+        expectedType: 'SdkLogger',
+      });
+    }
     this.params = params;
     this.client = client;
   }
@@ -223,6 +221,30 @@ export class CapTableBatch {
     return this.size === 0;
   }
 
+  /** The size of the queued operations as sent to the ledger, in bytes of JSON. Computed on each access. */
+  get estimatedBytes(): number {
+    return Buffer.byteLength(JSON.stringify(this.choiceArgument()));
+  }
+
+  private choiceArgument(): { creates: OcfCreateData[]; edits: OcfEditData[]; deletes: OcfDeleteData[] } {
+    return { creates: this.creates, edits: this.edits, deletes: this.deletes };
+  }
+
+  /** Warn about, or refuse, a write near the size limit of the contract. See {@link CapTableBatchParams.capacity}. */
+  private checkCapacity(): void {
+    if (!this.params.capacity) return;
+    const { currentState, enforce = false, ...options } = this.params.capacity;
+    const change = { creates: this.creates.length, edits: this.edits.length, deletes: this.deletes.length };
+    const capacity = (enforce ? assertCapTableCapacity : assessCapTableCapacity)(currentState, change, options);
+    if (capacity.status === 'ok') return;
+    runBestEffort(() =>
+      this.params.logger?.warn(describeCapTableCapacity(capacity), {
+        ...capacity,
+        contractId: this.params.capTableContractId,
+      })
+    );
+  }
+
   /**
    * Build the UpdateCapTable command without executing it.
    *
@@ -231,6 +253,8 @@ export class CapTableBatch {
    * errors from the Canton JSON API parameter validation.
    *
    * @returns The command and disclosed contracts for manual submission
+   * @throws OcpContractError with classification `cap_table_capacity_exceeded` for a batch over the limit when
+   *   `capacity.enforce` is set
    */
   build(): CommandWithDisclosedContracts {
     if (this.isEmpty) {
@@ -243,11 +267,9 @@ export class CapTableBatch {
       );
     }
 
-    const choiceArgument = {
-      creates: this.creates,
-      edits: this.edits,
-      deletes: this.deletes,
-    };
+    this.checkCapacity();
+
+    const choiceArgument = this.choiceArgument();
 
     // Pre-submit JSON-safety guard: detect undefined values that would poison the payload.
     // Converters should never emit undefined, but if one does, catch it here with full context
@@ -276,7 +298,8 @@ export class CapTableBatch {
    *
    * @returns The result containing the update ID (transaction ID), updated cap table contract ID, and affected entity IDs
    * @throws OcpValidationError if no client was provided or if the batch is empty
-   * @throws OcpContractError if the UpdateCapTable result is not found in the transaction or if execution fails
+   * @throws OcpContractError if the UpdateCapTable result is not found in the transaction or if execution fails. Its
+   *   classification is `cap_table_capacity_exceeded` when the ledger refused the size of the write; a retry cannot help
    */
   async execute(): Promise<CapTableBatchExecuteResult> {
     if (!this.client) {
@@ -320,13 +343,18 @@ export class CapTableBatch {
       // Wrap the error with batch context for better debugging
       const originalMessage = error instanceof Error ? error.message : String(error);
       const detailedItems = this.getDetailedSummary();
-      const contextMessage = `Batch execution failed: ${originalMessage} ${batchSummary.formatted}`;
+      const isTooLarge = isMaxViewSizeError(error);
+      const hint = isTooLarge
+        ? ' The cap table is too large for one ledger transaction, which holds every object on it. A retry cannot help.'
+        : '';
+      const contextMessage = `Batch execution failed: ${originalMessage} ${batchSummary.formatted}${hint}`;
 
       const wrappedError = new OcpContractError(contextMessage, {
         contractId: this.params.capTableContractId,
         choice: 'UpdateCapTable',
         cause: error instanceof Error ? error : new Error(String(error)),
         code: OcpErrorCodes.CHOICE_FAILED,
+        ...(isTooLarge ? { classification: CAP_TABLE_CAPACITY_EXCEEDED } : {}),
       });
 
       // Attach detailed item metadata for callers to use in error reporting
@@ -365,7 +393,7 @@ export class CapTableBatch {
    * OcpValidationError with the full JSON-path and correlated batch item metadata
    * so the caller can pinpoint exactly which converter produced bad output.
    */
-  private assertJsonSafe(payload: Record<string, unknown>): void {
+  private assertJsonSafe(payload: object): void {
     const undefinedPath = findUndefinedPath(payload, 'choiceArgument');
     if (undefinedPath) {
       // Try to correlate with batch item metadata for richer diagnostics
@@ -564,7 +592,9 @@ export function buildUpdateCapTableCommand(
   params: Omit<CapTableBatchParams, 'actAs' | 'readAs'>,
   operations: CapTableBatchOperations
 ): CommandWithDisclosedContracts {
-  assertSafeOcfJson(operations, 'batch.operations');
+  // Only the operations object and its lists: each operation is checked below with a size budget of its own, so the
+  // number of operations is not limited here.
+  assertSafeOcfJson(operations, 'batch.operations', { envelopeDepth: 2 });
   assertExactBatchOperations(operations);
   const creates = requireOptionalOperationsArray(operations.creates, 'batch.operations.creates');
   const edits = requireOptionalOperationsArray(operations.edits, 'batch.operations.edits');

@@ -20,6 +20,7 @@ import {
   diffOcfObjects,
   ENTITY_OBJECT_TYPE_MAP,
   extractCantonOcfManifest,
+  extractCantonOcfManifestWithReport,
   FIELD_TO_ENTITY_TYPE,
   getCapTableState,
   getEntityTypeLabel,
@@ -38,6 +39,8 @@ import {
   ocfDeepEqual,
   parseOcfEntityInput,
   parseOcfObject,
+  planCapTableCreateBatches,
+  replicationComparison,
   SCHEMA_DEFAULT_EQUIVALENCE_RULES,
   SECURITY_ID_FIELD_TO_ENTITY_TYPE,
   sortTransactions,
@@ -47,11 +50,15 @@ import {
   type ComputeReplicationDiffOptions,
   type CreateFactoryParams,
   type CreateFactoryResult,
+  type DuplicateSourceItem,
   type ExtractCantonOcfOptions,
+  type IssuerMismatch,
   type OcfComparisonOptions,
   type OcfComparisonResult,
+  type OcfExtractionReport,
   type OcfManifest,
   type OcfMismatchError,
+  type PlannedCreateBatch,
   type ReplicationDiff,
   type ReplicationItem,
   type SchemaDefaultEquivalencePathMatcher,
@@ -80,6 +87,9 @@ void DEFAULT_INTERNAL_FIELDS;
 void diffOcfObjects;
 void ENTITY_OBJECT_TYPE_MAP;
 void extractCantonOcfManifest;
+const extractWithReport: (...args: Parameters<typeof extractCantonOcfManifest>) => Promise<OcfExtractionReport> =
+  extractCantonOcfManifestWithReport;
+void extractWithReport;
 void FIELD_TO_ENTITY_TYPE;
 void getCapTableState;
 void getEntityTypeLabel;
@@ -118,11 +128,17 @@ const edits: ReplicationItem[] = diff.edits;
 const deletes: ReplicationItem[] = diff.deletes;
 const conflicts: SecurityIdConflict[] = diff.conflicts;
 const total: number = diff.total;
+const duplicates: DuplicateSourceItem[] = diff.duplicates;
 void creates;
 void edits;
 void deletes;
 void conflicts;
 void total;
+void duplicates;
+const issuerMismatch: IssuerMismatch | undefined = diff.issuerMismatch;
+void issuerMismatch;
+const plannedBatches: PlannedCreateBatch[] = planCapTableCreateBatches([]);
+void plannedBatches;
 
 // computeReplicationDiff accepts ComputeReplicationDiffOptions
 const opts: ComputeReplicationDiffOptions = { cantonOcfData: cantonDataMap, reportDifferences: true };
@@ -134,7 +150,11 @@ const ocfDataMap: CantonOcfDataMap = buildCantonOcfDataMap(manifest);
 void ocfDataMap;
 
 // extractCantonOcfManifest options are typed
-const extractOpts: ExtractCantonOcfOptions = {};
+const extractOpts: ExtractCantonOcfOptions = {
+  concurrency: 4,
+  signal: new AbortController().signal,
+  onProgress: ({ completed, total: objects }) => void (completed / objects),
+};
 void extractOpts;
 
 // ocfCompare returns OcfComparisonResult
@@ -151,6 +171,7 @@ const cmpOpts: OcfComparisonOptions = {
   reportDifferences: false,
 };
 ocfCompare({}, {}, cmpOpts);
+ocfCompare({}, {}, replicationComparison('stockIssuance'));
 
 // createOcfMismatchError returns OcfMismatchError
 const mismatch: OcfMismatchError = createOcfMismatchError('msg', [], {}, {});

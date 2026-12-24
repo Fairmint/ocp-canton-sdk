@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient, TraceContext } from '@fairmint/canton-node-sdk';
+import { runBestEffort } from './utils/bestEffort';
 
 type SubmitTransactionParams = Parameters<LedgerJsonApiClient['submitAndWaitForTransaction']>[0];
 type SubmitTransactionResponse = Awaited<ReturnType<LedgerJsonApiClient['submitAndWaitForTransaction']>>;
@@ -73,16 +74,6 @@ function applyMergedCommandContext<T extends SubmitTransactionParams>(
     ...(context.submissionId !== undefined ? { submissionId: context.submissionId } : {}),
     ...(context.traceContext !== undefined ? { traceContext: context.traceContext } : {}),
   };
-}
-
-function runBestEffort(callback: (() => unknown) | undefined): void {
-  try {
-    void Promise.resolve(callback?.()).catch(() => {
-      // Observability hooks must not change ledger command outcomes.
-    });
-  } catch {
-    // Observability hooks must not change ledger command outcomes.
-  }
 }
 
 export function applyCommandContext<T extends SubmitTransactionParams>(

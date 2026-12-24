@@ -1,6 +1,7 @@
 /** Tests for OCF comparison utilities */
 
 import {
+  DEFAULT_INTERNAL_FIELDS,
   SCHEMA_DEFAULT_EQUIVALENCE_RULES,
   diffOcfObjects,
   isSchemaDefaultEquivalent,
@@ -63,8 +64,97 @@ describe('ocfDeepEqual', () => {
     expect(ocfDeepEqual({ data: undefined }, { data: {} })).toBe(true);
   });
 
-  test('returns true for whitespace-trimmed strings', () => {
-    expect(ocfDeepEqual({ name: 'Test' }, { name: '  Test  ' })).toBe(true);
+  test.each([
+    ['name', 'Test', '  Test  '],
+    ['id', '007', '7'],
+    ['security_id', '1', '1.0'],
+    ['custom_id', '1e3', '1000'],
+    ['custom_id', '0x10', '16'],
+    ['custom_id', '123456789012345678901', '123456789012345678902'],
+    ['comments', ['1.10'], ['1.1']],
+    ['stock_class_ids', ['01'], ['1']],
+    ['consideration_text', '2024-01-15', '2024-01-15T00:00:00Z'],
+  ])('compares the text field %s exactly: %j is not %j', (field, a, b) => {
+    expect(ocfDeepEqual({ [field]: a }, { [field]: a })).toBe(true);
+    expect(ocfDeepEqual({ [field]: a }, { [field]: b })).toBe(false);
+    expect(diffOcfObjects({ [field]: a }, { [field]: b })).toHaveLength(1);
+  });
+
+  test.each([
+    ['9007199254740993', '9007199254740992'],
+    // More digits than the ledger stores
+    [`1${'0'.repeat(28)}`, `1${'0'.repeat(27)}1`],
+    ['10000000000.0000000001', '10000000000.0000000002'],
+    ['1000', '1e3'],
+    ['16', '0x10'],
+    ['7', ' 7'],
+  ])('keeps Numerics apart that differ past float precision or are not OCF decimals: %s and %s', (a, b) => {
+    expect(ocfDeepEqual({ quantity: a }, { quantity: b })).toBe(false);
+    expect(diffOcfObjects({ quantity: a }, { quantity: b })).toHaveLength(1);
+  });
+
+  test.each([
+    ['+1.50', '1.5'],
+    ['0001', '1'],
+    ['-0.0', '0'],
+    ['.2', '0.2000000000'],
+  ])('compares decimal spellings of one value as equal: %s and %s', (a, b) => {
+    expect(ocfDeepEqual({ rate: a }, { rate: b })).toBe(true);
+    expect(diffOcfObjects({ rate: a }, { rate: b })).toEqual([]);
+  });
+
+  test('compares a JS number at the scale the ledger stores', () => {
+    expect(ocfDeepEqual({ amount: 0.1 + 0.2 }, { amount: '0.3' })).toBe(true);
+    expect(ocfDeepEqual({ amount: 1e21 }, { amount: '1000000000000000000000' })).toBe(true);
+    expect(ocfDeepEqual({ amount: 0.1 + 0.2 }, { amount: 0.3 })).toBe(true);
+    expect(ocfDeepEqual({ amount: 0.3 }, { amount: '0.30000001' })).toBe(false);
+  });
+
+  test('compares vestings as a set of dated rows, without zero rows', () => {
+    const rows = [
+      { date: '2024-02-01', amount: '5' },
+      { date: '2024-03-01', amount: '7' },
+    ];
+    const same = [{ date: '2024-03-01T00:00:00Z', amount: 7 }, { date: '2024-04-01', amount: '0.0' }, rows[0]];
+    expect(ocfDeepEqual({ vestings: rows }, { vestings: same })).toBe(true);
+    expect(diffOcfObjects({ vestings: same }, { vestings: rows })).toEqual([]);
+    expect(ocfDeepEqual({ vestings: [{ date: '2024-04-01', amount: '0' }] }, {})).toBe(true);
+
+    for (const other of [
+      [rows[0]],
+      [rows[0], rows[0], rows[1]],
+      [rows[0], { date: '2025-03-01', amount: '7' }],
+      [rows[0], { date: '2024-03-01', amount: '7.0000000001' }],
+      undefined,
+    ]) {
+      expect(ocfDeepEqual({ vestings: rows }, { vestings: other }, { ignoredFields: DEFAULT_INTERNAL_FIELDS })).toBe(
+        false
+      );
+    }
+  });
+
+  test('takes a property set to undefined in a vestings row as absent, as the writer does', () => {
+    const none = { date: '2024-02-01', amount: '0', note: undefined };
+    expect(ocfDeepEqual({ vestings: [none] }, {})).toBe(true);
+    expect(ocfDeepEqual({ vestings: [{ ...none, amount: '5' }] }, {})).toBe(false);
+  });
+
+  test('does not let an ignored field of a row hide that two vestings arrays are the same', () => {
+    const stored = [
+      { date: '2024-02-01', amount: '5' },
+      { date: '2024-03-01', amount: '7' },
+    ];
+    const source = [
+      { _id: 'row-3', date: '2024-04-01', amount: '0' },
+      { _id: 'row-2', date: '2024-03-01', amount: '7' },
+      { _id: 'row-1', date: '2024-02-01', amount: '5' },
+    ];
+    const options = { ignoredFields: DEFAULT_INTERNAL_FIELDS };
+    expect(DEFAULT_INTERNAL_FIELDS).toContain('_id');
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, options)).toBe(true);
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored }, { deprecatedFields: ['_id'] })).toBe(true);
+    expect(ocfDeepEqual({ vestings: source }, { vestings: stored })).toBe(false);
+    expect(ocfDeepEqual({ vestings: source.slice(1) }, { vestings: stored.slice(1) }, options)).toBe(false);
   });
 
   test('returns false for different values', () => {

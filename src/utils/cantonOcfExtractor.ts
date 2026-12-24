@@ -10,10 +10,12 @@
  * @module cantonOcfExtractor
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
+
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpErrorCodes } from '../errors/codes';
+import { OcpContractError } from '../errors/OcpContractError';
 import { OcpValidationError } from '../errors/OcpValidationError';
-import type { SupportedOcfReadType } from '../functions/OpenCapTable/capTable/damlToOcf';
 import { getEntityAsOcf } from '../functions/OpenCapTable/capTable/damlToOcf';
 import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { CapTableState } from '../functions/OpenCapTable/capTable/getCapTableState';
@@ -33,13 +35,16 @@ import { getStockPlanPoolAdjustmentAsOcf } from '../functions/OpenCapTable/stock
 import { getValuationAsOcf } from '../functions/OpenCapTable/valuation';
 import { getVestingTermsAsOcf } from '../functions/OpenCapTable/vestingTerms';
 import { getWarrantIssuanceAsOcf } from '../functions/OpenCapTable/warrantIssuance';
+import { runBestEffort } from './bestEffort';
 import {
   analyzeContractReadFailure,
   contractReadFailureCode,
   createDiagnosedContractReadError,
+  type ContractReadFailureKind,
 } from './contractReadDiagnostics';
 import { ledgerReadScope } from './readScope';
 import { tryIsoDateToDateString } from './typeConversions';
+import { requirePositiveInteger } from './validation';
 
 // ===== Transaction Sorting =====
 // These utilities ensure Canton transactions are sorted consistently with DB data.
@@ -371,20 +376,17 @@ export function sortTransactions(transactions: Array<Record<string, unknown>>): 
 }
 
 /**
- * Validate a transaction's sort boundary before adding it to an extracted manifest.
+ * Validate a transaction's sort boundary when it is read.
  *
  * Extraction handles conversion failures per source contract. Validating here keeps
  * malformed dates inside that same failure boundary, so partial extraction can skip
  * only the invalid contract instead of failing later while sorting the whole manifest.
  */
-function appendValidatedTransaction(
-  transactions: Array<Record<string, unknown>>,
-  transaction: Record<string, unknown>
-): void {
+function validatedTransaction(transaction: Record<string, unknown>): Record<string, unknown> {
   // Validation only (fail fast on malformed dates); the effective weight context
   // is computed once across the full transaction set inside sortTransactions.
   buildTransactionSortKey(transaction);
-  transactions.push(transaction);
+  return transaction;
 }
 
 /**
@@ -443,55 +445,6 @@ const TRANSACTION_ENTITY_TYPES: Set<OcfEntityType> = new Set([
 ]);
 
 /**
- * Entity types supported by getEntityAsOcf dispatcher.
- * This matches the SupportedOcfReadType from damlToOcf.ts.
- */
-const SUPPORTED_READ_TYPES: Set<SupportedOcfReadType> = new Set<SupportedOcfReadType>([
-  // Acceptance types
-  'stockAcceptance',
-  'convertibleAcceptance',
-  'equityCompensationAcceptance',
-  'warrantAcceptance',
-  // Stock class adjustments
-  'stockClassConversionRatioAdjustment',
-  'stockClassSplit',
-  'stockConsolidation',
-  // Valuation and vesting
-  'valuation',
-  'vestingAcceleration',
-  'vestingEvent',
-  'vestingStart',
-  // Other stock operations
-  'stockRetraction',
-  'stockConversion',
-  'stockPlanReturnToPool',
-  'stockReissuance',
-  'stockRepurchase',
-  // Warrant operations
-  'warrantExercise',
-  'warrantRetraction',
-  'warrantTransfer',
-  'warrantCancellation',
-  // Convertible operations
-  'convertibleConversion',
-  'convertibleRetraction',
-  'convertibleTransfer',
-  'convertibleCancellation',
-  // Equity compensation
-  'equityCompensationRelease',
-  'equityCompensationRepricing',
-  'equityCompensationRetraction',
-  'equityCompensationTransfer',
-  'equityCompensationCancellation',
-  // Transfer/cancellation
-  'stockTransfer',
-  'stockCancellation',
-  // Stakeholder events
-  'stakeholderRelationshipChangeEvent',
-  'stakeholderStatusChangeEvent',
-]);
-
-/**
  * OCF manifest structure compatible with processCapTable / buildCaptableInput.
  */
 export interface OcfManifest {
@@ -513,25 +466,259 @@ export interface OcfManifest {
 export interface ExtractCantonOcfOptions {
   /** Log progress to console. Default: false */
   verbose?: boolean;
-  /** Callback for logging (defaults to console.log when verbose) */
+  /** Callback for logging (defaults to console.log when verbose). An error in it is ignored. */
   logger?: (message: string) => void;
   /** Optional Canton read scope for issuer-visible child contracts */
   readAs?: string[];
   /**
-   * Compatibility mode for callers that intentionally accept partial manifests.
+   * Whether an object that the cap table lists but cannot be read or converted fails the extraction. Default: true.
    *
-   * Default: true. Non-benign child read or conversion failures still throw with
-   * classified diagnostics. Archived or not-found contracts remain soft-skipped
-   * regardless of this flag.
+   * A failed read or conversion throws at once. Contracts that the ledger does not return are collected, and the
+   * extraction throws one CONTRACT_NOT_FOUND error at the end. Its classification says whether the cap table was
+   * updated since `cantonState` was read (`stale_cap_table_state`: read the state again and retry) or is still active
+   * (`missing_cap_table_objects`: the objects are pruned or not visible to the reader). Without that error a caller
+   * would take a missing object for one to create.
    *
-   * Set to false to log and skip classified non-benign read or conversion failures
-   * instead of throwing, returning a partial manifest.
+   * Set to false to log and skip such objects, returning a partial manifest. `extractCantonOcfManifestWithReport`
+   * lists what was skipped.
    */
   failOnReadErrors?: boolean;
+  /** How many contracts to read at the same time. Default: 10. The manifest does not depend on it. */
+  concurrency?: number;
+  /** Stops the extraction, which then rejects with the signal's reason. */
+  signal?: AbortSignal;
+  /** Called after each object is read or skipped. An error in it is ignored. */
+  onProgress?: (progress: ExtractionProgress) => void;
+  /**
+   * How many reads in a row may fail for a network reason, each after its retry, before a partial extraction throws
+   * too. Default: three times `concurrency`. During an outage a "partial" manifest would hold almost nothing, but a blip
+   * fails all the reads under way together. Whatever the limit, it also throws when every listed object fails so. With
+   * `failOnReadErrors` the first such failure throws anyway.
+   */
+  maxConsecutiveNetworkFailures?: number;
 }
 
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** How far an extraction has come. */
+export interface ExtractionProgress {
+  /** Objects read or skipped so far */
+  completed: number;
+  /** Objects that the cap table lists, an issuer that `getCapTableState` did not find included */
+  total: number;
+}
+
+/** An object that the cap table lists and a partial manifest lacks. */
+export interface SkippedCantonObject {
+  entityType: OcfEntityType;
+  /** Absent for an issuer that `getCapTableState` did not find: only the issuer's own contract holds its ID. */
+  objectId?: string;
+  contractId: string;
+  /** Why the object could not be read; `not_found` when the ledger returned no contract. */
+  reason: ContractReadFailureKind;
+  /** The message of the underlying error */
+  message: string;
+}
+
+/** A manifest with the objects it lacks. */
+export interface OcfExtractionReport {
+  manifest: OcfManifest;
+  /** In cap table order. Always empty when `failOnReadErrors` is true, which throws instead. */
+  skipped: SkippedCantonObject[];
+}
+
+const DEFAULT_EXTRACTION_CONCURRENCY = 10;
+/** The default stop threshold in rounds of parallel reads. */
+const NETWORK_FAILURE_ROUNDS = 3;
+const MAX_READ_ATTEMPTS = 2;
+const READ_RETRY_DELAY_MS = 2000;
+/** How many missing objects an error message names. */
+const MISSING_OBJECT_SAMPLE_SIZE = 5;
+
+type OcfRecord = Record<string, unknown>;
+
+interface ListedObject {
+  entityType: OcfEntityType;
+  objectId: string;
+  contractId: string;
+}
+
+interface ManifestEntry {
+  section: keyof OcfManifest;
+  data: OcfRecord;
+}
+
+type EntityReader = (
+  client: LedgerJsonApiClient,
+  params: { contractId: string; readAs?: string[] }
+) => Promise<ManifestEntry>;
+
+const manifestEntry = (section: keyof OcfManifest, data: object): ManifestEntry => ({
+  section,
+  data: data as OcfRecord,
+});
+const transactionEntry = (data: object): ManifestEntry =>
+  manifestEntry('transactions', validatedTransaction(data as OcfRecord));
+
+/** The entity types with a read function of their own. The generic dispatcher reads the other transactions. */
+const ENTITY_READERS: Partial<Record<OcfEntityType, EntityReader>> = {
+  issuer: async (client, params) => manifestEntry('issuer', (await getIssuerAsOcf(client, params)).data),
+  stakeholder: async (client, params) =>
+    manifestEntry('stakeholders', (await getStakeholderAsOcf(client, params)).stakeholder),
+  stockClass: async (client, params) =>
+    manifestEntry('stockClasses', (await getStockClassAsOcf(client, params)).stockClass),
+  stockPlan: async (client, params) => manifestEntry('stockPlans', (await getStockPlanAsOcf(client, params)).stockPlan),
+  vestingTerms: async (client, params) =>
+    manifestEntry('vestingTerms', (await getVestingTermsAsOcf(client, params)).vestingTerms),
+  valuation: async (client, params) => manifestEntry('valuations', (await getValuationAsOcf(client, params)).valuation),
+  document: async (client, params) => manifestEntry('documents', (await getDocumentAsOcf(client, params)).document),
+  financing: async (client, { contractId, ...readScope }) =>
+    manifestEntry('financings', (await getEntityAsOcf(client, 'financing', contractId, readScope)).data),
+  stockLegendTemplate: async (client, params) =>
+    manifestEntry('stockLegendTemplates', (await getStockLegendTemplateAsOcf(client, params)).stockLegendTemplate),
+  stockIssuance: async (client, params) =>
+    transactionEntry((await getStockIssuanceAsOcf(client, params)).stockIssuance),
+  convertibleIssuance: async (client, params) =>
+    transactionEntry((await getConvertibleIssuanceAsOcf(client, params)).event),
+  warrantIssuance: async (client, params) =>
+    transactionEntry((await getWarrantIssuanceAsOcf(client, params)).warrantIssuance),
+  equityCompensationIssuance: async (client, params) =>
+    transactionEntry((await getEquityCompensationIssuanceAsOcf(client, params)).event),
+  equityCompensationExercise: async (client, params) =>
+    transactionEntry((await getEquityCompensationExerciseAsOcf(client, params)).event),
+  stockClassAuthorizedSharesAdjustment: async (client, params) =>
+    transactionEntry((await getStockClassAuthorizedSharesAdjustmentAsOcf(client, params)).event),
+  issuerAuthorizedSharesAdjustment: async (client, params) =>
+    transactionEntry((await getIssuerAuthorizedSharesAdjustmentAsOcf(client, params)).event),
+  stockPlanPoolAdjustment: async (client, params) =>
+    transactionEntry((await getStockPlanPoolAdjustmentAsOcf(client, params)).event),
+};
+
+/** Read one contract as OCF, with the manifest section it belongs to. */
+async function readManifestEntry(
+  client: LedgerJsonApiClient,
+  { entityType, contractId }: ListedObject,
+  readScope: ReturnType<typeof ledgerReadScope>
+): Promise<ManifestEntry> {
+  const readEntity = ENTITY_READERS[entityType];
+  if (readEntity) return readEntity(client, { contractId, ...readScope });
+
+  // Never leave a type out of the manifest without a word: a diff would create or delete all of its objects.
+  if (!TRANSACTION_ENTITY_TYPES.has(entityType)) {
+    throw new OcpValidationError('entityType', `Extraction does not support ${entityType}`, {
+      code: OcpErrorCodes.UNKNOWN_ENTITY_TYPE,
+      receivedValue: entityType,
+    });
+  }
+  const data: OcfRecord = { ...(await getEntityAsOcf(client, entityType, contractId, readScope)).data };
+  if (typeof data.object_type !== 'string') {
+    throw new OcpValidationError('object_type', `Converter returned a transaction without object_type: ${entityType}`, {
+      code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+    });
+  }
+  return transactionEntry(data);
+}
+
+/**
+ * Run `work` on each item with at most `concurrency` at a time. The first failure, or an aborted `signal`, rejects at
+ * once and starts no further item; the signal passed to `work` then ends its waits.
+ */
+async function forEachConcurrently<Item>(
+  items: readonly Item[],
+  concurrency: number,
+  signal: AbortSignal | undefined,
+  work: (item: Item, index: number, signal: AbortSignal) => Promise<void>
+): Promise<void> {
+  signal?.throwIfAborted();
+  const stop = new AbortController();
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop.signal.addEventListener('abort', () => reject(stop.signal.reason as Error), { once: true });
+  });
+  const forwardAbort = (): void => stop.abort(signal?.reason);
+  signal?.addEventListener('abort', forwardAbort, { once: true });
+
+  let nextIndex = 0;
+  const runWorker = async (): Promise<void> => {
+    while (!stop.signal.aborted && nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        await work(items[index] as Item, index, stop.signal);
+      } catch (error) {
+        stop.abort(error);
+      }
+    }
+  };
+
+  try {
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, runWorker);
+    await Promise.race([Promise.all(workers), stopped]);
+  } finally {
+    signal?.removeEventListener('abort', forwardAbort);
+  }
+}
+
+/** The result of `work`, or a rejection as soon as `signal` is aborted. */
+async function unlessAborted<Result>(signal: AbortSignal | undefined, work: () => Promise<Result>): Promise<Result> {
+  if (!signal) return work();
+  signal.throwIfAborted();
+  const done = new AbortController();
+  const aborted = new Promise<never>((_resolve, reject) => {
+    const abort = (): void => reject(signal.reason as Error);
+    signal.addEventListener('abort', abort, { once: true, signal: done.signal });
+  });
+  try {
+    return await Promise.race([work(), aborted]);
+  } finally {
+    done.abort();
+  }
+}
+
+/** Whether the ledger still holds the cap table that a state was read from, or `undefined` when it does not say. */
+async function isCapTableActive(
+  client: LedgerJsonApiClient,
+  { capTableContractId }: CapTableState,
+  readScope: ReturnType<typeof ledgerReadScope>
+): Promise<boolean | undefined> {
+  try {
+    const events = await client.getEventsByContractId({ contractId: capTableContractId, ...readScope });
+    return !events.archived;
+  } catch {
+    // The missing objects are the error to report; this read only explains them.
+    return undefined;
+  }
+}
+
+async function missingObjectsError(
+  client: LedgerJsonApiClient,
+  cantonState: CapTableState,
+  readScope: ReturnType<typeof ledgerReadScope>,
+  missing: readonly SkippedCantonObject[],
+  total: number
+): Promise<OcpContractError> {
+  const isActive = await isCapTableActive(client, cantonState, readScope);
+  const names = missing
+    .slice(0, MISSING_OBJECT_SAMPLE_SIZE)
+    .map(({ entityType, objectId }) => (objectId === undefined ? entityType : `${entityType}/${objectId}`));
+  const more = missing.length > names.length ? ` and ${missing.length - names.length} more` : '';
+  const explanation =
+    isActive === false
+      ? 'The cap table was updated after its state was read. Read the state again and retry.'
+      : 'They may be pruned, or not visible to the reading parties.';
+  return new OcpContractError(
+    `The ledger does not return ${missing.length} of the ${total} objects that the cap table lists: ` +
+      `${names.join(', ')}${more}. ${explanation}`,
+    {
+      code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+      contractId: cantonState.capTableContractId,
+      classification: isActive === false ? 'stale_cap_table_state' : 'missing_cap_table_objects',
+      context: {
+        operation: 'extractCantonOcfManifest',
+        missingCount: missing.length,
+        totalCount: total,
+        missingObjects: names,
+        capTableActive: isActive ?? 'unknown',
+      },
+    }
+  );
 }
 
 /**
@@ -561,12 +748,122 @@ export async function extractCantonOcfManifest(
   cantonState: CapTableState,
   options: ExtractCantonOcfOptions = {}
 ): Promise<OcfManifest> {
-  const { verbose = false, failOnReadErrors = true, readAs } = options;
-  // eslint-disable-next-line no-console
-  const log = options.logger ?? (verbose ? (msg: string) => console.log(msg) : () => {});
-  const readScopeOpts = ledgerReadScope({ readAs });
+  return (await extractCantonOcfManifestWithReport(client, cantonState, options)).manifest;
+}
 
-  const result: OcfManifest = {
+/**
+ * Extract like `extractCantonOcfManifest`, and also list the objects that a partial manifest lacks. Do not compute a
+ * replication diff from a manifest with skipped objects: it cannot compare them.
+ */
+export async function extractCantonOcfManifestWithReport(
+  client: LedgerJsonApiClient,
+  cantonState: CapTableState,
+  options: ExtractCantonOcfOptions = {}
+): Promise<OcfExtractionReport> {
+  const { verbose = false, failOnReadErrors = true, readAs, signal, onProgress } = options;
+  const concurrency = requirePositiveInteger(options.concurrency ?? DEFAULT_EXTRACTION_CONCURRENCY, 'concurrency');
+  const maxConsecutiveNetworkFailures = requirePositiveInteger(
+    options.maxConsecutiveNetworkFailures ?? NETWORK_FAILURE_ROUNDS * concurrency,
+    'maxConsecutiveNetworkFailures'
+  );
+  // eslint-disable-next-line no-console
+  const logger = options.logger ?? (verbose ? (msg: string) => console.log(msg) : () => {});
+  const log = (message: string): void => runBestEffort(() => logger(message));
+  const readScope = ledgerReadScope({ readAs });
+
+  // The cap table names its issuer by contract only. getCapTableState leaves the issuer out of contractIds when the
+  // ledger does not return that contract, so there is nothing left to read: it is a missing object like any other.
+  const missingIssuer: SkippedCantonObject[] =
+    cantonState.issuerContractId && !cantonState.contractIds.get('issuer')?.size
+      ? [
+          {
+            entityType: 'issuer',
+            contractId: cantonState.issuerContractId,
+            reason: 'not_found',
+            message: 'The ledger did not return the issuer contract when the cap table state was read',
+          },
+        ]
+      : [];
+
+  const listedObjects = [...cantonState.contractIds].flatMap(([entityType, idToContractId]) =>
+    [...idToContractId].map(([objectId, contractId]): ListedObject => ({ entityType, objectId, contractId }))
+  );
+  const total = listedObjects.length;
+  // Results are kept by position, so the manifest does not depend on which read finishes first.
+  const entries = new Array<ManifestEntry | undefined>(total);
+  const skippedByPosition = new Array<SkippedCantonObject | undefined>(total);
+  let completed = 0;
+  const reportCompleted = (): void => {
+    completed += 1;
+    const progress = { completed, total: total + missingIssuer.length };
+    runBestEffort(() => onProgress?.(progress));
+  };
+  let consecutiveNetworkFailures = 0;
+
+  for (const { contractId, message } of missingIssuer) {
+    log(`  ⚠️ No issuer [not_found]: ${message} (${contractId})`);
+    reportCompleted();
+  }
+
+  await forEachConcurrently(listedObjects, concurrency, signal, async (listed, index, stopSignal) => {
+    const { entityType, objectId, contractId } = listed;
+    const name = `${entityType}/${objectId}`;
+
+    for (let attempts = 1; entries[index] === undefined; attempts += 1) {
+      try {
+        entries[index] = await readManifestEntry(client, listed, readScope);
+        consecutiveNetworkFailures = 0;
+      } catch (error) {
+        const cause = error instanceof Error ? error : new Error(String(error));
+        const { classification, retryable, benignMissing } = analyzeContractReadFailure(error);
+        if (attempts < MAX_READ_ATTEMPTS && retryable) {
+          log(`  ⏳ Transient error fetching ${name}, retrying in ${READ_RETRY_DELAY_MS / 1000}s...`);
+          await sleep(READ_RETRY_DELAY_MS, undefined, { signal: stopSignal });
+          continue;
+        }
+
+        log(`  ⚠️ Failed to fetch ${name} [${classification}]: ${cause.message}`);
+        consecutiveNetworkFailures = classification === 'network' ? consecutiveNetworkFailures + 1 : 0;
+        // A small book has too few objects to reach the limit, so all of them failing is an outage as well.
+        const isOutage = consecutiveNetworkFailures >= Math.min(maxConsecutiveNetworkFailures, total);
+        if (isOutage || (failOnReadErrors && !benignMissing)) {
+          const failure = `Failed to fetch ${name} (${classification})`;
+          throw createDiagnosedContractReadError({
+            message: failOnReadErrors
+              ? failure
+              : `Stopped after ${consecutiveNetworkFailures} reads in a row failed. ${failure}`,
+            contractId,
+            code: contractReadFailureCode(classification),
+            cause,
+            diagnostics: {
+              classification,
+              operation: 'extractCantonOcfManifest',
+              entityType,
+              objectId,
+              contractId,
+              attempts,
+              ...readScope,
+            },
+          });
+        }
+        if (!failOnReadErrors) log('  -> Continuing with partial manifest because failOnReadErrors=false');
+        skippedByPosition[index] = { ...listed, reason: classification, message: cause.message };
+        break;
+      }
+    }
+
+    if (stopSignal.aborted) return;
+    reportCompleted();
+  });
+
+  const skipped = [...missingIssuer, ...skippedByPosition.filter((item) => item !== undefined)];
+  if (failOnReadErrors && skipped.length > 0) {
+    throw await unlessAborted(signal, async () =>
+      missingObjectsError(client, cantonState, readScope, skipped, total + missingIssuer.length)
+    );
+  }
+
+  const manifest: OcfManifest = {
     issuer: null,
     stockClasses: [],
     stockPlans: [],
@@ -578,202 +875,21 @@ export async function extractCantonOcfManifest(
     financings: [],
     stockLegendTemplates: [],
   };
-
-  // Fetch issuer — only if getCapTableState confirmed the contract is alive
-  // (i.e., issuer is present in contractIds). A stale issuerContractId (contract
-  // archived/not visible) is excluded from contractIds by getCapTableState, so
-  // we skip it here to avoid a redundant 404 that would abort extraction.
-  const issuerContractEntry = cantonState.contractIds.get('issuer');
-  if (issuerContractEntry && issuerContractEntry.size > 0) {
-    const issuerIteratorResult = issuerContractEntry.entries().next();
-    if (issuerIteratorResult.done) {
-      throw new OcpValidationError('contractIds.issuer', 'Expected a non-empty issuer contract entry', {
-        code: OcpErrorCodes.INVALID_FORMAT,
-        receivedValue: issuerContractEntry,
-      });
-    }
-    const [issuerId, issuerCid] = issuerIteratorResult.value;
-    let issuerLastError: Error | null = null;
-    let issuerAttempts = 0;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      issuerAttempts = attempt + 1;
-      try {
-        const issuerResult = await getIssuerAsOcf(client, {
-          contractId: issuerCid,
-          ...readScopeOpts,
-        });
-        result.issuer = issuerResult.data;
-        issuerLastError = null;
-        break;
-      } catch (error) {
-        issuerLastError = error instanceof Error ? error : new Error(String(error));
-        const outcome = analyzeContractReadFailure(error);
-        if (attempt === 0 && outcome.retryable) {
-          log(`  ⏳ Transient error fetching issuer/${issuerId}, retrying in 2s...`);
-          await sleep(2000);
-          continue;
-        }
-        break;
-      }
-    }
-    if (issuerLastError) {
-      const outcome = analyzeContractReadFailure(issuerLastError);
-      log(`  ⚠️ Failed to fetch issuer/${issuerId} [${outcome.classification}]: ${issuerLastError.message}`);
-      if (!outcome.benignMissing) {
-        const diagnosedError = createDiagnosedContractReadError({
-          message: `Failed to fetch issuer/${issuerId} (${outcome.classification})`,
-          contractId: issuerCid,
-          code: contractReadFailureCode(outcome.classification),
-          cause: issuerLastError,
-          diagnostics: {
-            classification: outcome.classification,
-            operation: 'extractCantonOcfManifest',
-            entityType: 'issuer',
-            objectId: issuerId,
-            contractId: issuerCid,
-            attempts: issuerAttempts,
-            ...ledgerReadScope({ readAs }),
-          },
-        });
-        if (failOnReadErrors) {
-          throw diagnosedError;
-        }
-        log('  -> Continuing with partial manifest because failOnReadErrors=false');
-      }
-    }
-  } else if (cantonState.issuerContractId) {
-    log(`  ⚠️ Skipping issuer fetch: contract ${cantonState.issuerContractId} not in contractIds (likely archived)`);
-  }
-
-  // Process each entity type from the cap table (issuer handled above)
-  for (const [entityType, idToContractId] of cantonState.contractIds) {
-    if (entityType === 'issuer') continue;
-    for (const [objectId, contractId] of idToContractId) {
-      let lastError: Error | null = null;
-      let readAttempts = 0;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        readAttempts = attempt + 1;
-        try {
-          // Handle core objects with their specific functions
-          if (entityType === 'stakeholder') {
-            const { stakeholder } = await getStakeholderAsOcf(client, { contractId, ...readScopeOpts });
-            result.stakeholders.push(stakeholder as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockClass') {
-            const { stockClass } = await getStockClassAsOcf(client, { contractId, ...readScopeOpts });
-            result.stockClasses.push(stockClass as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockPlan') {
-            const { stockPlan } = await getStockPlanAsOcf(client, { contractId, ...readScopeOpts });
-            result.stockPlans.push(stockPlan as unknown as Record<string, unknown>);
-          } else if (entityType === 'vestingTerms') {
-            const { vestingTerms } = await getVestingTermsAsOcf(client, { contractId, ...readScopeOpts });
-            result.vestingTerms.push(vestingTerms as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockIssuance') {
-            const { stockIssuance } = await getStockIssuanceAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, stockIssuance as unknown as Record<string, unknown>);
-          } else if (entityType === 'convertibleIssuance') {
-            const { event } = await getConvertibleIssuanceAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'warrantIssuance') {
-            const { warrantIssuance } = await getWarrantIssuanceAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, warrantIssuance as unknown as Record<string, unknown>);
-          } else if (entityType === 'equityCompensationIssuance') {
-            const { event } = await getEquityCompensationIssuanceAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'equityCompensationExercise') {
-            const { event } = await getEquityCompensationExerciseAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockClassAuthorizedSharesAdjustment') {
-            const { event } = await getStockClassAuthorizedSharesAdjustmentAsOcf(client, {
-              contractId,
-              ...readScopeOpts,
-            });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'issuerAuthorizedSharesAdjustment') {
-            const { event } = await getIssuerAuthorizedSharesAdjustmentAsOcf(client, {
-              contractId,
-              ...readScopeOpts,
-            });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockPlanPoolAdjustment') {
-            const { event } = await getStockPlanPoolAdjustmentAsOcf(client, { contractId, ...readScopeOpts });
-            appendValidatedTransaction(result.transactions, event as unknown as Record<string, unknown>);
-          } else if (entityType === 'valuation') {
-            const { valuation } = await getValuationAsOcf(client, { contractId, ...readScopeOpts });
-            result.valuations.push(valuation as unknown as Record<string, unknown>);
-          } else if (entityType === 'document') {
-            const { document } = await getDocumentAsOcf(client, { contractId, ...readScopeOpts });
-            result.documents.push(document);
-          } else if (entityType === 'financing') {
-            const { data } = await getEntityAsOcf(client, 'financing', contractId, readScopeOpts);
-            result.financings.push(data as unknown as Record<string, unknown>);
-          } else if (entityType === 'stockLegendTemplate') {
-            const { stockLegendTemplate } = await getStockLegendTemplateAsOcf(client, {
-              contractId,
-              ...readScopeOpts,
-            });
-            result.stockLegendTemplates.push(stockLegendTemplate as unknown as Record<string, unknown>);
-          } else if (SUPPORTED_READ_TYPES.has(entityType) && TRANSACTION_ENTITY_TYPES.has(entityType)) {
-            // Handle remaining transaction types with the generic dispatcher
-            const supportedType = entityType as SupportedOcfReadType;
-            const { data } = await getEntityAsOcf(client, supportedType, contractId, readScopeOpts);
-            const txData: Record<string, unknown> = { ...data };
-            if (typeof txData.object_type !== 'string') {
-              throw new OcpValidationError(
-                'object_type',
-                `Converter returned a transaction without object_type: ${entityType}`,
-                { code: OcpErrorCodes.REQUIRED_FIELD_MISSING }
-              );
-            }
-            appendValidatedTransaction(result.transactions, txData);
-          }
-          // Unsupported types are silently skipped
-          lastError = null;
-          break;
-        } catch (error) {
-          lastError = error instanceof Error ? error : new Error(String(error));
-          const outcome = analyzeContractReadFailure(error);
-          if (attempt === 0 && outcome.retryable) {
-            log(`  ⏳ Transient error fetching ${entityType}/${objectId}, retrying in 2s...`);
-            await sleep(2000);
-            continue;
-          }
-          break;
-        }
-      }
-      if (lastError) {
-        const outcome = analyzeContractReadFailure(lastError);
-        log(`  ⚠️ Failed to fetch ${entityType}/${objectId} [${outcome.classification}]: ${lastError.message}`);
-        if (!outcome.benignMissing) {
-          const diagnosedError = createDiagnosedContractReadError({
-            message: `Failed to fetch ${entityType}/${objectId} (${outcome.classification})`,
-            contractId,
-            code: contractReadFailureCode(outcome.classification),
-            cause: lastError,
-            diagnostics: {
-              classification: outcome.classification,
-              operation: 'extractCantonOcfManifest',
-              entityType,
-              objectId,
-              contractId,
-              attempts: readAttempts,
-              ...ledgerReadScope({ readAs }),
-            },
-          });
-          if (failOnReadErrors) {
-            throw diagnosedError;
-          }
-          log('  -> Continuing with partial manifest because failOnReadErrors=false');
-        }
-      }
+  for (const entry of entries) {
+    if (entry === undefined) continue;
+    if (entry.section === 'issuer') {
+      manifest.issuer = entry.data;
+    } else {
+      manifest[entry.section].push(entry.data);
     }
   }
 
   // Sort transactions by date with domain-aware same-day ordering
   // This matches the DB loader behavior (buildCaptableInput uses sortTransactions)
   // and is critical for consistent cap table processing results
-  result.transactions = sortTransactions(result.transactions);
+  manifest.transactions = sortTransactions(manifest.transactions);
 
-  return result;
+  return { manifest, skipped };
 }
 
 /**

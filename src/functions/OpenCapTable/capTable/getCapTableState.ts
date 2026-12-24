@@ -160,6 +160,14 @@ export interface CapTableState {
    * submitting batch commands (avoiding DAML "security_id already exists" errors).
    */
   securityIds: Map<OcfEntityType, Set<string>>;
+
+  /**
+   * Map of issuance entity type to (security_id → Contract ID of the issuance that holds it).
+   *
+   * `getCapTableState` always fills it. Optional so that a state built elsewhere stays valid; without it
+   * computeReplicationDiff cannot tell which issuance holds a security_id.
+   */
+  securityIdContracts?: Map<OcfEntityType, Map<string, string>>;
 }
 
 /** CapTable state plus fields needed for ArchiveCapTable / batch commands. */
@@ -261,6 +269,7 @@ async function buildCapTableStateFromCreatedEvent(
   // Build security_id maps from *_by_security_id payload fields
   // These track security_id uniqueness for issuance types
   const securityIds = new Map<OcfEntityType, Set<string>>();
+  const securityIdContracts = new Map<OcfEntityType, Map<string, string>>();
 
   for (const [field, entityType] of Object.entries(SECURITY_ID_FIELD_TO_ENTITY_TYPE)) {
     const fieldData = payload[field];
@@ -270,6 +279,7 @@ async function buildCapTableStateFromCreatedEvent(
 
       if (entries.length > 0) {
         securityIds.set(entityType, new Set(entries.map(([key]) => key)));
+        securityIdContracts.set(entityType, new Map(entries));
       }
     }
   }
@@ -326,6 +336,7 @@ async function buildCapTableStateFromCreatedEvent(
     entities,
     contractIds,
     securityIds,
+    securityIdContracts,
   };
 }
 

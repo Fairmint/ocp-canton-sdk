@@ -2,7 +2,7 @@
 
 import { CapTable } from '@fairmint/open-captable-protocol-daml-js/lib/Fairmint/OpenCapTable/CapTable/module';
 import { OcpErrorCodes, OcpValidationError } from '../../src/errors';
-import type { CapTableBatchOperations } from '../../src/functions/OpenCapTable/capTable';
+import type { CapTableBatchCapacityCheck, CapTableBatchOperations } from '../../src/functions/OpenCapTable/capTable';
 import { buildUpdateCapTableCommand, CapTableBatch, ENTITY_TAG_MAP } from '../../src/functions/OpenCapTable/capTable';
 import type {
   OcfStakeholder,
@@ -435,6 +435,64 @@ describe('CapTableBatch', () => {
     });
   });
 
+  describe('capacity', () => {
+    const currentState = { entities: new Map([['stakeholder' as const, new Set(['sh-1', 'sh-2', 'sh-3'])]]) };
+    const buildDelete = (capacity: Omit<CapTableBatchCapacityCheck, 'currentState'>, warn = jest.fn()) => {
+      const logger = { debug: jest.fn(), info: jest.fn(), warn, error: jest.fn() };
+      new CapTableBatch({
+        capTableContractId: 'cap-table-123',
+        actAs: ['party-1'],
+        logger,
+        capacity: { currentState, ...capacity },
+      })
+        .delete('stakeholder', 'sh-1')
+        .build();
+      return warn;
+    };
+
+    it('builds a batch over the limit with a warning by default', () => {
+      const warn = buildDelete({ maxObjects: 2 });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('(3 objects) is likely over the size limit'),
+        expect.objectContaining({ status: 'exceeded', objectsInView: 3, contractId: 'cap-table-123' })
+      );
+    });
+
+    it('warns near the limit, says nothing below it, and survives a broken logger', () => {
+      expect(buildDelete({ warnAt: 3 })).toHaveBeenCalledWith(
+        expect.stringContaining('is close to the size limit'),
+        expect.objectContaining({ status: 'approaching' })
+      );
+      expect(buildDelete({})).not.toHaveBeenCalled();
+      expect(() =>
+        buildDelete(
+          { warnAt: 3 },
+          jest.fn(() => {
+            throw new Error('Logger down');
+          })
+        )
+      ).not.toThrow();
+    });
+
+    it('needs a logger unless it refuses', () => {
+      const params = { capTableContractId: 'cap-table-123', actAs: ['party-1'] };
+
+      expect(() => new CapTableBatch({ ...params, capacity: { currentState } })).toThrow(
+        expect.objectContaining({ name: 'OcpValidationError', fieldPath: 'batch.logger' })
+      );
+      expect(() => new CapTableBatch({ ...params, capacity: { currentState, enforce: true } })).not.toThrow();
+    });
+
+    it('refuses a batch over the limit only when asked to', () => {
+      expect(() => buildDelete({ maxObjects: 2, enforce: true })).toThrow(
+        expect.objectContaining({ name: 'OcpContractError', classification: 'cap_table_capacity_exceeded' })
+      );
+      expect(() => buildDelete({ maxObjects: 3, enforce: true })).not.toThrow();
+    });
+  });
+
   describe('execute()', () => {
     it('should throw error when no client provided', async () => {
       const batch = new CapTableBatch({
@@ -469,6 +527,38 @@ describe('CapTableBatch', () => {
 
       await expect(batch.execute()).rejects.toThrow(/Batch execution failed: DAML_FAILURE: Invalid contract/);
       await expect(batch.execute()).rejects.toThrow(/\[batch: 1 creates, 0 edits, 0 deletes; types: Stakeholder\]/);
+    });
+
+    it.each([
+      ['message', new Error('HTTP 400: MaxViewSizeExceeded(view size = 10500000, max = 10485760)')],
+      [
+        'response body',
+        Object.assign(new Error('HTTP 400'), { context: { code: 'MAX_VIEW_SIZE_EXCEEDED', cause: 'Too large' } }),
+      ],
+      ['cause', Object.assign(new Error('Submission failed'), { cause: new Error('MaxViewSizeExceeded') })],
+    ])('says that a retry cannot help when the %s names the view size limit', async (_where, ledgerError) => {
+      const submitAndWaitForTransaction = jest.fn().mockRejectedValue(ledgerError);
+      const batch = new CapTableBatch({ capTableContractId: 'cap-table-123', actAs: ['party-1'] }, {
+        submitAndWaitForTransaction,
+      } as never);
+
+      await expect(batch.delete('stakeholder', 'sh-123').execute()).rejects.toMatchObject({
+        code: OcpErrorCodes.CHOICE_FAILED,
+        classification: 'cap_table_capacity_exceeded',
+        message: expect.stringMatching(/^Batch execution failed: .* A retry cannot help\.$/),
+      });
+    });
+
+    it('keeps the classification of any other failure', async () => {
+      const submitAndWaitForTransaction = jest.fn().mockRejectedValue(new Error('DAML_FAILURE: view'));
+      const batch = new CapTableBatch({ capTableContractId: 'cap-table-123', actAs: ['party-1'] }, {
+        submitAndWaitForTransaction,
+      } as never);
+
+      await expect(batch.delete('stakeholder', 'sh-123').execute()).rejects.toMatchObject({
+        classification: 'contract_error',
+        message: expect.not.stringContaining('retry'),
+      });
     });
 
     it('should include multiple entity types in error context', async () => {
@@ -986,6 +1076,81 @@ describe('buildUpdateCapTableCommand', () => {
         expectedType: 'array',
       })
     );
+  });
+
+  const stakeholder = (id: string, comments?: string[]): OcfStakeholder => ({
+    object_type: 'STAKEHOLDER',
+    id,
+    name: { legal_name: 'John Doe' },
+    stakeholder_type: 'INDIVIDUAL',
+    ...(comments ? { comments } : {}),
+  });
+
+  it('accepts a batch whose operations together exceed the budget of one JSON walk', () => {
+    const comments = Array.from({ length: 130 }, (_, index) => `Comment ${index}`);
+    const creates = Array.from({ length: 2_000 }, (_, index) => ({
+      type: 'stakeholder' as const,
+      data: stakeholder(`sh-${index}`, comments),
+    }));
+
+    const { command } = buildUpdateCapTableCommand({ capTableContractId: 'cap-table-123' }, { creates });
+
+    expect(command).toHaveProperty('ExerciseCommand.choiceArgument.creates.length', 2_000);
+  });
+
+  it('accepts more operations than one JSON array of data may have items', () => {
+    const operation = { type: 'document' as const, id: 'doc-1' };
+
+    const { command } = buildUpdateCapTableCommand(
+      { capTableContractId: 'cap-table-123' },
+      { deletes: Array.from({ length: 100_001 }, () => operation) }
+    );
+
+    expect(command).toHaveProperty('ExerciseCommand.choiceArgument.deletes.length', 100_001);
+  });
+
+  it('refuses one oversized operation as too large, not as malformed JSON', () => {
+    const comments = Array.from({ length: 100_001 }, () => 'Comment');
+
+    expect(() =>
+      buildUpdateCapTableCommand(
+        { capTableContractId: 'cap-table-123' },
+        { creates: [{ type: 'stakeholder', data: stakeholder('sh-1', comments) }] }
+      )
+    ).toThrow(
+      expect.objectContaining({
+        name: OcpValidationError.name,
+        code: OcpErrorCodes.OUT_OF_RANGE,
+        classification: 'json_budget_exceeded',
+        fieldPath: 'batch.operations.creates[0].data.comments',
+        message: expect.stringContaining('JSON arrays must not exceed 100000 items'),
+      })
+    );
+  });
+
+  it.each([
+    ['deep', Array.from({ length: 200 }).reduce<unknown>((nested) => [nested], 'Comment')],
+    ['long in a property name', { ['n'.repeat(600)]: 'Comment' }],
+  ])('refuses JSON that is too %s as too large, not as malformed', (_what, comments) => {
+    expect(() =>
+      buildUpdateCapTableCommand(
+        { capTableContractId: 'cap-table-123' },
+        { creates: [{ type: 'stakeholder', data: stakeholder('sh-1', comments as string[]) }] }
+      )
+    ).toThrow(expect.objectContaining({ code: OcpErrorCodes.OUT_OF_RANGE, classification: 'json_budget_exceeded' }));
+  });
+
+  it('refuses an operation list with a hole or an accessor without reading it', () => {
+    const getter = jest.fn(() => ({ type: 'document', id: 'doc-1' }));
+    const accessorList: unknown[] = [];
+    Object.defineProperty(accessorList, '0', { enumerable: true, configurable: true, get: getter });
+
+    for (const deletes of [new Array(1), accessorList, [undefined]]) {
+      expect(() => buildUpdateCapTableCommand({ capTableContractId: 'cap-table-123' }, { deletes })).toThrow(
+        expect.objectContaining({ classification: 'invalid_ocf_json', fieldPath: 'batch.operations.deletes[0]' })
+      );
+    }
+    expect(getter).not.toHaveBeenCalled();
   });
 
   it('should build command from operations object', () => {

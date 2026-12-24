@@ -8,6 +8,7 @@
  */
 
 import { isImpliedConversionRightTypePair } from './conversionRightType';
+import { canonicalizeNumeric10 } from './numeric10';
 import { tryIsoDateToDateString } from './typeConversions';
 
 /**
@@ -23,12 +24,15 @@ export const DEFAULT_INTERNAL_FIELDS = [
   'createdAt', // Database timestamp
   'updatedAt', // Database timestamp
   'is_onchain_synced', // Sync status flag
-  'vestings', // Computed vesting schedule (derived data)
 ] as const;
 
 /**
  * Deprecated OCF fields that may differ between source and round-tripped data.
  * These fields may be upgraded or removed during processing.
+ *
+ * `stock_class_id` is deprecated on a stock plan only. On every other object it names the class a record belongs to, so
+ * ignoring this whole list hides a record moved to another class; `replicationComparison` picks the right fields for an
+ * entity type.
  */
 export const DEFAULT_DEPRECATED_FIELDS = [
   'option_grant_type', // Deprecated in favor of compensation_type
@@ -83,57 +87,108 @@ export interface OcfComparisonResult {
 }
 
 /**
- * Normalize a value for OCF comparison.
- *
- * Handles common variations that should be considered equal:
- *
- * - Numbers (JS number type) are converted to fixed precision strings
- * - Numeric strings are converted to the same fixed precision format
- * - This ensures `22500` (number) and `"22500"` (string) compare as equal
- * - Whitespace is trimmed from strings
- * - Date strings are normalized to YYYY-MM-DD (strips time portion from ISO timestamps)
- *
- * @param value - Value to normalize
- * @returns Normalized value for comparison
+ * OCF fields whose schema type is Numeric, Percentage or an integer. Only these compare by value when both sides are
+ * strings: in any other field `"007"` and `"7"` are different texts. No OCF schema uses one of these names for text.
  */
-function normalizeOcfValue(value: unknown): unknown {
-  // Normalize JS numbers to the same fixed-precision string format as numeric strings.
-  // DB JSONB can store amounts as numbers (e.g., 22500) while DAML readback returns
-  // strings (e.g., "22500"). Without this, they would always fail the type check.
-  //
-  // Precision note: toFixed(10) is safe for OCF monetary values (share prices,
-  // quantities, etc.) which are well within IEEE 754 safe integer range.
-  // Values beyond Number.MAX_SAFE_INTEGER would lose precision before reaching
-  // this code, but OCF amounts don't approach that range.
-  if (typeof value === 'number' && isFinite(value)) {
-    return value.toFixed(10);
+const DECIMAL_FIELDS: ReadonlySet<string> = new Set([
+  'amount',
+  'cliff_installment',
+  'conversion_discount',
+  'converts_to_percent',
+  'converts_to_quantity',
+  'denominator',
+  'discount_percentage',
+  'ending_share_number',
+  'initial_shares_authorized',
+  'initial_shares_reserved',
+  'length',
+  'liquidation_preference_multiple',
+  'new_shares_authorized',
+  'numerator',
+  'occurrences',
+  'participation_cap_multiple',
+  'period',
+  'pro_rata',
+  'quantity',
+  'quantity_converted',
+  'rate',
+  'seniority',
+  'shares_reserved',
+  'starting_share_number',
+  'votes_per_share',
+]);
+
+/** OCF fields whose schema type is Date, which the ledger may return as a date-time. */
+const DATE_FIELDS: ReadonlySet<string> = new Set([
+  'accrual_end_date',
+  'accrual_start_date',
+  'as_of',
+  'board_approval_date',
+  'date',
+  'effective_date',
+  'end_date',
+  'expiration_date',
+  'formation_date',
+  'settlement_date',
+  'start_date',
+  'stockholder_approval_date',
+  'trigger_date',
+  'warrant_expiration_date',
+]);
+
+/** The field a dotted comparison path ends in; an array element belongs to the array's field. */
+function fieldOfPath(path: string): string {
+  let end = path.length;
+  while (path[end - 1] === ']') {
+    const open = path.lastIndexOf('[', end - 1);
+    if (open === -1 || !/^\d+$/.test(path.slice(open + 1, end - 1))) break;
+    end = open;
   }
+  return path.slice(path.lastIndexOf('.', end - 1) + 1, end);
+}
 
-  if (typeof value === 'string') {
-    // Trim whitespace to avoid mismatches due to leading/trailing spaces
-    const trimmed = value.trim();
+/** The canonical form of an OCF Numeric or Percentage string, whose leading `0` is optional, if it has one. */
+function canonicalDecimal(text: string): string | undefined {
+  const result = canonicalizeNumeric10(text.replace(/^([+-]?)\./, '$10.'));
+  return result.ok ? result.value : undefined;
+}
 
-    // Normalize date strings before numeric parsing.
-    // Date-only strings like "2024-01-15" would fail Number() anyway, but
-    // ISO timestamps like "2024-01-15T00:00:00.000Z" also fail Number(),
-    // so both fall through to the return. Without this normalization,
-    // "2024-01-15" !== "2024-01-15T00:00:00.000Z" causes phantom edits
-    // during replication.
-    const normalizedDate = tryIsoDateToDateString(trimmed);
-    if (normalizedDate !== null) {
-      return normalizedDate;
-    }
+/**
+ * The canonical decimal of a JS number. One with more than 10 decimal places (float noise such as `0.1 + 0.2`) takes
+ * the 10 that the ledger stores.
+ */
+function canonicalNumber(value: number): string {
+  const exact = canonicalizeNumeric10(String(value), { allowExponent: true });
+  if (exact.ok) return exact.value;
+  return canonicalDecimal(value.toFixed(10)) ?? String(value);
+}
 
-    // Try to parse as a number after trimming
-    const num = Number(trimmed);
-    if (!isNaN(num) && isFinite(num)) {
-      // Convert to fixed precision for consistent comparison
-      return num.toFixed(10);
-    }
-
-    return trimmed;
-  }
+/**
+ * Normalize a field's value for OCF comparison, so that spellings of one value are equal:
+ *
+ * - Numeric and Percentage strings compare by exact decimal value (`"100"` and `"100.0000000000"`), never through a
+ *   float, so two values that differ past float precision stay different
+ * - Date strings compare as YYYY-MM-DD, without the time portion of an ISO timestamp
+ *
+ * Every other string compares exactly, whatever it looks like: the ledger stores ids, names and other text as given.
+ */
+function normalizeOcfValue(value: unknown, path: string): unknown {
+  if (typeof value === 'number' && isFinite(value)) return canonicalNumber(value);
+  if (typeof value !== 'string') return value;
+  const field = fieldOfPath(path);
+  if (DECIMAL_FIELDS.has(field)) return canonicalDecimal(value) ?? value;
+  if (DATE_FIELDS.has(field)) return tryIsoDateToDateString(value) ?? value;
   return value;
+}
+
+/**
+ * Whether a JS number and a string hold the same decimal. DB JSONB can store an amount as a number (`22500`) while DAML
+ * readback returns a string (`"22500"`). One side being a number makes this a numeric comparison in any field.
+ */
+function isSameNumberAcrossTypes(a: unknown, b: unknown): boolean {
+  const [number, text] = typeof a === 'number' ? [a, b] : [b, a];
+  if (typeof number !== 'number' || typeof text !== 'string' || !isFinite(number)) return false;
+  return canonicalNumber(number) === canonicalDecimal(text);
 }
 
 /**
@@ -142,7 +197,7 @@ function normalizeOcfValue(value: unknown): unknown {
  * Handles OCF-specific patterns where empty/null/placeholder values should match:
  *
  * - Null, undefined
- * - Empty strings or whitespace-only strings
+ * - Empty strings, which the writer drops; a string of spaces is stored, so it counts as a value
  * - Empty arrays or arrays where all elements are undefined-like
  * - Empty objects or objects where all values are undefined-like
  * - ShareNumberRange objects with 0-0 range (placeholder)
@@ -154,28 +209,14 @@ function isUndefinedLike(value: unknown): boolean {
   // Null or undefined
   if (value === undefined || value === null) return true;
 
-  // Blank string (including whitespace-only)
-  if (typeof value === 'string' && value.trim() === '') return true;
+  if (value === '') return true;
 
   // Helper: detect a ShareNumberRange object with both start/end equal to zero
+  const isZero = (v: unknown): boolean => v === 0 || (typeof v === 'string' && canonicalDecimal(v) === '0');
   const isZeroShareRange = (v: unknown): boolean => {
     if (!v || typeof v !== 'object') return false;
     const obj = v as Record<string, unknown>;
-    const startRaw = obj['starting_share_number'];
-    const endRaw = obj['ending_share_number'];
-    // Both keys must exist
-    if (startRaw === undefined || endRaw === undefined) return false;
-    const parseToNumber = (x: unknown): number => {
-      if (typeof x === 'number') return x;
-      if (typeof x === 'string') {
-        const n = Number(x.trim());
-        return isNaN(n) ? NaN : n;
-      }
-      return NaN;
-    };
-    const start = parseToNumber(startRaw);
-    const end = parseToNumber(endRaw);
-    return !isNaN(start) && !isNaN(end) && start === 0 && end === 0;
+    return isZero(obj['starting_share_number']) && isZero(obj['ending_share_number']);
   };
 
   // Arrays: treat as undefined-like if empty or every element is undefined-like
@@ -286,6 +327,14 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
     isEquivalent: (valA, valB) => haveSameMembers(valA, valB),
   },
   {
+    id: 'vestings-unordered-without-zero-rows',
+    description:
+      'OCF gives the order of a vestings array no meaning, and the writer drops a row whose amount is zero, which the ' +
+      'contract cannot store. Two arrays with the same other rows are equivalent.',
+    match: { kind: 'suffix', path: 'vestings' },
+    isEquivalent: (valA, valB) => haveSameVestings(valA, valB),
+  },
+  {
     id: 'conversion-rights-single-1to1-ratio',
     description:
       'A stock class (or warrant) conversion_rights array holding exactly one complete 1:1 RATIO_CONVERSION right ' +
@@ -313,6 +362,31 @@ function haveSameMembers(valA: unknown, valB: unknown): boolean {
   const membersA = new Set<unknown>(valA);
   const membersB = new Set<unknown>(valB);
   return membersA.size === membersB.size && [...membersA].every((member) => membersB.has(member));
+}
+
+/** The rows of a vestings array that the ledger stores, as sortable keys, or `undefined` when it is not well formed. */
+function vestingKeys(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) return undefined;
+  const keys: string[] = [];
+  for (const row of value as unknown[]) {
+    if (!row || typeof row !== 'object') return undefined;
+    const { date, amount, ...rest } = row as Record<string, unknown>;
+    const day = tryIsoDateToDateString(date);
+    const decimal =
+      typeof amount === 'number' ? canonicalNumber(amount) : typeof amount === 'string' && canonicalDecimal(amount);
+    if (day === null || typeof decimal !== 'string' || !Object.values(rest).every((item) => item === undefined))
+      return undefined;
+    if (decimal !== '0') keys.push(`${day} ${decimal}`);
+  }
+  return keys.sort();
+}
+
+/** Whether two vestings arrays hold the same rows, repeats included, whatever their order. */
+function haveSameVestings(valA: unknown, valB: unknown): boolean {
+  const keysA = vestingKeys(valA);
+  const keysB = vestingKeys(valB);
+  return keysA !== undefined && keysA.length === keysB?.length && keysA.every((key, index) => key === keysB[index]);
 }
 
 /**
@@ -527,21 +601,33 @@ export function isSchemaDefaultEquivalent(path: string, valA: unknown, valB: unk
  * Check semantic equivalence for schema-defaulted fields with explicit comparison context.
  *
  * Rules marked `requiresOptIn: true` only apply when the caller passes
- * `allowSchemaDefaultEquivalence: true` in the options; other rules always apply.
+ * `allowSchemaDefaultEquivalence: true` in the options; other rules always apply. The rules do not see `ignoredFields`.
  */
 export function isSchemaDefaultEquivalentWithContext(
   path: string,
   valA: unknown,
   valB: unknown,
-  options: Pick<OcfComparisonOptions, 'allowSchemaDefaultEquivalence'>
+  options: Pick<OcfComparisonOptions, 'allowSchemaDefaultEquivalence' | 'ignoredFields'>
 ): boolean {
   const optIn = options.allowSchemaDefaultEquivalence === true;
   for (const rule of SCHEMA_DEFAULT_EQUIVALENCE_RULES) {
     if (rule.requiresOptIn === true && !optIn) continue;
     if (!pathMatchesRule(path, rule)) continue;
-    if (rule.isEquivalent(valA, valB)) return true;
+    const { ignoredFields = [] } = options;
+    if (rule.isEquivalent(withoutFields(valA, ignoredFields), withoutFields(valB, ignoredFields))) return true;
   }
   return false;
+}
+
+/** A copy of a value without the given fields, at any depth. */
+function withoutFields(value: unknown, fields: readonly string[]): unknown {
+  if (fields.length === 0 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => withoutFields(item, fields));
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !fields.includes(key))
+      .map(([key, item]) => [key, withoutFields(item, fields)])
+  );
 }
 
 /**
@@ -549,9 +635,9 @@ export function isSchemaDefaultEquivalentWithContext(
  *
  * This comparison:
  *
- * - Normalizes numeric strings to fixed precision
+ * - Compares Numeric and Percentage fields by exact decimal value, and Date fields by calendar date
+ * - Compares every other string exactly
  * - Treats empty arrays/objects as equivalent to undefined
- * - Trims string whitespace
  * - Recursively compares nested objects
  * - Optionally ignores internal/deprecated fields
  *
@@ -590,7 +676,10 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
   const deprecatedFields = new Set(options?.deprecatedFields ?? []);
   const allIgnored = new Set([...ignoredFields, ...deprecatedFields]);
   const reportDifferences = options?.reportDifferences ?? false;
-  const cmpContext = { allowSchemaDefaultEquivalence: options?.allowSchemaDefaultEquivalence === true };
+  const cmpContext = {
+    allowSchemaDefaultEquivalence: options?.allowSchemaDefaultEquivalence === true,
+    ignoredFields: [...allIgnored],
+  };
 
   const differences: string[] = [];
 
@@ -605,18 +694,9 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
       return false;
     }
 
-    // Handle different types - but try normalization first for number/string pairs.
-    // DB JSONB can store numeric values as JS numbers while DAML readback returns strings.
+    // Handle different types
     if (typeof valA !== typeof valB) {
-      // If one is a number and the other is a string, try normalizing both before rejecting
-      if (
-        (typeof valA === 'number' && typeof valB === 'string') ||
-        (typeof valA === 'string' && typeof valB === 'number')
-      ) {
-        const normalizedA = normalizeOcfValue(valA);
-        const normalizedB = normalizeOcfValue(valB);
-        if (normalizedA === normalizedB) return true;
-      }
+      if (isSameNumberAcrossTypes(valA, valB)) return true;
       differences.push(`${path}: type mismatch (${typeof valA} vs ${typeof valB})`);
       return false;
     }
@@ -693,8 +773,8 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
     }
 
     // Handle primitive values with normalization
-    const normalizedA = normalizeOcfValue(valA);
-    const normalizedB = normalizeOcfValue(valB);
+    const normalizedA = normalizeOcfValue(valA, path);
+    const normalizedB = normalizeOcfValue(valB, path);
 
     if (normalizedA !== normalizedB) {
       differences.push(`${path}: ${JSON.stringify(valA)} !== ${JSON.stringify(valB)}`);
@@ -759,12 +839,7 @@ export function diffOcfObjects(
   }
 
   if (typeof a !== typeof b) {
-    // If one is a number and the other is a string, try normalizing both before rejecting
-    if ((typeof a === 'number' && typeof b === 'string') || (typeof a === 'string' && typeof b === 'number')) {
-      const normalizedA = normalizeOcfValue(a);
-      const normalizedB = normalizeOcfValue(b);
-      if (normalizedA === normalizedB) return diffs;
-    }
+    if (isSameNumberAcrossTypes(a, b)) return diffs;
     diffs.push(`${path || '(root)'}: type mismatch (${typeof a} vs ${typeof b})`);
     return diffs;
   }
@@ -849,8 +924,8 @@ export function diffOcfObjects(
   }
 
   // Compare primitive values with normalization
-  const normalizedA = normalizeOcfValue(a);
-  const normalizedB = normalizeOcfValue(b);
+  const normalizedA = normalizeOcfValue(a, path);
+  const normalizedB = normalizeOcfValue(b, path);
 
   if (normalizedA !== normalizedB) {
     diffs.push(`${path || '(root)'}: ${JSON.stringify(normalizedA)} != ${JSON.stringify(normalizedB)}`);

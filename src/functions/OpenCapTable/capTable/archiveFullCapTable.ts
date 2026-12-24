@@ -16,6 +16,7 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpErrorCodes } from '../../../errors/codes';
 import { OcpContractError } from '../../../errors/OcpContractError';
+import type { SdkLogger } from '../../../observability';
 import { archiveCapTable } from './archiveCapTable';
 import { CapTableBatch } from './CapTableBatch';
 import type { OcfEntityType } from './entityTypes';
@@ -40,6 +41,11 @@ export interface ArchiveFullCapTableOptions {
    * to read it from the live contract (useful when the caller already has it from a DB query).
    */
   systemOperatorPartyId?: string;
+  /**
+   * Receives a warning when the cap table is so large that the ledger may refuse the delete. The delete stays one
+   * transaction: a part of it would load the same objects.
+   */
+  logger?: SdkLogger;
 }
 
 interface ResolvedArchiveCapTableContext {
@@ -132,7 +138,7 @@ export async function getSystemOperatorPartyId(client: LedgerJsonApiClient, issu
  * @param archiveClient - LedgerJsonApiClient for archive (must have system_operator credentials, typically intellect)
  * @param issuerPartyId - The issuer party ID that controls UpdateCapTable
  * @param cantonState - Current cap table state with entity maps
- * @param options - Optional overrides (e.g., pre-resolved systemOperatorPartyId)
+ * @param options - Optional overrides (e.g., pre-resolved systemOperatorPartyId) and logger
  */
 export async function archiveFullCapTable(
   deleteClient: LedgerJsonApiClient,
@@ -161,6 +167,7 @@ export async function archiveFullCapTable(
         capTableContractId: currentCapTableCid,
         capTableContractDetails: { templateId: archiveContext.templateId },
         actAs: [issuerPartyId],
+        ...(options.logger ? { logger: options.logger, capacity: { currentState: cantonState } } : {}),
       },
       deleteClient
     );
