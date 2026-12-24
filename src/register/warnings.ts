@@ -12,7 +12,7 @@ import { recordsToReviewForSplit } from './lateSplits';
 import { DEFAULT_MAX_REQUEST_SIZE } from './limits';
 import { findLotsToCorrect } from './lotCorrections';
 import { toUnits } from './numeric';
-import { createdRecords, namesAnyInstrument, resultingSecurities } from './references';
+import { createdRecords, resultingSecurities, sharesResults } from './references';
 import type { RegisterIndex } from './registerIndex';
 import { estimateRequestSize } from './requestSize';
 import { splitsDatedIn } from './splits';
@@ -93,7 +93,7 @@ function checkSharedLots(
   corrected: ReadonlySet<string>,
   add: Add
 ): void {
-  if (operation.kind !== 'delete' || !namesAnyInstrument(operation.type)) return;
+  if (operation.kind !== 'delete' || !sharesResults(operation.type)) return;
   const data: object | null | undefined = index.record(operation.type, operation.objectId)?.data;
   if (data === undefined || data === null) return;
   for (const securityId of resultingSecurities(operation.type, data)) {

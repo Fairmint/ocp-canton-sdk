@@ -256,6 +256,7 @@ export function stockLotToNative(lot: GeneratedStockLot, source: string): StockL
     delivery: lot.delivery === null ? null : deliveryToNative(lot.delivery),
     seq: damlIntToNumber(lot.seq, `${source}.seq`),
     references: damlIntToNumber(lot.references, `${source}.references`),
+    also_from: lot.also_from.map((event, index) => objectKeyToNative(event, `${source}.also_from[${index}]`)),
     ended:
       lot.ended === null
         ? null

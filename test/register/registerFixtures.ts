@@ -27,6 +27,7 @@ export function stockLot(overrides: Partial<StockLotState> = {}): StockLotState 
     delivery: null,
     seq: 0,
     references: 0,
+    also_from: [],
     ended: null,
     ...overrides,
   };

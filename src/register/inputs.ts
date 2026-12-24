@@ -36,14 +36,15 @@ import {
   consumedSecurities,
   createdRecords,
   ISSUANCE_TYPES,
-  namesAnyInstrument,
   nonStockBalanceOf,
   objectKeyOf,
+  outputSecurities,
   referencesOf,
-  resultingSecurities,
+  sharesResults,
   stockEventUses,
   usesOf,
   type NamedRecord,
+  type SecurityUse,
 } from './references';
 import type { RegisterIndex } from './registerIndex';
 
@@ -241,7 +242,9 @@ class InputCollector {
     }
     const { entityType, data } = event;
     const wrote = outputs.map((output) => (output.data as OcfStockIssuance).security_id);
-    for (const { securityId } of [...usesOf(entityType, data), ...stockEventUses(entityType, data, wrote)]) {
+    const others = stockEventUses(entityType, data, wrote);
+    if (entityType === 'stockTransfer') for (const { securityId } of others) this.transferResult(securityId);
+    for (const { securityId } of [...usesOf(entityType, data), ...others]) {
       // An acceleration on a stock lot reads its quantity; the other records on one only name it.
       if (entityType === 'vestingAcceleration') this.lot(securityId);
       else this.security(securityId);
@@ -262,8 +265,10 @@ class InputCollector {
         )
       );
     const [before, after] = [usesOf(entityType, old), usesOf(entityType, next)];
-    if (JSON.stringify(before) !== JSON.stringify(after))
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
       for (const { securityId } of [...before, ...after]) this.security(securityId);
+      this.leaveResults(before);
+    }
     if (ISSUANCE_TYPES.has(entityType)) {
       this.editIssuance(entityType, old as OcfStockIssuance, next as OcfStockIssuance, same);
     } else if (entityType === 'stockClassSplit') {
@@ -301,6 +306,7 @@ class InputCollector {
     if (same('quantity', 'stakeholder_id', 'stock_class_id', 'date')) return;
     const lot = this.index.lotOf(old.security_id)?.lot;
     for (const event of [lot?.written_by, lot?.ended?.ended_by]) this.eventTotalsOf(event);
+    this.transfersInto(old.security_id);
   }
 
   private recordAt(event: OcfObjectKey | null | undefined): RegisterRecord | null {
@@ -315,7 +321,33 @@ class InputCollector {
     if (record !== null) this.eventTotals(record);
   }
 
-  /** What the check of a stock event's totals reads: the event, the lots it ended and the issuances it wrote. */
+  /** What the check of each transfer that results in a lot reads. */
+  private transfersInto(securityId: string): void {
+    const lot = this.index.lotOf(securityId)?.lot;
+    for (const event of [lot?.written_by, ...(lot?.also_from ?? [])]) {
+      if (event?.objectType === 'TX_STOCK_TRANSFER') this.eventTotalsOf(event);
+    }
+  }
+
+  /** The ledger adds up a transfer's results with every other transfer that shares one. */
+  private transferResult(securityId: string): void {
+    const lot = this.index.lotOf(securityId);
+    if (lot === null) return;
+    this.lots.add(lot.contractId);
+    this.splitsOf(lot.lot.stock_class_id);
+    this.issuance(securityId);
+    this.transfersInto(securityId);
+  }
+
+  /** What the ledger checks again on the securities that a record no longer results in. */
+  private leaveResults(uses: readonly SecurityUse[]): void {
+    for (const { securityId, kind } of uses) if (kind === 'results') this.transfersInto(securityId);
+  }
+
+  /**
+   * What the check of a stock event's totals reads: the event, the lots it ended and the issuances it wrote; and for a
+   * transfer, all its results.
+   */
   private eventTotals(record: RegisterRecord): void {
     if (this.checked.has(record.contractId)) return;
     this.checked.add(record.contractId);
@@ -332,6 +364,8 @@ class InputCollector {
       const stockClassId = this.index.lotOf(securityId)?.lot.stock_class_id;
       if (stockClassId !== undefined) this.splitsOf(stockClassId);
     }
+    if (entityType !== 'stockTransfer') return;
+    for (const securityId of outputSecurities(entityType, data)) this.transferResult(securityId);
   }
 
   /** What the check that a balance stays with its holder reads, for the events a security came from and ended by. */
@@ -354,21 +388,28 @@ class InputCollector {
     if (record === null) return;
     const data = recordData(record);
     this.claims(entityType, data);
-    for (const { securityId } of usesOf(entityType, data)) this.security(securityId);
+    const uses = usesOf(entityType, data);
+    for (const { securityId } of uses) this.security(securityId);
+    this.leaveResults(uses);
     if (entityType === 'stockClass') this.splitsOf(id);
     if (entityType === 'stockClassSplit') this.splitsOf((data as { stock_class_id: string }).stock_class_id);
     if (ISSUANCE_TYPES.has(entityType)) {
       const { security_id: securityId } = data as OcfStockIssuance;
       this.security(securityId);
       // Written again in the update, the security keeps the events it came from and ended by.
-      if (this.createdSecurities.has(securityId)) this.balanceHolders(securityId);
+      if (this.createdSecurities.has(securityId)) {
+        this.balanceHolders(securityId);
+        this.transfersInto(securityId);
+      }
     }
     const sources = consumedSecurities(entityType, data);
     if (sources.length === 0) return;
     for (const securityId of sources) this.security(securityId);
     const [first] = sources;
     const wrote = first === undefined ? [] : (this.index.lotOf(first)?.lot.ended?.wrote ?? []);
-    for (const { securityId } of stockEventUses(entityType, data, wrote)) this.security(securityId);
+    const others = stockEventUses(entityType, data, wrote);
+    for (const { securityId } of others) this.security(securityId);
+    this.leaveResults(others);
     for (const securityId of wrote) {
       this.security(securityId);
       const issuance = this.index.issuanceOf(securityId);
@@ -378,10 +419,8 @@ class InputCollector {
 
   /** The events that stay and name a lot whose own event the update deletes: the ledger then counts it as theirs. */
   private adopters(securityId: string): void {
-    for (const record of this.index.recordsNaming(securityId)) {
-      const { entityType, objectId } = record;
-      if (!namesAnyInstrument(entityType) || this.deleted.has(`${entityType}:${objectId}`)) continue;
-      if (resultingSecurities(entityType, recordData(record)).includes(securityId)) this.eventTotals(record);
+    for (const event of this.index.lotOf(securityId)?.lot.also_from ?? []) {
+      if (sharesResults(entityTypeOf(event))) this.eventTotalsOf(event);
     }
   }
 

@@ -154,6 +154,8 @@ export interface StockLotState {
   seq: number;
   /** The records on the book that name its security, other than its issuance and the event that ended it */
   references: number;
+  /** Those of them that result in the security, as the event in `written_by` does, which wrote it */
+  also_from: OcfObjectKey[];
   /** `null` while the lot is outstanding */
   ended: LotEnd | null;
 }

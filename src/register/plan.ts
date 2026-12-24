@@ -4,19 +4,21 @@
  * The ledger takes stock records in date order: a split applies to what is dated before it, and a lot's records follow
  * the record that created the lot. Other instruments have no such order, so their issuances go first, where a stock
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
- * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. As a split comes
- * first on its day, every lot reflects its class's splits when it is written and at each of its events. An event parted
- * from an issuance it writes, or from a later one it is on, by a split of the class is left out of the plan: their
- * quantities are in different units.
+ * are one operation, and one that shares a lot with another only names it. Transfers that share a lot go into one
+ * update with everything that results in it, however large that makes it, as the ledger adds them up together. As a
+ * split comes first on its day, every lot reflects its class's splits when it is written and at each of its events. An
+ * event parted from an issuance it writes, from one a transfer results in, or from a later one it is on, by a split of
+ * the class is left out of the plan: their quantities are in different units.
  *
  * The plan does not judge the book: check it with `validateOcfBook` first.
  */
 
 import { OcpErrorCodes, OcpValidationError } from '../errors';
 import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
-import type { OcfIssuer, OcfStockClassSplit, OcfStockIssuance, OcfStockTransfer } from '../types/native';
+import type { OcfIssuer, OcfStockClassSplit, OcfStockIssuance } from '../types/native';
 import type { CreateOperation, UpdateOperation } from '../types/register';
 import { txWeight } from '../utils/cantonOcfExtractor';
+import { stronglyConnectedGroups } from '../utils/graph';
 import { parseOcfEntityInput } from '../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../utils/planSecurityAliases';
 import { isRecord } from '../utils/typeConversions';
@@ -25,10 +27,10 @@ import {
   consumedSecurities,
   ISSUANCE_TYPES,
   namedBalance,
-  namesAnyInstrument,
   outputSecurities,
   referencesOf,
   resultingSecurities,
+  sharesResults,
   usesOf,
 } from './references';
 
@@ -59,7 +61,10 @@ export interface BookPlan {
 
 /** Options of {@link planBook}. */
 export interface PlanBookOptions {
-  /** The most bytes of records, as JSON, in one update (default 500,000). One larger operation has its own update */
+  /**
+   * The most bytes of records, as JSON, in one update (default 500,000). One larger operation, or several that the
+   * ledger takes only together, have their own update
+   */
   maxUpdateBytes?: number;
 }
 
@@ -201,7 +206,8 @@ function unitKey({ record }: Unit, stockSecurities: ReadonlySet<string>): UnitKe
   return [phase, field(data, 'date') ?? '', weight, securityId, id, position];
 }
 
-function buildUnits(records: readonly SourceRecord[]): Unit[] {
+/** The units of a book, and the records that the ledger takes only in one update. */
+function buildUnits(records: readonly SourceRecord[]): { units: Unit[]; together: SourceRecord[][] } {
   const issuances = new Map<string, SourceRecord>();
   for (const record of records) {
     const securityId = record.entityType === 'stockIssuance' ? field(record.data, 'security_id') : null;
@@ -231,16 +237,36 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
     );
     return { balance, resulting: results.flatMap(written) };
   };
-  return records
+  const units = records
     .filter((record) => !writers.has(record))
     .map((record) => {
       const unit = { record, ...outputsOf(record) };
       const refusal =
-        disputeOver(unit, issuances, claims) ??
-        missingResult(unit) ??
-        unitsRefusal(unit, lotsAhead(record, issuances), splitDates);
+        disputeOver(record, issuances, claims.disputed) ??
+        missingResult(unit, issuances) ??
+        unitsRefusal(unit, issuances, splitDates);
       return refusal === undefined ? unit : { ...unit, refusal };
     });
+  return { units, together: sharedByTransfers(records, issuances, claims.sharing) };
+}
+
+/** The events that result in each lot that a transfer shares: the ledger adds the transfer up with all of them. */
+function sharedByTransfers(
+  records: readonly SourceRecord[],
+  issuances: ReadonlyMap<string, SourceRecord>,
+  sharing: Writers['sharing']
+): SourceRecord[][] {
+  const shared = new Map<SourceRecord, SourceRecord[]>();
+  for (const [issuance, events] of sharing) {
+    if (events.some(({ entityType }) => entityType === 'stockTransfer')) shared.set(issuance, [...events]);
+  }
+  for (const record of records) {
+    for (const { securityId, kind } of usesOf(record.entityType, record.data)) {
+      const issuance = kind === 'results' ? issuances.get(securityId) : undefined;
+      if (issuance !== undefined) shared.get(issuance)?.push(record);
+    }
+  }
+  return [...shared.values()].filter((events) => events.length > 1);
 }
 
 /** Which event writes each issuance that events result in. */
@@ -248,14 +274,14 @@ interface Writers {
   writers: ReadonlyMap<SourceRecord, SourceRecord>;
   /** The issuances that several events would have to write */
   disputed: ReadonlySet<SourceRecord>;
-  /** The conversions and reissuances that result in an issuance: they need not write it */
+  /** The transfers, conversions and reissuances that result in an issuance: they need not write it */
   sharing: ReadonlyMap<SourceRecord, readonly SourceRecord[]>;
 }
 
 /**
- * The event that writes each issuance. Several conversions and reissuances may result in one lot: one of them writes
- * it whole and the others name it. A transfer, a consolidation and an event with a balance write what they name
- * themselves, so a lot that two of these claim is disputed.
+ * The event that writes each issuance. Several transfers, conversions and reissuances may result in one lot: one of
+ * them writes it whole and the others name it. A consolidation writes its result and an event its balance, each of
+ * which holds what that event alone left, so a lot that two of these or one of these and a transfer claim is disputed.
  */
 function findWriters(
   events: readonly SourceRecord[],
@@ -271,14 +297,14 @@ function findWriters(
     const sources = new Set(consumedSecurities(entityType, data));
     for (const securityId of outputSecurities(entityType, data)) {
       const issuance = issuances.get(securityId);
-      // No event writes its own source, though a conversion or a reissuance may name it
+      // No event writes its own source
       if (issuance === undefined || sources.has(securityId)) continue;
       // An event takes all of a lot when its balance is of no shares, and the ledger takes no balance for it
       const isBalance = securityId === balanceId && !isEmpty(issuance);
       if (securityId === balanceId && !isBalance && !resultingSecurities(entityType, data).includes(securityId)) {
         continue;
       }
-      if (namesAnyInstrument(entityType) && !isBalance) {
+      if (sharesResults(entityType) && !isBalance) {
         const others = sharing.get(issuance);
         if (others === undefined) sharing.set(issuance, [event]);
         else others.push(event);
@@ -291,7 +317,10 @@ function findWriters(
     }
   }
   for (const [issuance, claimants] of sharing) {
-    if (writers.has(issuance)) continue;
+    if (writers.has(issuance)) {
+      if (claimants.some(({ entityType }) => entityType === 'stockTransfer')) disputed.add(issuance);
+      continue;
+    }
     // The earliest whose shares are the same shares as the lot's, with no split between them
     const writer = claimants.find((event) => splitBetween(event, issuance, splitDates) === undefined) ?? claimants[0];
     if (writer !== undefined) writers.set(issuance, writer);
@@ -299,36 +328,36 @@ function findWriters(
   return { writers, disputed, sharing };
 }
 
-/** Why an event cannot be written as it shares a lot; `undefined` when it can. */
+/** Why an event cannot be written with another one that claims its lot; `undefined` when it can. */
 function disputeOver(
-  { record, resulting }: Unit,
+  { entityType, data }: SourceRecord,
   issuances: ReadonlyMap<string, SourceRecord>,
-  { disputed, sharing }: Pick<Writers, 'disputed' | 'sharing'>
+  disputed: Writers['disputed']
 ): string | undefined {
-  const { entityType, data } = record;
-  const names = outputSecurities(entityType, data);
-  const disputedId = names.find((securityId) => {
+  const disputedId = outputSecurities(entityType, data).find((securityId) => {
     const issuance = issuances.get(securityId);
     return issuance !== undefined && disputed.has(issuance);
   });
-  if (disputedId !== undefined) {
-    return `Several events result in security ${disputedId}, but the ledger lets one event write its issuance`;
-  }
-  if (entityType !== 'stockTransfer') return undefined;
-  const { id, quantity } = data as OcfStockTransfer;
-  const received = resulting.reduce((sum, lot) => sum + toUnits((lot.data as OcfStockIssuance).quantity), 0n);
-  const shared = resulting.find((lot) => sharing.has(lot));
-  return shared === undefined || received === toUnits(quantity)
+  return disputedId === undefined
     ? undefined
-    : `Several events result in the lot of ${shared.id}, but the ledger lets a transfer write only lots that hold exactly its quantity: ${id} moves ${quantity}`;
+    : `Several events result in security ${disputedId}, but the balance of an event, or the result of a consolidation, holds what that one event left`;
 }
 
-/** Why an event that must write its results cannot be written; a conversion or a reissuance may only name them. */
-function missingResult({ record: { entityType, data }, resulting, balance }: Unit): string | undefined {
+/** Why an event cannot be written without a stock issuance; a conversion or a reissuance may name other instruments. */
+function missingResult(
+  { record: { entityType, data }, resulting, balance }: Unit,
+  issuances: ReadonlyMap<string, SourceRecord>
+): string | undefined {
   if (entityType !== 'stockTransfer' && entityType !== 'stockConsolidation') return undefined;
   const written = new Set([...resulting, balance].map((output) => output && field(output.data, 'security_id')));
-  const missing = resultingSecurities(entityType, data).find((securityId) => !written.has(securityId));
-  return missing === undefined ? undefined : `The source has no stock issuance of its resulting security ${missing}`;
+  const sources = new Set(consumedSecurities(entityType, data));
+  const missing = resultingSecurities(entityType, data).find(
+    (id) => !written.has(id) && (entityType !== 'stockTransfer' || !issuances.has(id) || sources.has(id))
+  );
+  if (missing === undefined) return undefined;
+  return sources.has(missing)
+    ? `It ends security ${missing}, so it cannot result in it`
+    : `The source has no stock issuance of its resulting security ${missing}`;
 }
 
 type SplitDates = ReadonlyMap<string, readonly string[]>;
@@ -366,14 +395,20 @@ function lotsAhead({ entityType, data }: SourceRecord, issuances: ReadonlyMap<st
 /** Why an event cannot be written with issuances on the other side of a split, whose shares are other shares. */
 function unitsRefusal(
   { record, resulting, balance }: Unit,
-  lots: readonly SourceRecord[],
+  issuances: ReadonlyMap<string, SourceRecord>,
   splitDates: SplitDates
 ): string | undefined {
-  const outputs = record.entityType === 'stockReissuance' ? [] : [...resulting, ...(balance === null ? [] : [balance])];
-  for (const lot of [...lots, ...outputs]) {
+  const { entityType, data } = record;
+  // A reissuance states no quantity, and a transfer's is compared with every result's, also one it only names
+  const named =
+    entityType === 'stockTransfer'
+      ? resultingSecurities(entityType, data).flatMap((securityId) => issuances.get(securityId) ?? [])
+      : resulting;
+  const outputs = entityType === 'stockReissuance' ? [] : [...named, ...(balance === null ? [] : [balance])];
+  for (const lot of [...lotsAhead(record, issuances), ...outputs]) {
     const between = splitBetween(record, lot, splitDates);
     if (between !== undefined) {
-      const [date, issued] = [record, lot].map(({ data }) => field(data, 'date') ?? '');
+      const [date, issued] = [data, lot.data].map((from) => field(from, 'date') ?? '');
       return `The split of ${between} lies between the event ${record.id} of ${date} and the issuance ${lot.id} of ${issued}, so their quantities are in different units: correct the dates`;
     }
   }
@@ -389,13 +424,79 @@ function membersOf({ record, resulting, balance }: Unit): SourceRecord[] {
   return [record, ...resulting, ...(balance === null ? [] : [balance])];
 }
 
-/**
- * The units by key, each after those that write what it needs; and the units that wait for each other. A unit that
- * needs one with a refusal gets a refusal too.
- */
-function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } {
+/** The numbers below `count`, smallest first, each after those it needs. One on a circle, or after it, is left out. */
+function inOrder(count: number, needs: ReadonlyArray<ReadonlySet<number>>): number[] {
+  const waiting = needs.map((needed) => needed.size);
+  const dependents = needs.map((): number[] => []);
+  needs.forEach((needed, item) => needed.forEach((other) => dependents[other]?.push(item)));
+  const ready = new MinHeap();
+  for (let item = 0; item < count; item += 1) if (waiting[item] === 0) ready.push(item);
+  const ordered: number[] = [];
+  for (let item = ready.pop(); item !== undefined; item = ready.pop()) {
+    ordered.push(item);
+    for (const dependent of dependents[item] ?? []) {
+      const left = (waiting[dependent] ?? 0) - 1;
+      waiting[dependent] = left;
+      if (left === 0) ready.push(dependent);
+    }
+  }
+  return ordered;
+}
+
+/** What a unit needs, by place. */
+interface Needs {
+  /** The units that write what its operation reads, or names but for its results */
+  before: Set<number>;
+  /** Those that write a result it names. In one update they may follow it */
+  results: Set<number>;
+}
+
+function needsOf(sorted: readonly Unit[]): Needs[] {
   const creators = new Map<string, number>();
   const writers = new Map<string, number>();
+  const splitsOf = new Map<string, Array<{ date: string; place: number }>>();
+  sorted.forEach((unit, place) => {
+    for (const { entityType, id, data } of membersOf(unit)) {
+      if (!writers.has(keyOf(entityType, id))) writers.set(keyOf(entityType, id), place);
+      const securityId = ISSUANCE_TYPES.has(entityType) ? field(data, 'security_id') : null;
+      if (securityId !== null && !creators.has(securityId)) creators.set(securityId, place);
+    }
+    if (unit.record.entityType !== 'stockClassSplit') return;
+    const { stock_class_id: stockClassId, date } = unit.record.data as OcfStockClassSplit;
+    const known = splitsOf.get(stockClassId);
+    if (known === undefined) splitsOf.set(stockClassId, [{ date, place }]);
+    else known.push({ date, place });
+  });
+  return sorted.map((unit, place) => {
+    const [before, results] = [new Set<number>(), new Set<number>()];
+    const need = (needed: Set<number>, other: number | undefined): void => {
+      if (other !== undefined && other !== place) needed.add(other);
+    };
+    for (const { entityType, data } of membersOf(unit)) {
+      const { records, triggerOf } = referencesOf(entityType, data);
+      for (const { entityType: type, objectId } of records) need(before, writers.get(keyOf(type, objectId)));
+      // What an event names and does not write exists before it
+      for (const { securityId, kind } of usesOf(entityType, data)) {
+        need(kind === 'results' ? results : before, creators.get(securityId));
+      }
+      for (const securityId of consumedSecurities(entityType, data)) need(before, creators.get(securityId));
+      for (const securityId of outputSecurities(entityType, data)) need(results, creators.get(securityId));
+      if (triggerOf !== null) need(before, creators.get(triggerOf));
+      // A lot dated after its event reflects the splits up to its own date
+      if (entityType !== 'stockIssuance') continue;
+      const { stock_class_id: stockClassId, date } = data as OcfStockIssuance;
+      for (const split of splitsOf.get(stockClassId) ?? []) if (split.date <= date) need(before, split.place);
+    }
+    return { before, results };
+  });
+}
+
+/**
+ * The units by key, each after those that write what it needs, in groups that go into one update. A group holds one
+ * unit, unless several share a transfer's result (`together`), with what lies between them, or name each other's
+ * results. A unit that needs one with a refusal, or shares a group with it, gets one too.
+ */
+function orderUnits(units: readonly Unit[], together: ReadonlyArray<readonly SourceRecord[]>): Unit[][] {
   const stockSecurities = new Set<string>();
   for (const unit of units) {
     for (const { entityType, data } of membersOf(unit)) {
@@ -407,64 +508,46 @@ function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } 
     .map((unit) => ({ unit, key: unitKey(unit, stockSecurities) }))
     .sort((a, b) => compareKeys(a.key, b.key))
     .map(({ unit }) => unit);
-  sorted.forEach((unit, place) => {
-    for (const { entityType, id, data } of membersOf(unit)) {
-      if (!writers.has(keyOf(entityType, id))) writers.set(keyOf(entityType, id), place);
-      const securityId = ISSUANCE_TYPES.has(entityType) ? field(data, 'security_id') : null;
-      if (securityId !== null && !creators.has(securityId)) creators.set(securityId, place);
-    }
-  });
+  const needs = needsOf(sorted);
 
-  const waiting = sorted.map(() => 0);
-  const dependents = sorted.map((): number[] => []);
-  const splitsOf = new Map<string, Array<{ date: string; place: number }>>();
-  sorted.forEach(({ record: { entityType, data } }, place) => {
-    if (entityType !== 'stockClassSplit') return;
-    const { stock_class_id: stockClassId, date } = data as OcfStockClassSplit;
-    const known = splitsOf.get(stockClassId);
-    if (known === undefined) splitsOf.set(stockClassId, [{ date, place }]);
-    else known.push({ date, place });
-  });
-  const ready = new MinHeap();
-  sorted.forEach((unit, place) => {
-    const needed = new Set<number | undefined>();
-    for (const { entityType, data } of membersOf(unit)) {
-      const { records, triggerOf } = referencesOf(entityType, data);
-      for (const { entityType: type, objectId } of records) needed.add(writers.get(keyOf(type, objectId)));
-      // What an event names and does not write exists before it
-      const named = [
-        ...usesOf(entityType, data).map(({ securityId }) => securityId),
-        ...consumedSecurities(entityType, data),
-        ...outputSecurities(entityType, data),
-        ...(triggerOf === null ? [] : [triggerOf]),
-      ];
-      for (const securityId of named) needed.add(creators.get(securityId));
-      // A lot dated after its event reflects the splits up to its own date
-      if (entityType !== 'stockIssuance') continue;
-      const { stock_class_id: stockClassId, date } = data as OcfStockIssuance;
-      for (const split of splitsOf.get(stockClassId) ?? []) if (split.date <= date) needed.add(split.place);
-    }
-    needed.delete(undefined);
-    needed.delete(place);
-    for (const other of needed) if (other !== undefined) dependents[other]?.push(place);
-    waiting[place] = needed.size;
-    if (needed.size === 0) ready.push(place);
-  });
-
-  const ordered: Unit[] = [];
-  const refusals = sorted.map(({ refusal }) => refusal);
-  for (let place = ready.pop(); place !== undefined; place = ready.pop()) {
-    const unit = sorted[place];
-    const refusal = refusals[place];
-    if (unit !== undefined) ordered.push(refusal === undefined ? unit : { ...unit, refusal });
-    for (const dependent of dependents[place] ?? []) {
-      if (refusal !== undefined) refusals[dependent] ??= `It needs ${unit?.record.id}, which is left out`;
-      const left = (waiting[dependent] ?? 0) - 1;
-      waiting[dependent] = left;
-      if (left === 0) ready.push(dependent);
-    }
+  // Each group is a circle of units, so those that share a lot are put on one
+  const links = new Map(needs.map(({ before, results }, place) => [place, [...before, ...results]]));
+  const placeOf = new Map(sorted.map(({ record }, place) => [record, place]));
+  for (const events of together) {
+    const places = events.flatMap((event) => placeOf.get(event) ?? []);
+    places.forEach((place, i) => links.get(place)?.push(places[(i + 1) % places.length] ?? place));
   }
-  return { ordered, stuck: sorted.filter((_unit, place) => (waiting[place] ?? 0) > 0) };
+  const groups = stronglyConnectedGroups(links)
+    .map((group) => group.sort((a, b) => a - b))
+    .sort(([a = 0], [b = 0]) => a - b);
+  const groupOf = new Map(groups.flatMap((group, at) => group.map((place): [number, number] => [place, at])));
+  const groupNeeds = groups.map((group, at) => {
+    const needed = new Set<number>();
+    for (const place of group) {
+      for (const other of links.get(place) ?? []) needed.add(groupOf.get(other) ?? at);
+    }
+    needed.delete(at);
+    return needed;
+  });
+
+  // The record that a group is left out for, by its ID
+  const leftOut = new Map<number, string>();
+  return inOrder(groups.length, groupNeeds).map((at) => {
+    const group = groups[at] ?? [];
+    const members = group.flatMap((place) => sorted[place] ?? []);
+    const within = new Map(group.map((place, i) => [place, i]));
+    const order = inOrder(
+      group.length,
+      group.map((place) => new Set([...(needs[place]?.before ?? [])].flatMap((other) => within.get(other) ?? [])))
+    );
+    const own = members.find(({ refusal }) => refusal !== undefined)?.record.id;
+    const cause = own ?? [...(groupNeeds[at] ?? [])].flatMap((other) => leftOut.get(other) ?? [])[0];
+    if (cause === undefined && order.length === group.length) return order.flatMap((i) => members[i] ?? []);
+    leftOut.set(at, own ?? members[0]?.record.id ?? '');
+    const reason =
+      cause === undefined ? 'It needs a record that needs it in turn' : `It needs ${cause}, which is left out`;
+    return members.map((unit) => ({ ...unit, refusal: unit.refusal ?? reason }));
+  });
 }
 
 /** A unit's operation. */
@@ -510,10 +593,7 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
   const [issuer, ...otherIssuers] = records.filter(({ entityType }) => entityType === 'issuer');
   for (const other of otherIssuers) leaveOut(other, 'A cap table has one issuer');
 
-  const { ordered, stuck } = orderUnits(buildUnits(records.filter(({ entityType }) => entityType !== 'issuer')));
-  for (const unit of stuck) {
-    for (const member of membersOf(unit)) leaveOut(member, unit.refusal ?? 'It needs a record that needs it in turn');
-  }
+  const { units, together } = buildUnits(records.filter(({ entityType }) => entityType !== 'issuer'));
 
   const updates: UpdateOperation[][] = [];
   let current: UpdateOperation[] = [];
@@ -523,16 +603,15 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
     current = [];
     bytes = 0;
   };
-  for (const unit of ordered) {
-    const { refusal } = unit;
-    if (refusal !== undefined) {
-      for (const member of membersOf(unit)) leaveOut(member, refusal);
-      continue;
+  for (const group of orderUnits(units, together)) {
+    const operations: UpdateOperation[] = [];
+    for (const unit of group) {
+      if (unit.refusal === undefined) operations.push(operationOf(unit));
+      else for (const member of membersOf(unit)) leaveOut(member, unit.refusal);
     }
-    const operation = operationOf(unit);
-    const size = Buffer.byteLength(JSON.stringify(operation));
+    const size = operations.reduce((sum, operation) => sum + Buffer.byteLength(JSON.stringify(operation)), 0);
     if (bytes + size > maxUpdateBytes) flush();
-    current.push(operation);
+    current.push(...operations);
     bytes += size;
   }
   flush();

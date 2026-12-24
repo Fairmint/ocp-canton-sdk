@@ -158,6 +158,7 @@ export interface StockLotPayload {
   delivery: unknown;
   seq: string;
   references: string;
+  also_from: unknown[];
   ended: unknown;
 }
 
@@ -193,6 +194,7 @@ export function lotEvent(
     delivery: null,
     seq: '1',
     references: '2',
+    also_from: [{ object_type: 'OcfObjectTypeTxStockTransfer', object_id: 'TR-2' }],
     ended: null,
     ...payload,
   };

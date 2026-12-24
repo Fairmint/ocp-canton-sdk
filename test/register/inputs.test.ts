@@ -224,7 +224,7 @@ describe('resolveUpdateInputs: corrections', () => {
       },
     ]);
     expect(missing).toEqual([]);
-    expect(sorted(inputs.lots)).toEqual(['lot-S-A1', 'lot-S-B1']);
+    expect(sorted(inputs.lots)).toEqual(['lot-S-A1', 'lot-S-A2', 'lot-S-B1']);
     expect(recordIds(inputs.records)).toEqual(['cid-ISS-A2', 'cid-ISS-B1', 'cid-TR-1']);
   });
 
@@ -256,7 +256,14 @@ describe('resolveUpdateInputs: corrections', () => {
         .record('stockIssuance', stockIssuance({ id: 'ISS-A2', security_id: 'S-A2' }))
         .lot(stockLot({ security_id: 'S-A2', issuance_id: 'ISS-A2', ...ended('RE-2', []) }))
         .record('stockIssuance', stockIssuance({ id: 'ISS-SHARED', security_id: 'S-SHARED' }))
-        .lot(stockLot({ security_id: 'S-SHARED', issuance_id: 'ISS-SHARED', written_by: key('RE-1') }))
+        .lot(
+          stockLot({
+            security_id: 'S-SHARED',
+            issuance_id: 'ISS-SHARED',
+            written_by: key('RE-1'),
+            also_from: [key('RE-2')],
+          })
+        )
         .record('stockReissuance', reissuance('RE-1', 'S-A1'))
         .record('stockReissuance', reissuance('RE-2', 'S-A2'));
     const deletion = (id: string) => ({ kind: 'delete' as const, type: 'stockReissuance' as const, objectId: id });
@@ -272,6 +279,52 @@ describe('resolveUpdateInputs: corrections', () => {
       { kind: 'delete', type: 'stockIssuance', objectId: 'ISS-SHARED' },
     ]);
     expect(recordIds(lotToo.inputs.records)).toEqual(['cid-ISS-SHARED', 'cid-RE-1']);
+  });
+
+  it('gives every transfer that shares a lot, with all it ended and results in, when one of them is checked', () => {
+    const key = (objectId: string) => ({ objectType: 'TX_STOCK_TRANSFER', objectId }) as const;
+    const into = (id: string, source: string, results: string[]) =>
+      stockTransfer({ id, security_id: source, resulting_security_ids: results });
+    const lot = (letter: string, overrides: Parameters<typeof stockLot>[0] = {}) =>
+      stockLot({ security_id: `S-${letter}`, issuance_id: `ISS-${letter}`, ...overrides });
+    const ended = (id: string, wrote: string[]) => ({ ended: { ended_by: key(id), wrote, accelerated_since: false } });
+    // T-1 and T-2 share S-N, and T-2 and T-3 share S-M
+    const shared = (): TestBook => {
+      const book = baseBook(ended('T-1', ['S-N']));
+      for (const letter of ['B', 'C', 'D', 'N', 'M', 'Z']) {
+        book.record('stockIssuance', stockIssuance({ id: `ISS-${letter}`, security_id: `S-${letter}` }));
+      }
+      return book
+        .lot(lot('B', ended('T-2', ['S-M'])))
+        .lot(lot('C', ended('T-3', [])))
+        .lot(lot('D'))
+        .lot(lot('N', { written_by: key('T-1'), also_from: [key('T-2')] }))
+        .lot(lot('M', { written_by: key('T-2'), also_from: [key('T-3')] }))
+        .lot(lot('Z'))
+        .record('stockTransfer', into('T-1', 'S-A1', ['S-N']))
+        .record('stockTransfer', into('T-2', 'S-B', ['S-N', 'S-M']))
+        .record('stockTransfer', into('T-3', 'S-C', ['S-M']));
+    };
+    const all = {
+      lots: ['lot-S-A1', 'lot-S-B', 'lot-S-C', 'lot-S-M', 'lot-S-N'],
+      records: ['cid-ISS-M', 'cid-ISS-N', 'cid-T-1', 'cid-T-2', 'cid-T-3'],
+    };
+    const given = (operation: UpdateOperation) => {
+      const { inputs, missing } = resolveUpdateInputs(shared().index(), [operation]);
+      expect(missing).toEqual([]);
+      return { lots: sorted(inputs.lots), records: recordIds(inputs.records) };
+    };
+    // An issuance or a transfer that is corrected, one that is deleted, and one that joins
+    const issuance = stockIssuance({ id: 'ISS-M', security_id: 'S-M', quantity: '1' });
+    expect(given({ kind: 'edit', type: 'stockIssuance', data: issuance })).toEqual(all);
+    expect(
+      given({ kind: 'edit', type: 'stockTransfer', data: { ...into('T-1', 'S-A1', ['S-N']), quantity: '1' } })
+    ).toEqual(all);
+    expect(given({ kind: 'delete', type: 'stockTransfer', objectId: 'T-3' })).toEqual(all);
+    expect(given({ kind: 'create', type: 'stockTransfer', data: into('T-4', 'S-D', ['S-N']) })).toEqual({
+      ...all,
+      lots: sorted([...all.lots, 'lot-S-D']),
+    });
   });
 
   it('gives a corrected lot its issuance, its splits and the event that ended it', () => {

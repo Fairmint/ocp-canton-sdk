@@ -105,8 +105,9 @@ await writer.update([
 
 One update is one `CapTable_Update`: all of it is written or none. `UpdateOperation` lists what it
 can do. An event that ends a stock security takes the issuances that it writes as `outputs`: its
-resulting ones, and its balance if shares remain. A transfer and a consolidation write each of
-theirs. A conversion or a reissuance may name a lot that another event wrote.
+resulting ones, and its balance if shares remain. Several transfers, conversions or reissuances may
+result in one lot: one of them writes it and the others only name it. The ledger adds up transfers
+that share a lot, so write those in one update; `register.planBook` does.
 
 - **Checks.** The writer refuses an update that adds an error to the book, by the rules of
   [`validateOcfBook`](#validate-a-whole-book): the contract keeps the register consistent, but does
@@ -163,8 +164,8 @@ const update = rules.withLotCorrections(index, [
 the issuances that it wrote: the lots that it ended are outstanding again. The ledger refuses a
 correction that does not hold together.
 
-- **A lot that several conversions or reissuances share** stays when one of them is deleted. Correct
-  the quantity of its issuance in the same update.
+- **A lot that several events share** stays when one of them is deleted. Correct the quantity of its
+  issuance in the same update. An event that joins them later comes with that correction too.
 - **An acceleration or a vesting schedule** that is corrected, or an acceleration that is written
   after a later one, needs its lot stated again. `withLotCorrections` does it, from the records as
   the update leaves them. A lot on vesting terms may need a new vesting snapshot: give it in the

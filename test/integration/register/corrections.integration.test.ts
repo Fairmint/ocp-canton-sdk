@@ -6,6 +6,7 @@
  *
  * - An event deleted with its result, and its source transferred again
  * - A lot that two reissuances share, with the one that wrote it deleted
+ * - A lot that transfers share, which one joins and the one that wrote it leaves
  * - Issuances corrected around events that cross classes
  * - An event deleted from a lot that was once on hold
  * - A transfer entered late, dated before a split its lot has taken
@@ -151,6 +152,53 @@ createIntegrationTestSuite('Corrections of stock events', (getContext) => {
     });
     expect(index.lotOf(first.securityId)?.lot).toMatchObject({ quantity: '100', ended: null });
     expect(index.lotOf(second.security_id)?.lot.ended).not.toBeNull();
+  });
+
+  test('adds up the transfers that share a lot, also as one joins and one goes', async () => {
+    const book = await setupTestBook(getContext());
+    const first = await setupLot(book);
+    const [second, third] = [lotOf(first, '200', ISSUED), lotOf(first, '50', ISSUED)];
+    const shared = lotOf(first, '300', LATE);
+    const transfer = (source: string, quantity: string) =>
+      createTestStockTransferData({
+        security_id: source,
+        date: LATE,
+        quantity,
+        resulting_security_ids: [shared.security_id],
+      });
+    const [writer, other, late] = [
+      transfer(first.securityId, '100'),
+      transfer(second.security_id, '200'),
+      transfer(third.security_id, '50'),
+    ];
+    const holding = (quantity: string): UpdateOperation => ({
+      kind: 'edit',
+      type: 'stockIssuance',
+      data: { ...shared, quantity },
+    });
+    await applyOperations(book, [
+      { kind: 'create', type: 'stockIssuance', data: second },
+      { kind: 'create', type: 'stockIssuance', data: third },
+      { kind: 'create', type: 'stockTransfer', data: other },
+      { kind: 'create', type: 'stockTransfer', data: writer, outputs: [shared] },
+    ]);
+    expect(book.index.lotOf(shared.security_id)?.lot).toMatchObject({
+      written_by: { objectId: writer.id },
+      also_from: [{ objectId: other.id }],
+    });
+
+    const join: UpdateOperation = { kind: 'create', type: 'stockTransfer', data: late };
+    await expect(applyOperations(book, [join])).rejects.toThrow('must hold exactly');
+    await applyOperations(book, [join, holding('350')]);
+
+    const undo: UpdateOperation = { kind: 'delete', type: 'stockTransfer', objectId: writer.id };
+    await expect(applyOperations(book, [undo])).rejects.toThrow('must hold exactly');
+    await applyOperations(book, [undo, holding('250')]);
+
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.lotOf(shared.security_id)?.lot).toMatchObject({ quantity: '250', references: 1 });
+    expect(index.lotOf(first.securityId)?.lot).toMatchObject({ quantity: '100', ended: null });
   });
 
   test('corrects issuances around events that cross classes', async () => {

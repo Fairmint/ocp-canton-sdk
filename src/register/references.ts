@@ -98,9 +98,9 @@ export function objectKeyOf(entityType: OcfEntityType, objectId: string): OcfObj
 
 /**
  * What a record does to a security it names (`UseKind`): it ends it, creates it (a transfer's result, or an event's
- * balance), acts on it on a date that may not be after its end, or only names it.
+ * balance), acts on it on a date that may not be after its end, results in it without writing it, or only names it.
  */
-export type UseKind = 'ends' | 'creates' | 'acts' | 'names';
+export type UseKind = 'ends' | 'creates' | 'acts' | 'results' | 'names';
 
 /** One use a record makes of a security. */
 export interface SecurityUse {
@@ -147,9 +147,9 @@ export function usesOf(entityType: OcfEntityType, record: object): SecurityUse[]
         ...uses('creates', balance),
       ];
     case 'Conversion':
-      return [...uses('ends', on), ...uses('names', results), ...uses('creates', balance)];
+      return [...uses('ends', on), ...uses('results', results), ...uses('creates', balance)];
     default:
-      return [...uses('acts', on), ...uses('names', results)];
+      return [...uses('acts', on), ...uses('results', results)];
   }
 }
 
@@ -197,17 +197,21 @@ export function outputSecurities(entityType: OcfEntityType, record: object): str
   return [...new Set([...resultingSecurities(entityType, record), ...(balance === null ? [] : [balance])])];
 }
 
-/** Whether a stock event may name a result it does not write: another instrument's security, or another event's lot. */
-export function namesAnyInstrument(entityType: OcfEntityType): boolean {
-  return entityType === 'stockConversion' || entityType === 'stockReissuance';
+/**
+ * Whether a stock event may name a result that it does not write: another event's lot or, for a conversion or a
+ * reissuance, another instrument's security.
+ */
+export function sharesResults(entityType: OcfEntityType): boolean {
+  return RESULTING_TYPES.has(entityType);
 }
 
 /** The securities a stock event names without having written them: `wrote` lists those it wrote. */
 export function stockEventUses(entityType: OcfEntityType, record: object, wrote: readonly string[]): SecurityUse[] {
   const written = new Set(wrote);
+  const results = new Set(resultingSecurities(entityType, record));
   return outputSecurities(entityType, record)
     .filter((securityId) => !written.has(securityId))
-    .map((securityId) => ({ securityId, kind: 'names' }));
+    .map((securityId) => ({ securityId, kind: results.has(securityId) ? 'results' : 'names' }));
 }
 
 /** A record's entity kind and native data. */
