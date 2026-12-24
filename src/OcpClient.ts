@@ -272,7 +272,7 @@ export interface OcpContext {
   issuerParty: string | null;
   /** The cached transfer agent party ID: the party that writes the cap table */
   transferAgentParty: string | null;
-  /** The cached cap table ID (`<factory_id>-<n>`), which names the book in every contract's context */
+  /** The cached cap table ID (`<factory_id>-<n>-<t>`), which names the book in every contract's context */
   capTableId: string | null;
   /** The cached contract ID of the cap table's `CapTable` anchor contract */
   capTableContractId: string | null;
@@ -327,7 +327,7 @@ export class OcpContextManager implements OcpContext {
 
   /**
    * Set the cap table ID.
-   * @param capTableId - The cap table ID (`<factory_id>-<n>`) to cache
+   * @param capTableId - The cap table ID (`<factory_id>-<n>-<t>`) to cache
    */
   setCapTableId(capTableId: string): void {
     this._capTableId = capTableId;

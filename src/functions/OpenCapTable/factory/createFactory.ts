@@ -11,8 +11,8 @@ export interface CreateFactoryParams extends CommandObservabilityOptions {
   /** Party that signs the factory: the transaction is submitted as this party. */
   systemOperator: string;
   /**
-   * The factory's `factory_id`: non-empty with no `:`. A cap table's ID is `<factoryId>-<n>`, so uniqueness across
-   * factories is the system operator's to keep.
+   * The factory's `factory_id`: non-empty with no `:`. A cap table's ID is `<factoryId>-<n>-<t>`, `t` the ledger time
+   * of its authorization in microseconds, so a factory created again under a used ID issues no cap table ID twice.
    */
   factoryId: string;
   /**

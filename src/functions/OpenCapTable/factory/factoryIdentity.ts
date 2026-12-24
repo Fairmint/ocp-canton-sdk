@@ -19,7 +19,7 @@ export function requireSetupParty(value: unknown, fieldPath: string): asserts va
 
 /**
  * Check a factory ID as `OcpFactory`'s `ensure` does: non-empty with no `:`, since a derived ID is a cap table ID
- * (`<factory_id>-<n>`), a colon and a hash.
+ * (`<factory_id>-<n>-<t>`), a colon and a hash.
  *
  * @throws OcpValidationError when the ID is empty or contains a colon
  */

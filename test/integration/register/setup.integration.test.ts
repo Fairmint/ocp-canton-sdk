@@ -34,7 +34,9 @@ createIntegrationTestSuite('Cap table setup', (getContext) => {
       issuer: ctx.issuerParty,
       transferAgent: ctx.transferAgentParty,
     });
-    expect(authorized.capTableId).toBe(`${ctx.factory.factoryId}-${before.nextCapTableNumber}`);
+    const counted = `${ctx.factory.factoryId}-${before.nextCapTableNumber}-`;
+    expect(authorized.capTableId.startsWith(counted)).toBe(true);
+    expect(authorized.capTableId.slice(counted.length)).toMatch(/^[1-9][0-9]*$/);
 
     // The factory was consumed and recreated with the next number
     const after = await setup.findFactory();
