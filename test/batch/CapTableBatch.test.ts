@@ -1048,12 +1048,7 @@ describe('buildUpdateCapTableCommand', () => {
     const symbolOperations = { [Symbol('creates')]: [] };
 
     for (const operations of [accessorOperations, symbolOperations]) {
-      expect(() =>
-        buildUpdateCapTableCommand(
-          { capTableContractId: 'cap-table-123' },
-          operations as unknown as CapTableBatchOperations
-        )
-      ).toThrow(
+      expect(() => buildUpdateCapTableCommand({ capTableContractId: 'cap-table-123' }, operations)).toThrow(
         expect.objectContaining({
           name: OcpValidationError.name,
           classification: 'invalid_ocf_json',

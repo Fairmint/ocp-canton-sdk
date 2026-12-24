@@ -19,7 +19,6 @@ export interface GetStockClassSplitAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockClassSplit contract createArgument */
 type StockClassSplitCreateArgument = Fairmint.OpenCapTable.OCF.StockClassSplit.StockClassSplit;
 
 export async function getStockClassSplitAsOcf(
@@ -32,7 +31,6 @@ export async function getStockClassSplitAsOcf(
   const contract = createArgument as StockClassSplitCreateArgument;
   const data = contract.split_data;
 
-  // Extract numerator and denominator from the split_ratio (OcfRatio type)
   const splitRatioNumerator = data.split_ratio.numerator as string | number;
   const splitRatioNumeratorStr =
     typeof splitRatioNumerator === 'number' ? splitRatioNumerator.toString() : splitRatioNumerator;

@@ -20,7 +20,6 @@ export interface GetStockConsolidationAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockConsolidation contract createArgument */
 type StockConsolidationCreateArgument = Fairmint.OpenCapTable.OCF.StockConsolidation.StockConsolidation;
 
 export async function getStockConsolidationAsOcf(

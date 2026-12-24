@@ -1,9 +1,6 @@
 /**
- * Compile-time contract tests for the public CapTableBatch API.
- *
- * This file is included by tsconfig.tests.json but intentionally does not match
- * Jest's test-file pattern. `npm run typecheck` is the test runner: every
- * `@ts-expect-error` must continue to describe a real compiler error.
+ * Compile-time tests for the public CapTableBatch API, run by `npm run typecheck` rather than Jest: every
+ * `@ts-expect-error` must describe a real compiler error.
  */
 
 import {
@@ -50,18 +47,18 @@ const publicOcfObjectExcludesLegacyPlanSecurity: Assert<
   IsExactly<Extract<OcfObject, { readonly object_type: LegacyPlanSecurityObjectType }>, never>
 > = true;
 
-void publicOcfObjectIsExact;
-void publicOcfObjectExcludesLegacyPlanSecurity;
+publicOcfObjectIsExact;
+publicOcfObjectExcludesLegacyPlanSecurity;
 
 declare const executeResult: CapTableBatchExecuteResult;
 const returnedContractIds: readonly OcfContractId[] = executeResult.createdCids;
 const stakeholderContractId: OcfContractId = { tag: 'CidStakeholder', value: 'stakeholder-cid' };
-void returnedContractIds;
-void stakeholderContractId;
+returnedContractIds;
+stakeholderContractId;
 
 // @ts-expect-error batch results expose only canonical entity contract-id tags
 const legacyContractId: OcfContractId = { tag: 'CidPlanSecurityIssuance', value: 'legacy-cid' };
-void legacyContractId;
+legacyContractId;
 
 function verifyCapTableBatchContract(
   batch: CapTableBatch,
@@ -120,7 +117,7 @@ function verifyCapTableBatchContract(
     date: '2026-01-01',
     security_id: 'security-1',
   };
-  void missingObjectType;
+  missingObjectType;
 
   const wrongObjectType: OcfStockAcceptance = {
     // @ts-expect-error stock acceptance cannot carry the warrant discriminator
@@ -129,20 +126,20 @@ function verifyCapTableBatchContract(
     date: '2026-01-01',
     security_id: 'security-2',
   };
-  void wrongObjectType;
+  wrongObjectType;
 
   const createOperation: OcfCreateOperation = {
     type: 'stakeholder',
     data: stakeholder,
   };
-  void createOperation;
+  createOperation;
 
   // @ts-expect-error operation objects preserve identity for structurally identical payloads
   const invalidIdentityOperation: OcfCreateOperation = {
     type: 'warrantAcceptance',
     data: stockAcceptance,
   };
-  void invalidIdentityOperation;
+  invalidIdentityOperation;
 
   const operations: CapTableBatchOperations = {
     creates: [
@@ -153,17 +150,17 @@ function verifyCapTableBatchContract(
     edits: [{ type: 'issuer', data: issuer }],
     deletes: [{ type: 'stockClass', id: stockClass.id }],
   };
-  void operations;
+  operations;
 
   // @ts-expect-error a stockClass operation cannot carry stakeholder data
   const invalidCreateOperation: OcfCreateOperation = {
     type: 'stockClass',
     data: stakeholder,
   };
-  void invalidCreateOperation;
+  invalidCreateOperation;
 }
 
-void verifyCapTableBatchContract;
+verifyCapTableBatchContract;
 
 type CanonicalConvertibleTrigger = ConversionTriggerFor<ConvertibleConversionRight>;
 type CanonicalWarrantTrigger = ConversionTriggerFor<WarrantTriggerConversionRight>;
@@ -245,18 +242,18 @@ const wrongTriggerRight: ConvertibleConversionTrigger = {
   conversion_right: warrantRight,
 };
 
-void convertibleTriggerAliasIsCanonical;
-void warrantTriggerAliasIsCanonical;
-void validDateTrigger;
-void validRangeTrigger;
-void invalidMixedDateTrigger;
-void invalidFieldFreeTrigger;
-void missingTriggerDate;
-void missingRangeEnd;
-void missingTriggerId;
-void missingConversionRight;
-void bareTriggerString;
-void wrongTriggerRight;
+convertibleTriggerAliasIsCanonical;
+warrantTriggerAliasIsCanonical;
+validDateTrigger;
+validRangeTrigger;
+invalidMixedDateTrigger;
+invalidFieldFreeTrigger;
+missingTriggerDate;
+missingRangeEnd;
+missingTriggerId;
+missingConversionRight;
+bareTriggerString;
+wrongTriggerRight;
 
 interface CanonicalRatioConversionMechanism {
   type: 'RATIO_CONVERSION';
@@ -302,9 +299,9 @@ const invalidStockClassStringMechanism: StockClassConversionRight = {
   conversion_mechanism: 'RATIO_CONVERSION',
 };
 
-void ratioMechanismIsSchemaExact;
-void stockClassRightIsSchemaExact;
-void validStockClassRight;
-void invalidStockClassRightType;
-void invalidStockClassScalarTrigger;
-void invalidStockClassStringMechanism;
+ratioMechanismIsSchemaExact;
+stockClassRightIsSchemaExact;
+validStockClassRight;
+invalidStockClassRightType;
+invalidStockClassScalarTrigger;
+invalidStockClassStringMechanism;

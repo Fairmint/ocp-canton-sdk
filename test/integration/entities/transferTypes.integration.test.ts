@@ -1,22 +1,4 @@
-/**
- * Integration tests for Transfer Type operations.
- *
- * Tests the DAML→OCF converters for transfer types via the batch API:
- *
- * - StockTransfer
- * - ConvertibleTransfer
- * - EquityCompensationTransfer
- * - WarrantTransfer
- *
- * Note: These tests create transfers via the batch API and then read them back
- * using the get*AsOcf methods to verify the DAML→OCF conversion.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates transfers through the batch API and reads them back as OCF. */
 
 import type { DisclosedContract } from '@fairmint/canton-node-sdk';
 import { buildUpdateCapTableCommand } from '../../../src/functions/OpenCapTable';
@@ -40,7 +22,6 @@ import {
   setupWarrantSecurity,
 } from '../utils';
 
-/** Extract a contract ID from a transaction response. */
 function extractContractIdFromResponse(
   response: { transaction: { events?: unknown[] } },
   templateIdContains: string
@@ -59,27 +40,21 @@ function extractContractIdFromResponse(
 }
 
 createIntegrationTestSuite('Transfer Type operations', (getContext) => {
-  /**
-   * Test: Create StockTransfer via batch API and read back as OCF
-   */
   test('creates stock transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Create stock transfer data
     const transferData = createTestStockTransferData({
       security_id: stockSecurity.securityId,
       quantity: '1000',
@@ -88,7 +63,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       consideration_text: 'Transfer consideration',
     });
 
-    // Balance and resulting securities must resolve to stock issuances in the cap table's final state.
     const resultingSecurities = await issueStockSecurities(ctx.ocp, {
       capTableContractId: stockSecurity.capTableContractId,
       capTableContractDetails: await getCapTableDetails(
@@ -103,7 +77,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       issuanceDate: transferData.date,
     });
 
-    // Create transfer via batch API
     const cmd = buildUpdateCapTableCommand(
       {
         capTableContractId: resultingSecurities.capTableContractId,
@@ -122,16 +95,13 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       disclosedContracts: validDisclosedContracts,
     });
 
-    // Extract contract ID
     const transferContractId = extractContractIdFromResponse(result, 'StockTransfer');
     expect(transferContractId).toBeTruthy();
 
-    // Read back as OCF
     const ocfResult = await ctx.ocp.OpenCapTable.stockTransfer.get({
       contractId: transferContractId!,
     });
 
-    // Validate structure
     expect(ocfResult.data.object_type).toBe('TX_STOCK_TRANSFER');
     expect(ocfResult.data.id).toBe(transferData.id);
     expect(ocfResult.data.security_id).toBe(transferData.security_id);
@@ -139,13 +109,9 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     expect(ocfResult.data.resulting_security_ids).toEqual(transferData.resulting_security_ids);
     expect(ocfResult.data.balance_security_id).toBe(transferData.balance_security_id);
 
-    // Validate against OCF schema
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create ConvertibleTransfer via batch API and read back as OCF
-   */
   test('creates convertible transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
 
@@ -155,7 +121,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite convertible security (V30 DAML contracts validate security_id exists)
     const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -169,7 +134,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       consideration_text: 'Convertible note transfer',
     });
 
-    // Resulting securities must resolve to convertible issuances in the cap table's final state.
     const resultingSecurities = await issueConvertibleSecurities(ctx.ocp, {
       capTableContractId: convertibleSecurity.capTableContractId,
       capTableContractDetails: await getCapTableDetails(
@@ -218,9 +182,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create EquityCompensationTransfer via batch API and read back as OCF
-   */
   test('creates equity compensation transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
 
@@ -230,7 +191,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite equity compensation security (V30 DAML contracts validate security_id exists)
     const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -245,7 +205,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       consideration_text: 'Stock option transfer',
     });
 
-    // Balance and resulting securities must resolve to equity compensation issuances in the final state.
     const resultingSecurities = await issueEquityCompensationSecurities(ctx.ocp, {
       capTableContractId: eqCompSecurity.capTableContractId,
       capTableContractDetails: await getCapTableDetails(
@@ -295,9 +254,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create WarrantTransfer via batch API and read back as OCF
-   */
   test('creates warrant transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
 
@@ -307,7 +263,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite warrant security (V30 DAML contracts validate security_id exists)
     const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -321,7 +276,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       consideration_text: 'Warrant transfer to new holder',
     });
 
-    // Resulting securities must resolve to warrant issuances in the cap table's final state.
     const resultingSecurities = await issueWarrantSecurities(ctx.ocp, {
       capTableContractId: warrantSecurity.capTableContractId,
       capTableContractDetails: await getCapTableDetails(

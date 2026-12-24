@@ -5,13 +5,9 @@ import type { OcfEquityCompensationTransfer } from '../../../types/native';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Equity Compensation Transfer Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/EquityCompensationTransfer.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/EquityCompensationTransfer.schema.json */
 export interface OcfEquityCompensationTransferEvent extends Omit<OcfEquityCompensationTransfer, 'quantity'> {
   object_type: 'TX_EQUITY_COMPENSATION_TRANSFER';
-  /** Quantity as string for OCF JSON serialization */
   quantity: string;
 }
 
@@ -22,7 +18,6 @@ export interface GetEquityCompensationTransferAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML EquityCompensationTransfer contract createArgument */
 type EquityCompensationTransferCreateArgument =
   Fairmint.OpenCapTable.OCF.EquityCompensationTransfer.EquityCompensationTransfer;
 
@@ -36,7 +31,7 @@ export async function getEquityCompensationTransferAsOcf(
   const contract = createArgument as EquityCompensationTransferCreateArgument;
   const data = contract.transfer_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

@@ -1,16 +1,13 @@
 /**
- * Utility script to wait for the Ledger JSON API to be ready.
+ * Waits for the LocalNet Ledger JSON API to be ready, using shared-secret auth like `npm run localnet*`.
  *
- * This script is used by CI to ensure LocalNet is fully started before running tests. Defaults to LocalNet
- * configuration with shared-secret auth (matches `npm run localnet*`).
- *
- * Run with: npx ts-node scripts/quickstart/waitForReady.ts
+ * Usage: npx ts-node scripts/quickstart/waitForReady.ts
  */
 
 import { buildIntegrationTestClientConfig, retry } from '@fairmint/canton-dev-tools/testing';
 import { createLedgerJsonApiClient } from '../../test/utils/cantonNodeSdkCompat';
 
-/** Ensure Dev Tools helpers use shared-secret auth (OCP LocalNet CI profile). */
+/** Dev Tools helpers default to OAuth2 unless a shared secret is set. */
 function ensureSharedSecretTestEnv(): void {
   process.env.FAIRMINT_TEST_SHARED_SECRET ??=
     process.env.OCP_TEST_SHARED_SECRET && process.env.OCP_TEST_SHARED_SECRET.length > 0
@@ -20,17 +17,8 @@ function ensureSharedSecretTestEnv(): void {
 
 ensureSharedSecretTestEnv();
 
-/**
- * Re-export buildIntegrationTestClientConfig as buildQuickstartClientConfig for backwards compatibility. This is used
- * by deployContracts.ts and other scripts.
- */
 export { buildIntegrationTestClientConfig as buildQuickstartClientConfig } from '@fairmint/canton-dev-tools/testing';
 
-/**
- * Wait for the Ledger JSON API to be ready and reachable.
- *
- * @param params - Optional timeout and poll interval parameters
- */
 export async function waitForLedgerJsonApiReady(params?: {
   timeoutMs?: number;
   pollIntervalMs?: number;

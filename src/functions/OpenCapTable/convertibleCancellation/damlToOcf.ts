@@ -1,22 +1,11 @@
-/**
- * DAML to OCF converters for ConvertibleCancellation entities.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { OcfConvertibleCancellation } from '../../../types';
 import { damlMonetaryToNative, damlTimeToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML Monetary data structure.
- */
 interface DamlMonetary {
   amount: string;
   currency: string;
 }
-/**
- * DAML ConvertibleCancellation data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlConvertibleCancellationData {
   id: string;
   date: string;
@@ -27,12 +16,6 @@ export interface DamlConvertibleCancellationData {
   comments?: string[];
 }
 
-/**
- * Convert DAML ConvertibleCancellation data to native OCF format.
- *
- * @param d - The DAML convertible cancellation data object
- * @returns The native OCF ConvertibleCancellation object
- */
 export function damlConvertibleCancellationToNative(d: DamlConvertibleCancellationData): OcfConvertibleCancellation {
   if (!d.amount) {
     throw new OcpValidationError('convertibleCancellation.amount', 'amount is required for ConvertibleCancellation', {

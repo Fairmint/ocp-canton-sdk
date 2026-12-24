@@ -1,7 +1,3 @@
-/**
- * Tests for the damlToOcf dispatcher and helper functions.
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpClient } from '../../src/OcpClient';
@@ -251,15 +247,9 @@ describe('damlToOcf dispatcher', () => {
     });
 
     it('includes contract ID in error context', () => {
-      const eventsResponse = {};
-
-      try {
-        extractCreateArgument(eventsResponse, 'my-contract-456');
-      } catch (e) {
-        const error = e as OcpParseError;
-        expect(error.source).toBe('contract my-contract-456');
-        expect(error.code).toBe(OcpErrorCodes.INVALID_RESPONSE);
-      }
+      expect(() => extractCreateArgument({}, 'my-contract-456')).toThrow(
+        expect.objectContaining({ source: 'contract my-contract-456', code: OcpErrorCodes.INVALID_RESPONSE })
+      );
     });
   });
 
@@ -714,80 +704,6 @@ describe('damlToOcf dispatcher', () => {
       });
     });
 
-    it('extracts stakeholderStatusChangeEvent data from canonical event_data key', () => {
-      const createArgument = {
-        context: GENERATED_CONTEXT,
-        event_data: {
-          id: 'sce-1',
-          date: '2025-01-01T00:00:00Z',
-          stakeholder_id: 'sh-1',
-          new_status: 'OcfStakeholderStatusActive',
-          comments: [],
-        },
-      };
-
-      const result = extractEntityData('stakeholderStatusChangeEvent', createArgument);
-      expect(result).toEqual({
-        id: 'sce-1',
-        date: '2025-01-01T00:00:00Z',
-        stakeholder_id: 'sh-1',
-        new_status: 'OcfStakeholderStatusActive',
-        comments: [],
-      });
-    });
-
-    it('extracts vestingStart data from canonical vesting_data key', () => {
-      const createArgument = {
-        context: GENERATED_CONTEXT,
-        vesting_data: { id: 'vs-1', date: '2025-01-01T00:00:00Z', security_id: 'sec-1', vesting_condition_id: 'vc-1' },
-      };
-
-      const result = extractEntityData('vestingStart', createArgument);
-      expect(result).toEqual({
-        id: 'vs-1',
-        date: '2025-01-01T00:00:00Z',
-        security_id: 'sec-1',
-        vesting_condition_id: 'vc-1',
-      });
-    });
-
-    it('extracts vestingEvent data from canonical vesting_data key', () => {
-      const createArgument = {
-        context: GENERATED_CONTEXT,
-        vesting_data: { id: 've-1', date: '2025-01-01T00:00:00Z', security_id: 'sec-1', vesting_condition_id: 'vc-1' },
-      };
-
-      const result = extractEntityData('vestingEvent', createArgument);
-      expect(result).toEqual({
-        id: 've-1',
-        date: '2025-01-01T00:00:00Z',
-        security_id: 'sec-1',
-        vesting_condition_id: 'vc-1',
-      });
-    });
-
-    it('extracts vestingAcceleration data from canonical acceleration_data key', () => {
-      const createArgument = {
-        context: GENERATED_CONTEXT,
-        acceleration_data: {
-          id: 'va-1',
-          date: '2025-01-01T00:00:00Z',
-          security_id: 'sec-1',
-          quantity: '10',
-          reason_text: 'Acceleration trigger',
-        },
-      };
-
-      const result = extractEntityData('vestingAcceleration', createArgument);
-      expect(result).toEqual({
-        id: 'va-1',
-        date: '2025-01-01T00:00:00Z',
-        security_id: 'sec-1',
-        quantity: '10',
-        reason_text: 'Acceleration trigger',
-      });
-    });
-
     it.each([
       {
         entityType: 'stakeholderStatusChangeEvent',
@@ -879,39 +795,11 @@ describe('damlToOcf dispatcher', () => {
   });
 
   describe('ENTITY_DATA_FIELD_MAP', () => {
-    it('has mappings for all supported entity types', () => {
-      const supportedTypes: SupportedOcfReadType[] = [
-        'stockAcceptance',
-        'convertibleAcceptance',
-        'equityCompensationAcceptance',
-        'warrantAcceptance',
-        'valuation',
-        'vestingStart',
-        'vestingEvent',
-        'vestingAcceleration',
-        'stockReissuance',
-        'stockClassSplit',
-        'stockConsolidation',
-        'stockClassConversionRatioAdjustment',
-      ];
-
-      for (const type of supportedTypes) {
-        expect(ENTITY_DATA_FIELD_MAP[type]).toBeDefined();
-        expect(typeof ENTITY_DATA_FIELD_MAP[type]).toBe('string');
-      }
-    });
-
     it('maps acceptance types to acceptance_data', () => {
       expect(ENTITY_DATA_FIELD_MAP.stockAcceptance).toBe('acceptance_data');
       expect(ENTITY_DATA_FIELD_MAP.convertibleAcceptance).toBe('acceptance_data');
       expect(ENTITY_DATA_FIELD_MAP.warrantAcceptance).toBe('acceptance_data');
       expect(ENTITY_DATA_FIELD_MAP.equityCompensationAcceptance).toBe('acceptance_data');
-    });
-
-    it('maps vesting types to deployed DAML wrapper keys', () => {
-      expect(ENTITY_DATA_FIELD_MAP.vestingStart).toBe('vesting_data');
-      expect(ENTITY_DATA_FIELD_MAP.vestingEvent).toBe('vesting_data');
-      expect(ENTITY_DATA_FIELD_MAP.vestingAcceleration).toBe('acceleration_data');
     });
   });
 
@@ -967,7 +855,6 @@ describe('damlToOcf dispatcher', () => {
         expect(result.id).toBe('val-1');
         expect(result.stock_class_id).toBe('sc-1');
         expect(result.provider).toBe('Test Provider');
-        // damlMonetaryToNative normalizes amounts
         expect(result.price_per_share).toEqual({ amount: '10', currency: 'USD' });
         expect(result.valuation_type).toBe('409A');
       });
@@ -1112,14 +999,15 @@ describe('damlToOcf dispatcher', () => {
       });
 
       it('includes entity type in error message', () => {
-        try {
+        expect(() =>
           // @ts-expect-error exercise the runtime guard for an untyped unsupported caller
-          convertToOcf('unsupported' as SupportedOcfReadType, {});
-        } catch (e) {
-          const error = e as OcpParseError;
-          expect(error.message).toContain('unsupported');
-          expect(error.code).toBe(OcpErrorCodes.UNKNOWN_ENTITY_TYPE);
-        }
+          convertToOcf('unsupported' as SupportedOcfReadType, {})
+        ).toThrow(
+          expect.objectContaining({
+            message: expect.stringContaining('unsupported'),
+            code: OcpErrorCodes.UNKNOWN_ENTITY_TYPE,
+          })
+        );
       });
     });
   });

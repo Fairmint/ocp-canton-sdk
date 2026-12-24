@@ -1,17 +1,7 @@
-/**
- * OCF to DAML converter for StockConsolidation.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfStockConsolidation } from '../../../types/native';
 import { cleanComments, dateStringToDAMLTime, optionalString } from '../../../utils/typeConversions';
 
-/**
- * Convert native OCF StockConsolidation data to DAML format.
- *
- * DAML expects resulting_security_id (singular) while OCF has resulting_security_ids (array).
- * Takes the first item from the array to match DAML schema.
- */
 export function stockConsolidationDataToDaml(d: OcfStockConsolidation): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('stockConsolidation.id', 'Required field is missing or empty', {

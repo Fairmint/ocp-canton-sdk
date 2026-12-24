@@ -1,11 +1,6 @@
-/**
- * DAML to OCF converter for StockClassSplit.
- */
-
 import type { OcfStockClassSplit } from '../../../types/native';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 
-/** DAML StockClassSplitOcfData structure */
 export interface DamlStockClassSplitData {
   id: string;
   date: string;
@@ -17,11 +12,6 @@ export interface DamlStockClassSplitData {
   comments: string[];
 }
 
-/**
- * Convert DAML StockClassSplit data to native OCF format.
- *
- * Handles the nested OcfRatio structure and normalizes numeric strings.
- */
 export function damlStockClassSplitToNative(d: DamlStockClassSplitData): OcfStockClassSplit {
   const numeratorStr =
     typeof d.split_ratio.numerator === 'number' ? d.split_ratio.numerator.toString() : d.split_ratio.numerator;

@@ -12,13 +12,7 @@ export interface OcfCreatedEvent {
   };
 }
 
-/**
- * Safely access nested properties in an object
- *
- * @param obj - The object to traverse
- * @param path - Array of keys representing the path to the desired property
- * @returns The value at the path, or undefined if not found
- */
+/** Read a nested property, or `undefined` if any step of the path is missing. */
 export function safeGet(obj: unknown, path: readonly string[]): unknown {
   let curr: unknown = obj;
   for (const key of path) {
@@ -30,13 +24,6 @@ export function safeGet(obj: unknown, path: readonly string[]): unknown {
   return curr;
 }
 
-/**
- * Find all created events in a transaction that match a specific template ID
- *
- * @param transactionResponse - The submit-and-wait-for-transaction response (or bare transaction)
- * @param expectedTemplateId - The template ID to filter by
- * @returns Array of matching created events
- */
 export function findCreatedEventsByTemplateId(
   transactionResponse: unknown,
   expectedTemplateId: string
@@ -68,26 +55,13 @@ export function findCreatedEventsByTemplateId(
     }));
 }
 
-/**
- * Extract the OCF ID from a created event's arguments
- *
- * @param event - The created event
- * @param ocfType - The OCF object type
- * @returns The OCF ID string, or undefined if not found
- */
 export function extractOcfIdFromEvent(event: OcfCreatedEvent, ocfType: OcfMetadataObjectType): string | undefined {
   const metadata = OCF_METADATA[ocfType];
   const ocfId = safeGet(event.CreatedEvent.createArgument, metadata.ocfIdPath);
   return typeof ocfId === 'string' ? ocfId : undefined;
 }
 
-/**
- * Build a map of OCF IDs to contract IDs from a transaction for a specific type
- *
- * @param transactionResponse - The transaction response
- * @param ocfType - The OCF object type to extract
- * @returns Map of OCF ID to contract ID
- */
+/** Map OCF IDs to contract IDs for the created events of one OCF type. */
 export function buildOcfIdToContractIdMap(
   transactionResponse: unknown,
   ocfType: OcfMetadataObjectType
@@ -107,12 +81,6 @@ export function buildOcfIdToContractIdMap(
   return ocfIdMap;
 }
 
-/**
- * Build maps of OCF IDs to contract IDs for all OCF types in a transaction
- *
- * @param transactionResponse - The transaction response
- * @returns Map of OCF type to (OCF ID -> contract ID) map
- */
 export function buildAllOcfIdMaps(transactionResponse: unknown): Map<OcfMetadataObjectType, Map<string, string>> {
   const allMaps = new Map<OcfMetadataObjectType, Map<string, string>>();
 
@@ -123,12 +91,6 @@ export function buildAllOcfIdMaps(transactionResponse: unknown): Map<OcfMetadata
   return allMaps;
 }
 
-/**
- * Build arrays of created events for all OCF types in a transaction
- *
- * @param transactionResponse - The transaction response
- * @returns Map of OCF type to array of created events
- */
 export function buildAllOcfEventArrays(transactionResponse: unknown): Map<OcfMetadataObjectType, OcfCreatedEvent[]> {
   const allArrays = new Map<OcfMetadataObjectType, OcfCreatedEvent[]>();
 

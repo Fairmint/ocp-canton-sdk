@@ -8,36 +8,22 @@ import {
 } from './OcpError';
 
 export interface OcpParseErrorOptions {
-  /** Description of the data source being parsed */
+  /** Description of the data being parsed, e.g. `stakeholder.stakeholder_type` */
   source?: string;
-  /** The original error that caused this error */
   cause?: Error;
-  /** Specific parse error code (defaults to INVALID_RESPONSE) */
+  /** Defaults to INVALID_RESPONSE */
   code?: OcpErrorCode;
-  /** Structured failure classification override */
   classification?: string;
-  /** Additional structured diagnostics context */
   context?: OcpErrorContext;
 }
 
 /**
- * Errors from parsing or transforming data.
- *
- * Thrown when data cannot be parsed or transformed, such as invalid
- * DAML responses, unknown enum values, or schema mismatches.
+ * Data could not be parsed or transformed, such as an invalid DAML response, unknown enum value, or schema mismatch.
  *
  * @example
  * ```typescript
- * throw new OcpParseError('Unknown DAML stakeholder type: InvalidType', {
- *   source: 'stakeholder.stakeholder_type',
- *   code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
- * });
- * ```
- *
- * @example Catching parse errors
- * ```typescript
  * try {
- *   const result = await ocp.OpenCapTable.stakeholder.getStakeholderAsOcf(params);
+ *   const result = await ocp.OpenCapTable.stakeholder.get(params);
  * } catch (error) {
  *   if (error instanceof OcpParseError) {
  *     console.error(`Parse error in ${error.source}: ${error.message}`);
@@ -46,7 +32,7 @@ export interface OcpParseErrorOptions {
  * ```
  */
 export class OcpParseError extends OcpError {
-  /** Description of the data source being parsed */
+  /** Description of the data being parsed, e.g. `stakeholder.stakeholder_type` */
   readonly source?: string;
 
   constructor(message: string, options?: OcpParseErrorOptions) {

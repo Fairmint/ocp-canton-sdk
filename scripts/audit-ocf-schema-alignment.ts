@@ -1,10 +1,5 @@
 #!/usr/bin/env ts-node
-/**
- * OCF Schema vs SDK TypeScript Interface Alignment Audit
- *
- * Compares OCF object schemas against SDK native.ts interfaces field-by-field.
- * Output: audit-field-report.md
- */
+/** Compares OCF object schemas against `native.ts` interfaces field by field and writes audit-field-report.md. */
 /* eslint-disable @typescript-eslint/no-unnecessary-condition */
 
 import fs from 'fs';
@@ -38,7 +33,6 @@ interface JsonSchema {
   anyOf?: unknown[];
 }
 
-/** Resolve $ref to local path and read schema */
 function resolveRef(ref: string): JsonSchema | null {
   if (!ref.startsWith(GITHUB_BASE)) return null;
   const rel = ref.slice(GITHUB_BASE.length);
@@ -47,7 +41,7 @@ function resolveRef(ref: string): JsonSchema | null {
   return JSON.parse(fs.readFileSync(localPath, 'utf8')) as JsonSchema;
 }
 
-/** Extract property type from schema (simplified - for refs we use the ref path) */
+/** Property type from the schema; refs are identified by their path. */
 function getOcfType(prop: SchemaProp): string {
   if (prop.type) {
     if (prop.items?.$ref) return `array<${refToType(prop.items.$ref)}>`;
@@ -70,7 +64,6 @@ function refToType(ref: string): string {
   return name;
 }
 
-/** Collect all properties from a schema including allOf inheritance */
 function collectSchemaProperties(schemaPath: string): {
   properties: Record<string, SchemaProp>;
   required: Set<string>;
@@ -109,7 +102,6 @@ function collectSchemaProperties(schemaPath: string): {
   return { properties, required, additionalProperties };
 }
 
-/** Extract SDK interface fields from native.ts */
 function extractSdkFields(interfaceName: string): Map<string, { type: string; required: boolean }> {
   const nativePath = path.join(REPO_ROOT, 'src', 'types', 'native.ts');
   const content = fs.readFileSync(nativePath, 'utf8');
@@ -140,7 +132,6 @@ function extractSdkFields(interfaceName: string): Map<string, { type: string; re
   return fields;
 }
 
-/** Schema file to SDK interface mapping */
 const SCHEMA_TO_SDK: Record<string, string> = {
   Issuer: 'OcfIssuer',
   Stakeholder: 'OcfStakeholder',
@@ -200,7 +191,7 @@ const SCHEMA_TO_SDK: Record<string, string> = {
   StakeholderStatusChangeEvent: 'OcfStakeholderStatusChangeEvent',
 };
 
-/** OCF field name to SDK field name mappings (for known renames) */
+/** SDK names for OCF fields that are deliberately renamed. */
 const FIELD_ALIASES: Record<string, Record<string, string>> = {};
 
 function findSdkField(
@@ -237,7 +228,7 @@ function compareTypes(ocfType: string, sdkType: string): 'OK' | 'MISMATCH' {
   if (o.includes('md5') && s.includes('string')) return 'OK'; // Md5 is 32-char hex string
   if (o.includes('countrycode') && s.includes('string')) return 'OK';
   if (o.includes('countrysubdivisioncode') && s.includes('string')) return 'OK';
-  if (o.includes('stakeholderstatustype') && s.includes('stakeholderstatus')) return 'OK'; // Same enum
+  if (o.includes('stakeholderstatustype') && s.includes('stakeholderstatus')) return 'OK';
   if (o.includes('stockplancancellationbehaviortype') && s.includes('stockplancancellationbehavior')) return 'OK';
   if (o.includes('oneof') && (s.includes('string') || s.includes('initialsharesauthorized'))) return 'OK';
   if (o.includes('ratioconversionmechanism') && s.includes('numerator')) return 'OK';

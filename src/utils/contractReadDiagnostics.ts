@@ -1,8 +1,6 @@
 /**
- * Shared classification for ledger contract reads (getEventsByContractId, manifest extraction).
- *
- * Used by {@link getCapTableState} and {@link extractCantonOcfManifest} so visibility vs schema vs
- * archival failures stay consistent.
+ * Classification of ledger contract read failures, shared by {@link getCapTableState} and
+ * {@link extractCantonOcfManifest} so visibility, schema, and archival failures are reported consistently.
  *
  * @module contractReadDiagnostics
  */
@@ -80,11 +78,10 @@ function refineUnknownOcpError(error: OcpError): ContractReadFailureKind {
 }
 
 /**
- * Classify a failed contract read for cap-table state vs manifest extraction.
+ * Classify a failed contract read.
  *
- * Prefer {@link OcpError} `code` / `classification` over message substring heuristics so
- * parse/schema errors that mention “not found” (e.g. missing nested DAML fields) are not
- * treated as benign ledger archival.
+ * {@link OcpError} `code` / `classification` take precedence over message matching, so a schema error that mentions
+ * "not found" (e.g. a missing nested DAML field) is not treated as benign ledger archival.
  */
 export function classifyContractReadFailure(error: unknown): ContractReadFailureKind {
   if (error instanceof OcpError) {
@@ -98,7 +95,7 @@ export function classifyContractReadFailure(error: unknown): ContractReadFailure
   const message = error instanceof Error ? error.message : String(error);
   const lower = message.toLowerCase();
 
-  // Schema / parse shapes first — avoids "... not found ... create argument" → not_found
+  // Schema shapes first: "... not found ... create argument" is a schema error, not a missing contract.
   if (
     lower.includes('data not found') ||
     lower.includes('create argument') ||
@@ -149,7 +146,7 @@ export function classifyContractReadFailure(error: unknown): ContractReadFailure
     return 'network';
   }
 
-  // Ledger / archival not-found (narrow; generic "not found" only after schema rules)
+  // Generic "not found" matches only after the schema rules.
   if (
     lower.includes('contract_events_not_found') ||
     lower.includes('inactive contract') ||
@@ -178,7 +175,6 @@ export function contractReadFailureCode(kind: ContractReadFailureKind): OcpError
   }
 }
 
-/** Fields used to populate `OcpContractError` `context` for issuer / manifest read failures. */
 export interface ContractReadDiagnosticsOcpContextInput {
   classification: ContractReadFailureKind;
   operation: string;
@@ -190,9 +186,6 @@ export interface ContractReadDiagnosticsOcpContextInput {
   readAs?: string[];
 }
 
-/**
- * Builds a plain `OcpErrorContext` from structured contract-read diagnostics (no casts).
- */
 export function contractReadDiagnosticsToOcpContext(input: ContractReadDiagnosticsOcpContextInput): OcpErrorContext {
   const ctx: OcpErrorContext = {
     classification: input.classification,
@@ -215,10 +208,6 @@ export function contractReadDiagnosticsToOcpContext(input: ContractReadDiagnosti
   return ctx;
 }
 
-/**
- * Wraps an underlying ledger read failure in `OcpContractError` with
- * `classification`, structured `context`, and a typed `diagnostics` attachment.
- */
 export function createDiagnosedContractReadError<D extends ContractReadDiagnosticsOcpContextInput>(params: {
   message: string;
   code: (typeof OcpErrorCodes)[keyof typeof OcpErrorCodes];

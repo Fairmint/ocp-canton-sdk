@@ -1,19 +1,8 @@
 /**
- * Production Data Round-Trip Integration Tests
+ * Publishes each OCF type to LocalNet from a JSON fixture (anonymized production data, or synthetic data where no
+ * production example exists) and reads it back.
  *
- * These tests verify that OCF objects can be:
- * 1. Published to LocalNet from JSON fixtures
- * 2. Read back via contract address
- * 3. Returned as valid OCF JSON that matches the input
- *
- * Tests use:
- * - Production fixtures (26 types): Anonymized real-world data from Fairmint database
- * - Synthetic fixtures (23 types): Realistic generated data for types without production examples
- *
- * Run with:
- * ```bash
- * npm run test:integration -- test/integration/production/
- * ```
+ * Run with: npm run test:integration -- test/integration/production/
  */
 
 import {
@@ -50,29 +39,17 @@ import {
   TEST_VESTING_START_CONDITION_ID,
 } from '../utils';
 
-/**
- * Helper to prepare a fixture for submission to the API.
- * Strips metadata fields and generates unique IDs.
- *
- * Note: Returns `any` because fixtures are dynamically loaded JSON.
- * The batch API will validate structure at runtime.
- */
-
+/** Strip fixture metadata and give the object a unique ID, so runs do not collide. Untyped: fixtures are raw JSON. */
 function prepareFixture(fixture: Record<string, unknown>, idPrefix: string): any {
   const cleaned = stripSourceMetadata(fixture);
-  // Generate unique ID to avoid conflicts between test runs
   const uniqueId = generateTestId(idPrefix);
   return {
     ...cleaned,
     id: uniqueId,
-    // Also update security_id if present
     ...(cleaned.security_id ? { security_id: generateTestId('security') } : {}),
   };
 }
 
-/**
- * Compare fixture data with read-back data, ignoring internal fields.
- */
 function compareOcfData(source: Record<string, unknown>, readBack: Record<string, unknown>, description: string): void {
   const result = ocfCompare(source, readBack, {
     ignoredFields: DEFAULT_INTERNAL_FIELDS,
@@ -90,14 +67,8 @@ function compareOcfData(source: Record<string, unknown>, readBack: Record<string
   expect(result.equal).toBe(true);
 }
 
-/**
- * Extract the contract ID string from an OcfContractId.
- *
- * OcfContractId is a tagged union where each variant has a `value` property containing the actual ContractId.
- */
 function extractContractIdString(cid: { value: unknown }): string {
-  // OcfContractId is a tagged union like { tag: "CidStakeholder", value: ContractId<Stakeholder> }
-  // ContractId<T> is just a string in the JSON representation
+  // ContractId<T> is a plain string in the JSON representation.
   return cid.value as string;
 }
 
@@ -153,15 +124,7 @@ async function createStockPlanPrerequisite(
   };
 }
 
-// =============================================================================
-// PRODUCTION FIXTURES - Tests using real anonymized data (26 types)
-// =============================================================================
-
 createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
-  // -------------------------------------------------------------------------
-  // Core Objects
-  // -------------------------------------------------------------------------
-
   describe('Core Objects', () => {
     test('Issuer round-trips correctly', async () => {
       const ctx = getContext();
@@ -172,22 +135,14 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // The issuer is created as part of setup - read it back
-      // Note: issuerOcfContractId is the actual Issuer contract, not the CapTable contract
       const readBack = await ctx.ocp.OpenCapTable.issuer.get({
         contractId: issuerSetup.issuerOcfContractId,
       });
 
-      // Validate OCF schema
       await validateOcfObject(readBack.data);
       expect(readBack.data.object_type).toBe('ISSUER');
     });
 
-    /**
-     * Previously skipped: StockClass uses nested Numeric fields (price_per_share, par_value).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Stock Class round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -210,11 +165,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: Valuation uses nested Numeric fields (price_per_share).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Valuation round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -253,18 +203,15 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     test('Stakeholder (individual) round-trips correctly', async () => {
       const ctx = getContext();
 
-      // Setup issuer first (required for stakeholder)
       const issuerSetup = await setupTestIssuer(ctx.ocp, {
         systemOperatorParty: ctx.systemOperatorParty,
         ocpFactoryContractId: ctx.ocpFactoryContractId,
         issuerParty: ctx.issuerParty,
       });
 
-      // Load and prepare fixture
       const fixture = loadProductionFixture<Record<string, unknown>>('stakeholder', 'individual');
       const prepared = prepareFixture(fixture, 'stakeholder-individual');
 
-      // Create via batch API
       const batch = ctx.ocp.OpenCapTable.capTable.update({
         capTableContractId: issuerSetup.issuerContractId,
         capTableContractDetails: issuerSetup.capTableContractDetails,
@@ -274,15 +221,12 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const result = await batch.create('stakeholder', prepared).execute();
       expect(result.createdCids).toHaveLength(1);
 
-      // Read back as OCF
       const readBack = await ctx.ocp.OpenCapTable.stakeholder.get({
         contractId: extractContractIdString(requireFirst(result.createdCids, 'created production fixture contract')),
       });
 
-      // Validate OCF schema
       await validateOcfObject(readBack.data as unknown as Record<string, unknown>);
 
-      // Compare data (the ID will differ since we generated a new one)
       const sourceWithoutId = stripInternalFields({ ...prepared, id: readBack.data.id });
       compareOcfData(sourceWithoutId, readBack.data as unknown as Record<string, unknown>, 'Stakeholder individual');
     });
@@ -371,11 +315,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       await validateOcfObject(readBack.data);
     });
 
-    /**
-     * Previously skipped: VestingTerms has complex nested structures (vesting_conditions with portions using Numeric fields).
-     * The batch API's DAML encoding requires fixture format adjustments.
-     * TODO: Fix fixture format to match expected DAML structure.
-     */
     test('Vesting Terms round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -414,7 +353,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       });
 
       const fixture = loadProductionFixture<Record<string, unknown>>('stockPlan', 'basic');
-      // stock_class_ids must resolve to existing stock classes
       const stockClassData = createTestStockClassData();
       const prerequisites = await createPrerequisiteEntities(
         ctx.ocp,
@@ -447,16 +385,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Stock
-  // -------------------------------------------------------------------------
-
   describe('Stock Transactions', () => {
-    /**
-     * Previously skipped: StockIssuance uses nested Numeric fields (share_price, cost_basis).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Stock Issuance round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -472,7 +401,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
         capTableContractDetails: issuerSetup.capTableContractDetails,
       });
-      // stock_legend_ids must resolve to existing stock legend templates
       const legendData = createTestStockLegendTemplateData();
       const prerequisites = await createPrerequisiteEntities(
         ctx.ocp,
@@ -513,7 +441,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security (the DAML contracts now validate that security_id exists)
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -523,10 +450,9 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('stockCancellation');
       const prepared = {
         ...prepareFixture(fixture, 'stock-cancel'),
-        security_id: stockSecurity.securityId, // Use the real security_id from the issuance
+        security_id: stockSecurity.securityId,
       };
 
-      // Get updated cap table contract details after security setup
       const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
       const updatedCapTableDetails = events.created?.createdEvent
         ? {
@@ -556,7 +482,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security (the DAML contracts now validate that security_id exists)
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -566,10 +491,9 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('stockRepurchase');
       const prepared = {
         ...prepareFixture(fixture, 'stock-repurchase'),
-        security_id: stockSecurity.securityId, // Use the real security_id from the issuance
+        security_id: stockSecurity.securityId,
       };
 
-      // Get updated cap table contract details after security setup
       const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
       const updatedCapTableDetails = events.created?.createdEvent
         ? {
@@ -599,7 +523,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security (the DAML contracts now validate that security_id exists)
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -609,12 +532,11 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('stockTransfer');
       const prepared = {
         ...prepareFixture(fixture, 'stock-transfer'),
-        security_id: stockSecurity.securityId, // Use the real security_id from the issuance
+        security_id: stockSecurity.securityId,
         balance_security_id: generateTestId('transfer-balance'),
         resulting_security_ids: [generateTestId('transfer-result-1'), generateTestId('transfer-result-2')],
       };
 
-      // Balance and resulting securities must resolve to stock issuances in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: stockSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -640,17 +562,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Convertible
-  // -------------------------------------------------------------------------
-
   describe('Convertible Transactions', () => {
-    /**
-     * Previously skipped: ConvertibleIssuance has complex nested structures with Numeric fields
-     * (investment_amount, conversion_valuation_cap).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Convertible Issuance round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -681,10 +593,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: ConvertibleCancellation batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Convertible Cancellation round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -720,10 +628,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: ConvertibleConversion batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Convertible Conversion round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -746,7 +650,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('converted-preferred')],
       };
 
-      // Convertible conversions resolve to stock issuances (stock class + issuance created here)
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: convertibleSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -779,7 +682,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a convertible security (the DAML contracts now validate that security_id exists)
       const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -789,11 +691,10 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('convertibleTransfer');
       const prepared = {
         ...prepareFixture(fixture, 'convertible-transfer'),
-        security_id: convertibleSecurity.securityId, // Use the real security_id from the issuance
+        security_id: convertibleSecurity.securityId,
         resulting_security_ids: [generateTestId('convertible-transfer-result')],
       };
 
-      // Resulting securities must resolve to convertible issuances in the cap table's final state
       const resultingSecurities = await issueConvertibleSecurities(ctx.ocp, {
         capTableContractId: convertibleSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -818,16 +719,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Equity Compensation
-  // -------------------------------------------------------------------------
-
   describe('Equity Compensation Transactions', () => {
-    /**
-     * Previously skipped: EquityCompensationIssuance uses nested Numeric fields (exercise_price).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Equity Compensation Issuance round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -883,7 +775,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create an equity compensation security (the DAML contracts now validate that security_id exists)
       const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -893,10 +784,9 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('equityCompensationCancellation');
       const prepared = {
         ...prepareFixture(fixture, 'equity-cancel'),
-        security_id: eqCompSecurity.securityId, // Use the real security_id from the issuance
+        security_id: eqCompSecurity.securityId,
       };
 
-      // Get updated cap table contract details after security setup
       const events = await ctx.ocp.ledger.getEventsByContractId({
         contractId: eqCompSecurity.capTableContractId,
       });
@@ -928,7 +818,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create an equity compensation security (the DAML contracts now validate that security_id exists)
       const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -938,11 +827,10 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('equityCompensationExercise');
       const prepared = {
         ...prepareFixture(fixture, 'equity-exercise'),
-        security_id: eqCompSecurity.securityId, // Use the real security_id from the issuance
+        security_id: eqCompSecurity.securityId,
         resulting_security_ids: [generateTestId('exercised-shares')],
       };
 
-      // Equity compensation exercises resolve to stock issuances in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: eqCompSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -967,10 +855,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Transaction Types - Adjustments
-  // -------------------------------------------------------------------------
 
   describe('Adjustment Transactions', () => {
     test('Issuer Authorized Shares Adjustment round-trips correctly', async () => {
@@ -999,10 +883,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: StockClassAuthorizedSharesAdjustment batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Stock Class Authorized Shares Adjustment round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -1038,10 +918,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: StockPlanPoolAdjustment batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Stock Plan Pool Adjustment round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -1085,11 +961,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: StockClassSplit uses OcfRatio which has nested Numeric fields.
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Stock Class Split round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -1126,16 +997,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Warrant
-  // -------------------------------------------------------------------------
-
   describe('Warrant Transactions', () => {
-    /**
-     * Previously skipped: WarrantIssuance uses nested Numeric fields (exercise_price, purchase_price).
-     * The DAML JSON API v2 has encoding issues with nested Numeric fields.
-     * See CLAUDE.md "DAML JSON API v2 Nested Numeric Encoding" for details.
-     */
     test('Warrant Issuance round-trips correctly', async () => {
       const ctx = getContext();
 
@@ -1167,10 +1029,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Vesting
-  // -------------------------------------------------------------------------
-
   describe('Vesting Transactions', () => {
     test('Vesting Start round-trips correctly', async () => {
       const ctx = getContext();
@@ -1181,8 +1039,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security with VestingTerms (DAML validates the security has VestingTerms and that
-      // vesting_condition_id names a VESTING_START_DATE condition in them)
+      // DAML requires the security to have VestingTerms with VESTING_START_DATE on the referenced condition.
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1193,11 +1050,10 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const fixture = loadProductionFixture<Record<string, unknown>>('vestingStart');
       const prepared = {
         ...prepareFixture(fixture, 'vesting-start'),
-        security_id: stockSecurity.securityId, // Use the real security_id from the issuance
+        security_id: stockSecurity.securityId,
         vesting_condition_id: TEST_VESTING_START_CONDITION_ID,
       };
 
-      // Get updated cap table contract details after security setup
       const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
       const updatedCapTableDetails = events.created?.createdEvent
         ? {
@@ -1219,10 +1075,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // SYNTHETIC FIXTURES - Tests using generated data (22 types)
-  // -------------------------------------------------------------------------
-
   describe('Synthetic Fixtures - Stock Lifecycle', () => {
     test('Stock Acceptance round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
@@ -1233,7 +1085,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1275,7 +1126,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1308,10 +1158,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: StockConversion batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Stock Conversion round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 
@@ -1333,7 +1179,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('converted-common')],
       };
 
-      // Resulting securities must resolve to stock issuances in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: stockSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1367,7 +1212,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1381,7 +1225,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('replacement-security')],
       };
 
-      // Resulting securities must resolve to stock issuances in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: stockSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1415,7 +1258,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1423,14 +1265,12 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       });
 
       const fixture = loadSyntheticFixture<Record<string, unknown>>('stockConsolidation');
-      // StockConsolidation uses security_ids (plural array) not security_id
       const prepared = {
         ...prepareFixture(fixture, 'stock-consolidation'),
         security_ids: [stockSecurity.securityId],
         resulting_security_id: generateTestId('consolidated-security'),
       };
 
-      // The resulting security must resolve to a stock issuance in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: stockSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1466,7 +1306,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a convertible security
       const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1510,7 +1349,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a convertible security
       const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1556,7 +1394,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create an equity compensation security
       const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1598,7 +1435,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create an equity compensation security
       const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1612,7 +1448,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('option-transferred')],
       };
 
-      // Resulting securities must resolve to equity compensation issuances in the cap table's final state
       const resultingSecurities = await issueEquityCompensationSecurities(ctx.ocp, {
         capTableContractId: eqCompSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1646,7 +1481,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create an equity compensation security
       const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1679,10 +1513,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: EquityCompensationRelease batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Equity Compensation Release round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 
@@ -1704,7 +1534,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('released-shares')],
       };
 
-      // Equity compensation releases resolve to stock issuances in the cap table's final state
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: eqCompSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1729,10 +1558,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: EquityCompensationRepricing batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Equity Compensation Repricing round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 
@@ -1779,7 +1604,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a warrant security
       const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1821,7 +1645,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a warrant security
       const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1835,7 +1658,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('warrant-transferred')],
       };
 
-      // Resulting securities must resolve to warrant issuances in the cap table's final state
       const resultingSecurities = await issueWarrantSecurities(ctx.ocp, {
         capTableContractId: warrantSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1868,7 +1690,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a warrant security
       const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -1901,10 +1722,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       expect(result.createdCids).toHaveLength(1);
     });
 
-    /**
-     * Previously skipped: WarrantExercise batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Warrant Exercise round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 
@@ -1929,7 +1746,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         resulting_security_ids: [generateTestId('warrant-shares')],
       };
 
-      // Warrant exercises resolve to stock issuances (stock class + issuance created here)
       const resultingSecurities = await issueStockSecurities(ctx.ocp, {
         capTableContractId: warrantSecurity.capTableContractId,
         capTableContractDetails: await getUpdatedCapTableDetails(
@@ -1962,7 +1778,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a warrant security
       const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -2006,8 +1821,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security with VestingTerms (DAML validates the security has VestingTerms and that
-      // vesting_condition_id names a VESTING_EVENT condition in them)
+      // DAML requires the security to have VestingTerms with VESTING_EVENT on the referenced condition.
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -2051,7 +1865,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         issuerParty: ctx.issuerParty,
       });
 
-      // First, create a stock security for vesting (any issuance type works)
       const stockSecurity = await setupStockSecurity(ctx.ocp, {
         issuerContractId: issuerSetup.issuerContractId,
         issuerParty: ctx.issuerParty,
@@ -2174,10 +1987,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       );
     });
 
-    /**
-     * Previously skipped: StockPlanReturnToPool batch API fails with COMMAND_PREPROCESSING_FAILED.
-     * The DAML contract expects different data structure than what the batch API provides.
-     */
     test('Stock Plan Return to Pool round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 
@@ -2224,10 +2033,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
   });
 
   describe('Synthetic Fixtures - Corporate Actions', () => {
-    /**
-     * Skipped: OcfRatioConversionMechanism nested Numeric fields + DAML 0.3.33 requires
-     * stock classes with persisted ratio conversion_rights (JSON API v2 does not round-trip these reliably).
-     */
+    // Skipped: needs a stock class with persisted ratio conversion_rights, which JSON API v2 does not round-trip reliably.
     test.skip('Stock Class Conversion Ratio Adjustment round-trips correctly (synthetic)', async () => {
       const ctx = getContext();
 

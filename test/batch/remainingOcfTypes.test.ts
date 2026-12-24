@@ -1,13 +1,3 @@
-/**
- * Unit tests for remaining OCF type converters.
- *
- * Tests the OCF→DAML conversion for:
- * - Retraction types (stock, warrant, convertible, equity compensation)
- * - Equity compensation events (release, repricing)
- * - Stock plan events (return to pool)
- * - Stakeholder change events (relationship change, status change)
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../src/errors';
 import { CapTableBatch, ENTITY_TAG_MAP } from '../../src/functions/OpenCapTable/capTable';
 import { stakeholderRelationshipChangeEventDataToDaml } from '../../src/functions/OpenCapTable/stakeholderRelationshipChangeEvent/stakeholderRelationshipChangeEventDataToDaml';
@@ -59,14 +49,6 @@ describe('Retraction Type Converters', () => {
       expect(value.security_id).toBe('sec-001');
       expect(value.reason_text).toBe('Issued in error');
     });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.stockRetraction).toEqual({
-        create: 'OcfCreateStockRetraction',
-        edit: 'OcfEditStockRetraction',
-        delete: 'OcfDeleteStockRetraction',
-      });
-    });
   });
 
   describe('warrantRetraction', () => {
@@ -101,14 +83,6 @@ describe('Retraction Type Converters', () => {
       expect(value.security_id).toBe('warrant-001');
       expect(value.reason_text).toBe('Duplicate issuance');
     });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.warrantRetraction).toEqual({
-        create: 'OcfCreateWarrantRetraction',
-        edit: 'OcfEditWarrantRetraction',
-        delete: 'OcfDeleteWarrantRetraction',
-      });
-    });
   });
 
   describe('convertibleRetraction', () => {
@@ -138,14 +112,6 @@ describe('Retraction Type Converters', () => {
 
       expect(choiceArg.creates).toHaveLength(1);
       expect(requireDefined(choiceArg.creates[0], 'first create operation').tag).toBe('OcfCreateConvertibleRetraction');
-    });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.convertibleRetraction).toEqual({
-        create: 'OcfCreateConvertibleRetraction',
-        edit: 'OcfEditConvertibleRetraction',
-        delete: 'OcfDeleteConvertibleRetraction',
-      });
     });
   });
 
@@ -177,14 +143,6 @@ describe('Retraction Type Converters', () => {
       expect(requireDefined(choiceArg.creates[0], 'first create operation').tag).toBe(
         'OcfCreateEquityCompensationRetraction'
       );
-    });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.equityCompensationRetraction).toEqual({
-        create: 'OcfCreateEquityCompensationRetraction',
-        edit: 'OcfEditEquityCompensationRetraction',
-        delete: 'OcfDeleteEquityCompensationRetraction',
-      });
     });
   });
 });
@@ -233,14 +191,6 @@ describe('Equity Compensation Event Converters', () => {
         currency: 'USD',
       });
     });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.equityCompensationRelease).toEqual({
-        create: 'OcfCreateEquityCompensationRelease',
-        edit: 'OcfEditEquityCompensationRelease',
-        delete: 'OcfDeleteEquityCompensationRelease',
-      });
-    });
   });
 
   describe('equityCompensationRepricing', () => {
@@ -278,14 +228,6 @@ describe('Equity Compensation Event Converters', () => {
       expect(value.new_exercise_price).toEqual({
         amount: '0.2',
         currency: 'USD',
-      });
-    });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.equityCompensationRepricing).toEqual({
-        create: 'OcfCreateEquityCompensationRepricing',
-        edit: 'OcfEditEquityCompensationRepricing',
-        delete: 'OcfDeleteEquityCompensationRepricing',
       });
     });
   });
@@ -328,14 +270,6 @@ describe('Stock Plan Event Converters', () => {
       expect(value.stock_plan_id).toBe('plan-2024');
       expect(value.quantity).toBe('5000');
       expect(value.reason_text).toBe('Employee termination - unvested shares returned');
-    });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.stockPlanReturnToPool).toEqual({
-        create: 'OcfCreateStockPlanReturnToPool',
-        edit: 'OcfEditStockPlanReturnToPool',
-        delete: 'OcfDeleteStockPlanReturnToPool',
-      });
     });
   });
 });
@@ -461,14 +395,6 @@ describe('Stakeholder Change Event Converters', () => {
 
       expect(() => batch.create('stakeholderRelationshipChangeEvent', data)).toThrow('new_relationships');
     });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.stakeholderRelationshipChangeEvent).toEqual({
-        create: 'OcfCreateStakeholderRelationshipChangeEvent',
-        edit: 'OcfEditStakeholderRelationshipChangeEvent',
-        delete: 'OcfDeleteStakeholderRelationshipChangeEvent',
-      });
-    });
   });
 
   describe('stakeholderStatusChangeEvent', () => {
@@ -556,14 +482,6 @@ describe('Stakeholder Change Event Converters', () => {
         expect(value.new_status).toBe(expected);
       }
     });
-
-    it('should have correct ENTITY_TAG_MAP entry', () => {
-      expect(ENTITY_TAG_MAP.stakeholderStatusChangeEvent).toEqual({
-        create: 'OcfCreateStakeholderStatusChangeEvent',
-        edit: 'OcfEditStakeholderStatusChangeEvent',
-        delete: 'OcfDeleteStakeholderStatusChangeEvent',
-      });
-    });
   });
 });
 
@@ -625,5 +543,21 @@ describe('Batch operations with remaining types', () => {
     expect(tags).toContain('OcfCreateEquityCompensationRelease');
     expect(tags).toContain('OcfCreateStockPlanReturnToPool');
     expect(tags).toContain('OcfCreateStakeholderStatusChangeEvent');
+  });
+});
+
+it.each([
+  ['stockRetraction', 'StockRetraction'],
+  ['warrantRetraction', 'WarrantRetraction'],
+  ['convertibleRetraction', 'ConvertibleRetraction'],
+  ['equityCompensationRetraction', 'EquityCompensationRetraction'],
+  ['equityCompensationRelease', 'EquityCompensationRelease'],
+  ['equityCompensationRepricing', 'EquityCompensationRepricing'],
+  ['stockPlanReturnToPool', 'StockPlanReturnToPool'],
+] as const)('maps %s to the %s create, edit and delete tags', (entityType, name) => {
+  expect(ENTITY_TAG_MAP[entityType]).toEqual({
+    create: `OcfCreate${name}`,
+    edit: `OcfEdit${name}`,
+    delete: `OcfDelete${name}`,
   });
 });

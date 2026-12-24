@@ -458,7 +458,7 @@ function normalizeStockPlanClassIds(data: Record<string, unknown>): Record<strin
 /**
  * Canonicalize stock consolidation resulting security identifier fields.
  *
- * OCF now uses singular `resulting_security_id`, while legacy payloads may still send
+ * OCF uses singular `resulting_security_id`, while legacy payloads may send
  * `resulting_security_ids` as an array.
  */
 function normalizeStockConsolidationResultingSecurityId(data: Record<string, unknown>): Record<string, unknown> {
@@ -509,7 +509,7 @@ function normalizeStockConsolidationResultingSecurityId(data: Record<string, unk
 /**
  * Canonicalize stock conversion quantity field.
  *
- * OCF now uses `quantity_converted`, while legacy payloads may still send `quantity`.
+ * OCF uses `quantity_converted`, while legacy payloads may send `quantity`.
  */
 function normalizeStockConversionQuantityConverted(data: Record<string, unknown>): Record<string, unknown> {
   if (data.object_type !== 'TX_STOCK_CONVERSION') return data;
@@ -535,7 +535,7 @@ function normalizeStockConversionQuantityConverted(data: Record<string, unknown>
 /**
  * Canonicalize stock class split ratio fields.
  *
- * OCF now uses nested `split_ratio`, while legacy payloads may still send
+ * OCF uses nested `split_ratio`, while legacy payloads may send
  * `split_ratio_numerator` / `split_ratio_denominator`.
  */
 function normalizeStockClassSplitRatio(data: Record<string, unknown>): Record<string, unknown> {
@@ -578,7 +578,7 @@ function normalizeStockClassSplitRatio(data: Record<string, unknown>): Record<st
 /**
  * Canonicalize stock class conversion ratio adjustment fields.
  *
- * OCF now uses `new_ratio_conversion_mechanism`, while legacy payloads may still send
+ * OCF uses `new_ratio_conversion_mechanism`, while legacy payloads may send
  * `new_ratio_numerator` / `new_ratio_denominator`.
  */
 function normalizeStockClassConversionRatioAdjustmentMechanism(data: Record<string, unknown>): Record<string, unknown> {

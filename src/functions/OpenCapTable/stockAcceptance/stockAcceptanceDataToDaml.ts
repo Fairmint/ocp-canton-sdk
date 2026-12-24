@@ -2,9 +2,6 @@ import { OcpValidationError } from '../../../errors';
 import type { OcfStockAcceptance } from '../../../types';
 import { cleanComments, damlTimeToDateString, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlStockAcceptanceData {
   id: string;
   date: string;
@@ -12,12 +9,6 @@ export interface DamlStockAcceptanceData {
   comments: string[];
 }
 
-/**
- * Convert OCF Stock Acceptance data to DAML format.
- *
- * @param d - The native OCF stock acceptance data
- * @returns The DAML-formatted stock acceptance data
- */
 export function stockAcceptanceDataToDaml(d: OcfStockAcceptance): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('stockAcceptance.id', 'Required field is missing or empty', {
@@ -33,12 +24,6 @@ export function stockAcceptanceDataToDaml(d: OcfStockAcceptance): Record<string,
   };
 }
 
-/**
- * Convert DAML Stock Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted stock acceptance data
- * @returns The native OCF stock acceptance object
- */
 export function damlStockAcceptanceToNative(damlData: DamlStockAcceptanceData): OcfStockAcceptance {
   return {
     object_type: 'TX_STOCK_ACCEPTANCE',

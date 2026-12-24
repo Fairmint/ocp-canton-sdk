@@ -1,8 +1,4 @@
-/**
- * Error codes for OCP SDK errors.
- *
- * These codes allow programmatic handling of specific error conditions.
- */
+/** Codes for handling specific OCP SDK errors programmatically. */
 export const OcpErrorCodes = {
   // Validation errors
   REQUIRED_FIELD_MISSING: 'REQUIRED_FIELD_MISSING',

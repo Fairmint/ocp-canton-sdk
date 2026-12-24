@@ -36,7 +36,6 @@ function damlPhoneToNative(phone: Fairmint.OpenCapTable.Types.Contact.OcfPhone):
 }
 
 function damlContactInfoToNative(damlInfo: Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfo): ContactInfo {
-  // Validate required field
   if (!damlInfo.name.legal_name) {
     throw new OcpValidationError('contactInfo.name.legal_name', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -146,14 +145,6 @@ export interface GetStakeholderAsOcfResult {
   contractId: string;
 }
 
-/**
- * Retrieve a stakeholder contract by ID and return native OCF-shaped data plus contract id.
- *
- * @param client - Ledger JSON API client
- * @param params - Contract id (and optional read scope) for the stakeholder template
- * @returns Raw `{ stakeholder, contractId }`; {@link OcpClient.OpenCapTable.stakeholder.get} adapts to `ContractResult`.
- * @throws OcpParseError / OcpValidationError when contract data cannot be read or is invalid
- */
 export async function getStakeholderAsOcf(
   client: LedgerJsonApiClient,
   params: GetStakeholderAsOcfParams
