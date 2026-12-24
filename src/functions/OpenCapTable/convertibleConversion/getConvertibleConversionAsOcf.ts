@@ -45,10 +45,7 @@ function isDamlConvertibleConversionData(value: unknown): value is DamlConvertib
   );
 }
 
-/**
- * OCF Convertible Conversion Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/conversion/ConvertibleConversion.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/conversion/ConvertibleConversion.schema.json */
 export interface OcfConvertibleConversionEvent extends OcfConvertibleConversion {
   object_type: 'TX_CONVERTIBLE_CONVERSION';
 }
@@ -60,10 +57,7 @@ export interface GetConvertibleConversionAsOcfResult {
   contractId: string;
 }
 
-/**
- * Read a ConvertibleConversion contract and return a generic OCF ConvertibleConversion object. Schema:
- * https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/conversion/ConvertibleConversion.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/conversion/ConvertibleConversion.schema.json */
 export async function getConvertibleConversionAsOcf(
   client: LedgerJsonApiClient,
   params: GetConvertibleConversionAsOcfParams

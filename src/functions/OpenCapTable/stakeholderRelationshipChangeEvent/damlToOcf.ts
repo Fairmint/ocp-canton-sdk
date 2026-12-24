@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for StakeholderRelationshipChangeEvent entities.
- */
-
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
 import type { OcfStakeholderRelationshipChangeEvent, StakeholderRelationshipType } from '../../../types';
@@ -19,10 +15,6 @@ import {
 } from '../../../utils/generatedDamlValidation';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML StakeholderRelationshipChangeEvent data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlStakeholderRelationshipChangeData {
   id: string;
   date: string;
@@ -58,12 +50,6 @@ export function damlOptionalStakeholderRelationshipToNative(
   }
 }
 
-/**
- * Convert DAML StakeholderRelationshipChangeEvent data to native OCF format.
- *
- * @param d - The DAML stakeholder relationship change event data object
- * @returns The native OCF StakeholderRelationshipChangeEvent object
- */
 export function damlStakeholderRelationshipChangeEventToNative(
   d: DamlStakeholderRelationshipChangeData
 ): OcfStakeholderRelationshipChangeEvent {

@@ -3,9 +3,6 @@ import type { OcfWarrantAcceptance } from '../../../types';
 import type { PkgWarrantAcceptanceOcfData } from '../../../types/daml';
 import { cleanComments, damlDateToDateString, dateStringToDAMLDate } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlWarrantAcceptanceData {
   id: string;
   date: string;
@@ -34,12 +31,6 @@ export function warrantAcceptanceDataToDaml(d: OcfWarrantAcceptance): PkgWarrant
   };
 }
 
-/**
- * Convert DAML Warrant Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted warrant acceptance data
- * @returns The native OCF warrant acceptance object
- */
 export function damlWarrantAcceptanceToNative(damlData: DamlWarrantAcceptanceData): OcfWarrantAcceptance {
   return {
     object_type: 'TX_WARRANT_ACCEPTANCE',

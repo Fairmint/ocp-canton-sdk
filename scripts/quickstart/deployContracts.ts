@@ -1,11 +1,4 @@
-/**
- * Deploy the OpenCapTable-v36 packages to LocalNet and set up one cap table (manual / debugging). Integration tests
- * deploy via the harness.
- *
- * Uploads the two DARs (OpenCapTableApi-v01, then OpenCapTable-v36), allocates distinct issuer, system operator and
- * transfer agent parties, creates a factory with a `factory_id` and runs the three-step setup. Allocating parties
- * needs the ParticipantAdmin right (LocalNet's shared-secret profile).
- */
+/** Deploys the DAML contracts to LocalNet by hand. Integration tests deploy through their harness instead. */
 
 import { generateTestId } from '@fairmint/canton-dev-tools/testing';
 

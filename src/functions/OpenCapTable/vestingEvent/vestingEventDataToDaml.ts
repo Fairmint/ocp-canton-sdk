@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for VestingEvent entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfVestingEvent } from '../../../types';
 import type { PkgVestingEventOcfData } from '../../../types/daml';

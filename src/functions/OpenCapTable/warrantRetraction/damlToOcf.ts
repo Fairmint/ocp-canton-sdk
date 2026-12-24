@@ -1,14 +1,6 @@
-/**
- * DAML to OCF converters for WarrantRetraction entities.
- */
-
 import type { OcfWarrantRetraction } from '../../../types';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML WarrantRetraction data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlWarrantRetractionData {
   id: string;
   date: string;
@@ -17,12 +9,6 @@ export interface DamlWarrantRetractionData {
   comments: string[];
 }
 
-/**
- * Convert DAML WarrantRetraction data to native OCF format.
- *
- * @param d - The DAML warrant retraction data object
- * @returns The native OCF WarrantRetraction object
- */
 export function damlWarrantRetractionToNative(d: DamlWarrantRetractionData): OcfWarrantRetraction {
   return {
     object_type: 'TX_WARRANT_RETRACTION',

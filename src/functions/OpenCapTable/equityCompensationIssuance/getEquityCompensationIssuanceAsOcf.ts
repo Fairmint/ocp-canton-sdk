@@ -66,10 +66,6 @@ function optionalCollection(value: unknown, fieldPath: string): unknown[] | unde
   return value.length > 0 ? value : undefined;
 }
 
-/**
- * Converts DAML equity compensation issuance data to native OCF format.
- * Used by both getEquityCompensationIssuanceAsOcf and the damlToOcf dispatcher.
- */
 export function damlEquityCompensationIssuanceDataToNative(d: Record<string, unknown>): OcfEquityCompensationIssuance {
   const exercise_price = damlMonetaryToNativeWithValidation(
     d.exercise_price,
@@ -92,7 +88,6 @@ export function damlEquityCompensationIssuanceDataToNative(d: Record<string, unk
             );
           }
 
-          // Validate vesting amount
           if (typeof v.amount !== 'string' && typeof v.amount !== 'number') {
             throw new OcpValidationError(
               `equityCompensationIssuance.vestings[${index}].amount`,
@@ -104,7 +99,6 @@ export function damlEquityCompensationIssuanceDataToNative(d: Record<string, unk
               }
             );
           }
-          // Convert to string after validation
           const amountStr = typeof v.amount === 'number' ? v.amount.toString() : v.amount;
           return {
             date: damlDateToDateString(v.date, `equityCompensationIssuance.vestings[${index}].date`),
@@ -168,7 +162,6 @@ export function damlEquityCompensationIssuanceDataToNative(d: Record<string, unk
 
   const comments = Array.isArray(d.comments) && d.comments.length > 0 ? (d.comments as string[]) : undefined;
 
-  // Validate required fields
   if (typeof d.id !== 'string' || !d.id) {
     throw new OcpValidationError('equityCompensationIssuance.id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -237,7 +230,6 @@ export function damlEquityCompensationIssuanceDataToNative(d: Record<string, unk
   );
   requireEquityCompensationPricing(compensationType, exercise_price, base_price, 'equityCompensationIssuance');
 
-  // Map security_law_exemptions if present
   const securityLawExemptions = optionalCollection(
     d.security_law_exemptions,
     'equityCompensationIssuance.security_law_exemptions'

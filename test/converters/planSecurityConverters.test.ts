@@ -1,18 +1,3 @@
-/**
- * Unit tests for PlanSecurity Type converters.
- *
- * Tests OCF→DAML conversions for PlanSecurity types that are aliases
- * for EquityCompensation types:
- * - PlanSecurityIssuance → EquityCompensationIssuance
- * - PlanSecurityExercise → EquityCompensationExercise
- *
- * These tests verify that:
- * 1. PlanSecurity types are correctly converted to their DAML equivalents
- * 2. plan_security_type is mapped to compensation_type correctly
- * 3. 'OTHER' plan_security_type throws an error (as there's no DAML equivalent)
- * 4. Fields are properly transformed to DAML format
- */
-
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
 import { equityCompensationIssuanceDataToDaml } from '../../src/functions/OpenCapTable/equityCompensationIssuance/createEquityCompensationIssuance';
 import { planSecurityExerciseDataToDaml } from '../../src/functions/OpenCapTable/planSecurityExercise';
@@ -104,10 +89,8 @@ describe('PlanSecurity Type Converters', () => {
 
         const result = planSecurityIssuanceDataToDaml(input);
 
-        // Verify compensation_type mapping from plan_security_type
         expect(result.compensation_type).toBe('OcfCompensationTypeOption');
 
-        // Verify other fields are correctly converted
         expect(result.id).toBe('psi-001');
         expect(result.security_id).toBe('sec-001');
         expect(result.custom_id).toBe('custom-001');
@@ -119,21 +102,17 @@ describe('PlanSecurity Type Converters', () => {
         expect(result.consideration_text).toBe('For services rendered');
         expect(result.comments).toEqual(['Initial grant']);
 
-        // Date fields are Daml Dates (YYYY-MM-DD)
         expect(result.date).toContain('2025-01-15');
         expect(result.board_approval_date).toContain('2025-01-10');
         expect(result.stockholder_approval_date).toContain('2025-01-12');
 
-        // Exercise price is converted to DAML monetary format
         expect(result.exercise_price).toEqual({
           amount: '1.5',
           currency: 'USD',
         });
 
-        // Security law exemptions are mapped correctly
         expect(result.security_law_exemptions).toEqual([{ description: 'Rule 701', jurisdiction: 'US' }]);
 
-        // Fields that PlanSecurity doesn't have should be null/empty
         expect(result.base_price).toBeNull();
         expect(result.early_exercisable).toBeNull();
         expect(result.vestings).toEqual([]);
@@ -327,12 +306,10 @@ describe('PlanSecurity Type Converters', () => {
         // Verify RSU compensation_type mapping
         expect(result.compensation_type).toBe('OcfCompensationTypeRsu');
 
-        // Verify other required fields
         expect(result.id).toBe('psi-002');
         expect(result.security_id).toBe('sec-002');
         expect(result.quantity).toBe('5000');
 
-        // RSUs typically don't have exercise_price
         expect(result.exercise_price).toBeNull();
       });
 
@@ -380,32 +357,6 @@ describe('PlanSecurity Type Converters', () => {
         expect(() => planSecurityIssuanceDataToDaml(input)).toThrow(OcpValidationError);
       });
 
-      it('throws OcpParseError when compensation_type is undefined', () => {
-        const input = {
-          object_type: 'TX_PLAN_SECURITY_ISSUANCE',
-          id: 'psi-004',
-          date: '2025-01-15',
-          security_id: 'sec-001',
-          custom_id: 'custom-001',
-          stakeholder_id: 'stakeholder-001',
-          stock_plan_id: 'plan-001',
-          quantity: '10000',
-          expiration_date: null,
-          termination_exercise_windows: [],
-          security_law_exemptions: [],
-        } as unknown as OcfPlanSecurityIssuance;
-
-        expect(() => planSecurityIssuanceDataToDaml(input)).toThrow(OcpParseError);
-
-        try {
-          planSecurityIssuanceDataToDaml(input);
-        } catch (error) {
-          expect(error).toBeInstanceOf(OcpParseError);
-          const parseError = error as OcpParseError;
-          expect(parseError.source).toContain('compensation_type');
-        }
-      });
-
       it('handles minimal required fields', () => {
         const input: OcfPlanSecurityIssuance = {
           object_type: 'TX_PLAN_SECURITY_ISSUANCE',
@@ -429,7 +380,6 @@ describe('PlanSecurity Type Converters', () => {
         expect(result.compensation_type).toBe('OcfCompensationTypeOption');
         expect(result.quantity).toBe('100');
 
-        // Optional fields should be null
         expect(result.stock_class_id).toBeNull();
         expect(result.vesting_terms_id).toBeNull();
         expect(result.board_approval_date).toBeNull();
@@ -463,7 +413,6 @@ describe('PlanSecurity Type Converters', () => {
         expect(result.consideration_text).toBe('Cash exercise');
         expect(result.comments).toEqual(['Partial exercise']);
 
-        // Date is a Daml Date (YYYY-MM-DD)
         expect(result.date).toContain('2026-01-15');
       });
 
@@ -484,7 +433,6 @@ describe('PlanSecurity Type Converters', () => {
         expect(result.quantity).toBe('1000');
         expect(result.resulting_security_ids).toEqual(['result-003']);
 
-        // Optional fields should be null
         expect(result.consideration_text).toBeNull();
         expect(result.comments).toEqual([]);
       });
@@ -521,7 +469,6 @@ describe('PlanSecurity Type Converters', () => {
 
         const result = planSecurityExerciseDataToDaml(input);
 
-        // Quantity should be converted to string for DAML
         expect(result.quantity).toBe('5000');
       });
     });

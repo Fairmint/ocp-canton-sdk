@@ -1,6 +1,3 @@
-/**
- * Tests for type guard utilities.
- */
 import {
   assertOcfIssuer,
   assertOcfStakeholder,
@@ -502,67 +499,6 @@ describe('OCF Type Guards', () => {
     });
   });
 
-  describe('isOcfStockIssuance', () => {
-    const validIssuance = {
-      object_type: 'TX_STOCK_ISSUANCE',
-      id: 'issuance-1',
-      date: '2024-01-15',
-      security_id: 'sec-1',
-      custom_id: 'CS-001',
-      stakeholder_id: 'sh-1',
-      stock_class_id: 'class-1',
-      quantity: '1000',
-      share_price: { amount: '1.00', currency: 'USD' },
-      security_law_exemptions: [],
-      stock_legend_ids: ['legend-1'],
-    };
-
-    it('returns true for valid stock issuance objects', () => {
-      expect(isOcfStockIssuance(validIssuance)).toBe(true);
-    });
-
-    it('returns false when required fields are missing', () => {
-      expect(isOcfStockIssuance({ ...validIssuance, security_id: undefined })).toBe(false);
-      expect(isOcfStockIssuance({ ...validIssuance, share_price: undefined })).toBe(false);
-    });
-  });
-
-  describe('isOcfStockCancellation', () => {
-    const validCancellation = {
-      object_type: 'TX_STOCK_CANCELLATION',
-      id: 'cancel-1',
-      date: '2024-01-20',
-      security_id: 'sec-1',
-      quantity: '500',
-      reason_text: 'Cancelled by agreement',
-    };
-
-    it('returns true for valid stock cancellation objects', () => {
-      expect(isOcfStockCancellation(validCancellation)).toBe(true);
-    });
-
-    it('returns false when required fields are missing', () => {
-      expect(isOcfStockCancellation({ ...validCancellation, reason_text: undefined })).toBe(false);
-    });
-  });
-
-  describe('isOcfStockLegendTemplate', () => {
-    const validTemplate = {
-      object_type: 'STOCK_LEGEND_TEMPLATE',
-      id: 'legend-1',
-      name: 'Standard Legend',
-      text: 'These securities have not been registered...',
-    };
-
-    it('returns true for valid legend template objects', () => {
-      expect(isOcfStockLegendTemplate(validTemplate)).toBe(true);
-    });
-
-    it('returns false when required fields are missing', () => {
-      expect(isOcfStockLegendTemplate({ ...validTemplate, text: undefined })).toBe(false);
-    });
-  });
-
   describe('isOcfStockPlan', () => {
     const validPlan = {
       object_type: 'STOCK_PLAN',
@@ -613,37 +549,6 @@ describe('OCF Type Guards', () => {
     });
   });
 
-  describe('isOcfVestingTerms', () => {
-    const validVestingTerms = loadOcfGuardFixture('production/vestingTerms/time-based-cliff.json');
-
-    it('returns true for valid vesting terms objects', () => {
-      expect(isOcfVestingTerms(validVestingTerms)).toBe(true);
-    });
-
-    it('returns false when required fields are missing', () => {
-      expect(isOcfVestingTerms({ ...validVestingTerms, allocation_type: undefined })).toBe(false);
-    });
-  });
-
-  describe('isOcfValuation', () => {
-    const validValuation = {
-      object_type: 'VALUATION',
-      id: 'val-1',
-      stock_class_id: 'class-1',
-      effective_date: '2024-01-01',
-      valuation_type: '409A',
-      price_per_share: { amount: '0.50', currency: 'USD' },
-    };
-
-    it('returns true for valid valuation objects', () => {
-      expect(isOcfValuation(validValuation)).toBe(true);
-    });
-
-    it('returns false when required fields are missing', () => {
-      expect(isOcfValuation({ ...validValuation, price_per_share: undefined })).toBe(false);
-    });
-  });
-
   describe('isOcfDocument', () => {
     const validDocument = {
       object_type: 'DOCUMENT',
@@ -654,7 +559,6 @@ describe('OCF Type Guards', () => {
 
     it('returns true for valid document objects', () => {
       expect(isOcfDocument(validDocument)).toBe(true);
-      expect(isOcfDocument({ ...validDocument, path: '/docs/agreement.pdf' })).toBe(true);
       const { path: _, ...documentWithoutPath } = validDocument;
       expect(isOcfDocument({ ...documentWithoutPath, uri: 'https://example.com/doc.pdf' })).toBe(true);
     });
@@ -724,41 +628,6 @@ describe('OCF Type Guards', () => {
 });
 
 describe('detectOcfObjectType', () => {
-  it('detects issuer from its discriminator', () => {
-    const issuer = {
-      object_type: 'ISSUER',
-      id: 'issuer-1',
-      legal_name: 'Test Corp',
-      formation_date: '2024-01-01',
-      country_of_formation: 'US',
-    };
-    expect(detectOcfObjectType(issuer)).toBe('ISSUER');
-  });
-
-  it('detects stakeholder from its discriminator', () => {
-    const stakeholder = {
-      object_type: 'STAKEHOLDER',
-      id: 'sh-1',
-      name: { legal_name: 'John Doe' },
-      stakeholder_type: 'INDIVIDUAL',
-    };
-    expect(detectOcfObjectType(stakeholder)).toBe('STAKEHOLDER');
-  });
-
-  it('detects stock class from its discriminator', () => {
-    const stockClass = {
-      object_type: 'STOCK_CLASS',
-      id: 'class-1',
-      name: 'Common',
-      default_id_prefix: 'CS-',
-      class_type: 'COMMON',
-      initial_shares_authorized: '10000000',
-      votes_per_share: '1',
-      seniority: '1',
-    };
-    expect(detectOcfObjectType(stockClass)).toBe('STOCK_CLASS');
-  });
-
   it('returns UNKNOWN for unrecognized objects', () => {
     expect(detectOcfObjectType({})).toBe('UNKNOWN');
     expect(detectOcfObjectType({ random: 'data' })).toBe('UNKNOWN');

@@ -1,20 +1,4 @@
-/**
- * Integration tests for Valuation and Vesting types via `CapTable_Update`.
- *
- * Tests:
- * - Valuation (409A valuations): requires an existing stock class
- * - VestingStart (when vesting schedule begins)
- * - VestingEvent (milestone-based vesting events)
- * - VestingAcceleration (accelerated vesting due to M&A, etc.)
- *
- * Valuation tests create a real stock class prerequisite, because the ledger validates stock_class_id references.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration -- test/integration/entities/valuationVesting.integration.test.ts
- * ```
- */
+/** Creates valuations and vesting transactions through the batch API. */
 
 import { createIntegrationTestSuite } from '../setup';
 import {

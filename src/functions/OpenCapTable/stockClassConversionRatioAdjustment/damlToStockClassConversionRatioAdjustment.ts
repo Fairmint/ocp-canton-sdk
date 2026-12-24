@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converter for StockClassConversionRatioAdjustment.
- */
-
 import { OcpErrorCodes, OcpParseError, type OcpErrorCode } from '../../../errors';
 import type { OcfStockClassConversionRatioAdjustment } from '../../../types/native';
 import { isDamlEnumConstructor, ocfEnumValue } from '../../../utils/damlEnums';
@@ -23,7 +19,6 @@ export function damlRatioRoundingTypeToNative(
   return ocfEnumValue('OcfRoundingType', value, fieldPath);
 }
 
-/** DAML StockClassConversionRatioAdjustmentOcfData structure */
 export interface DamlStockClassConversionRatioAdjustmentData {
   id: string;
   date: string;

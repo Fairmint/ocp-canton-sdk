@@ -1,15 +1,4 @@
-/**
- * Integration tests for batch operations.
- *
- * These tests verify that multiple operations are submitted atomically through `CapTable_Update`, with commands the
- * caller submits, and that a change of several updates runs as one ledger batch, during which no other write runs.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Building and submitting UpdateCapTable commands, singly and in sequence. */
 
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
@@ -27,13 +16,7 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Batch operations', (getContext) => {
-  /**
-   * Test: Create multiple stakeholders in a single transaction, submitting the built command ourselves.
-   *
-   * The builder produces the `CapTable_Update` command with its inputs resolved from the key index; the transfer agent
-   * is the only controller, so it needs no disclosed contracts.
-   */
-  test('creates multiple stakeholders in single batch transaction', async () => {
+  test('submits a built command directly through the ledger client', async () => {
     const ctx = getContext();
 
     const book = await setupTestBook(ctx, {
@@ -76,16 +59,11 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       contractId: created.get(stakeholder1.id)?.contractId ?? '',
       readAs: [ctx.transferAgentParty],
     });
+    expect(stakeholderOcf.data.id).toBe(stakeholder1.id);
     expect(stakeholderOcf.data.name.legal_name).toBe('Batch Stakeholder 1');
     await validateOcfObject(stakeholderOcf.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create stakeholder followed by legend template in sequence.
-   *
-   * This test verifies that related entities can be created in sequence, with each subsequent write made on the book
-   * the previous one left.
-   */
   test('creates stakeholder followed by legend template in sequence', async () => {
     const ctx = getContext();
 
@@ -110,7 +88,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       { kind: 'create', type: 'stockLegendTemplate', data: legendData },
     ]);
 
-    // Verify both entities
     const stakeholderOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: stakeholderCreated.get(stakeholderData.id)?.contractId ?? '',
       readAs: [ctx.transferAgentParty],
@@ -126,12 +103,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     await validateOcfObject(legendOcf.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Sequential operations maintain state correctly.
-   *
-   * This test verifies that a chain of operations maintains proper state, with each step building on the previous one's
-   * results.
-   */
   test('sequential operations maintain cap table state across transactions', async () => {
     const ctx = getContext();
 

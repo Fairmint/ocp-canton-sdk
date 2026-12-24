@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for VestingEvent entities.
- */
-
 import type { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfVestingEvent } from '../../../types';
 import {
@@ -13,18 +9,8 @@ import {
 } from '../../../utils/generatedDamlValidation';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML VestingEvent data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export type DamlVestingEventData = Fairmint.OpenCapTable.OCF.VestingEvent.VestingEventOcfData;
 
-/**
- * Convert DAML VestingEvent data to native OCF format.
- *
- * @param d - The DAML vesting event data object
- * @returns The native OCF VestingEvent object
- */
 export function damlVestingEventToNative(d: DamlVestingEventData, source = 'vestingEvent'): OcfVestingEvent {
   assertSafeGeneratedDamlJson(d, source);
   const data = requireGeneratedRecord(d, source);

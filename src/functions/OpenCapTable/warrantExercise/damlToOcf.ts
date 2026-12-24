@@ -1,18 +1,7 @@
-/**
- * DAML to OCF converters for WarrantExercise entities.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { OcfWarrantExercise } from '../../../types';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/**
- * Convert DAML WarrantExercise data to native OCF format.
- * Used by both getWarrantExerciseAsOcf and the damlToOcf dispatcher.
- *
- * @param d - The DAML warrant exercise data object (untyped for flexibility)
- * @returns The native OCF WarrantExercise object
- */
 export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarrantExercise {
   // Validate resulting_security_ids
   // OCF's Exercise primitive sets no minItems on resulting_security_ids, so an empty list is returned as held.

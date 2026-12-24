@@ -4,11 +4,9 @@ import type { OcfEntityDataMap, OcfEntityType } from '../functions/OpenCapTable/
 /** OCF object types covered by the template-metadata registry: every entity kind in the entity registry. */
 export type OcfMetadataObjectType = OcfEntityDataMap[OcfEntityType]['object_type'];
 
-/** Metadata about each OCF object type including template IDs and data paths */
 interface OcfTypeMetadata {
-  /** DAML template ID */
   templateId: string;
-  /** Path to extract the OCF ID from a created contract's arguments */
+  /** Path to the OCF ID in a created contract's arguments */
   ocfIdPath: readonly [dataFieldName: string, ...remainingPath: string[]];
 }
 
@@ -26,17 +24,14 @@ function buildOcfMetadata(): Record<OcfMetadataObjectType, OcfTypeMetadata> {
  */
 export const OCF_METADATA: Record<OcfMetadataObjectType, OcfTypeMetadata> = buildOcfMetadata();
 
-/** Get metadata for a specific OCF object type */
 export function getOcfMetadata(type: OcfMetadataObjectType): OcfTypeMetadata {
   return OCF_METADATA[type];
 }
 
-/** Get all supported OCF object types */
 export function getAllOcfTypes(): OcfMetadataObjectType[] {
   return Object.keys(OCF_METADATA) as OcfMetadataObjectType[];
 }
 
-/** Check if a given string is a valid OCF object type */
 export function isValidOcfType(type: string): type is OcfMetadataObjectType {
   return type in OCF_METADATA;
 }

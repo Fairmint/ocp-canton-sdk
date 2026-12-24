@@ -30,17 +30,7 @@ export interface AuthorizeIssuerParams extends CommandObservabilityOptions {
   templateId?: string;
 }
 
-/**
- * Step 1 of the cap table setup: `system_operator` takes the next cap table ID from the factory and creates the
- * `IssuerAuthorization` that pins the issuer's transfer agent. The authorization is not usable until the transfer
- * agent accepts it (`acceptIssuerAuthorization`).
- *
- * The factory is consumed and recreated, so authorizations through one factory are submitted one at a time.
- *
- * @throws OcpValidationError when the issuer, the system operator and the transfer agent are not three distinct
- * parties (the ledger refuses the choice too: without a distinct pinned transfer agent the issuer could name itself)
- * @throws OcpContractError when the factory is not found or the transaction carries no result
- */
+/** Authorize an issuer by exercising `AuthorizeIssuer` on the OCP Factory contract. */
 export async function authorizeIssuer(
   client: LedgerJsonApiClient,
   params: AuthorizeIssuerParams
@@ -92,6 +82,7 @@ export async function authorizeIssuer(
     issuer: params.issuer,
     transfer_agent: params.transferAgent,
   };
+
   const response = await submitObservedTransaction(
     client,
     {

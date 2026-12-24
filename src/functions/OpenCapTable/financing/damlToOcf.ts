@@ -2,7 +2,6 @@ import type { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfFinancing } from '../../../types';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/** Convert generated DAML Financing data back to canonical OCF. */
 export function damlFinancingToNative(
   financing: Fairmint.OpenCapTable.OCF.Financing.FinancingOcfData,
   source = 'financing'

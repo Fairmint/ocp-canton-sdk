@@ -6,11 +6,9 @@ import { readSingleContract } from '../shared/singleContractRead';
 import { damlConvertibleCancellationToNative } from './damlToOcf';
 
 /**
- * OCF Convertible Cancellation Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/ConvertibleCancellation.schema.json
+ * Convertibles are monetary instruments, so this event has an amount rather than a quantity.
  *
- * Note: Convertible cancellations don't have a quantity field since convertibles are monetary instruments (SAFEs,
- * convertible notes) rather than share-based securities.
+ * @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/ConvertibleCancellation.schema.json
  */
 export type OcfConvertibleCancellationEvent = OcfConvertibleCancellation;
 
@@ -21,16 +19,8 @@ export interface GetConvertibleCancellationAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML ConvertibleCancellation contract createArgument */
 type ConvertibleCancellationCreateArgument = Fairmint.OpenCapTable.OCF.ConvertibleCancellation.ConvertibleCancellation;
 
-/**
- * Get a convertible cancellation contract and convert it to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contract ID
- * @returns The convertible cancellation event in OCF format
- */
 export async function getConvertibleCancellationAsOcf(
   client: LedgerJsonApiClient,
   params: GetConvertibleCancellationAsOcfParams

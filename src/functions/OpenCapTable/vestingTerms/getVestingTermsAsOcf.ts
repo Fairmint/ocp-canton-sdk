@@ -119,9 +119,6 @@ function mapDamlDayOfMonthToOcf(day: string, fieldPath: string): VestingDayOfMon
   return ocfEnumValue('OcfVestingDayOfMonth', day, fieldPath);
 }
 
-/**
- * Helper to validate and extract shared vesting period fields (length, occurrences, cliff_installment).
- */
 function parseVestingPeriodCommonFields(
   v: Record<string, unknown>,
   fieldPath: string
@@ -400,7 +397,6 @@ export function damlVestingTermsDataToNative(
   validateGeneratedVestingTermsData(d);
   const dataWithId = d as unknown as { id?: string };
 
-  // Validate required fields - fail fast if missing
   if (typeof dataWithId.id !== 'string' || dataWithId.id.length === 0) {
     throw new OcpValidationError('vestingTerms.id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -475,11 +471,7 @@ export interface GetVestingTermsAsOcfResult {
   contractId: string;
 }
 
-/**
- * Retrieve vesting terms and return them as an OCF JSON object
- *
- * @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/VestingTerms.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/VestingTerms.schema.json */
 export async function getVestingTermsAsOcf(
   client: LedgerJsonApiClient,
   params: GetVestingTermsAsOcfParams

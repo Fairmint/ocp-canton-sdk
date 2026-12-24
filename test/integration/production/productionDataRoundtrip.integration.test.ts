@@ -1,22 +1,8 @@
 /**
- * Production Data Round-Trip Integration Tests
+ * Publishes each OCF type to LocalNet from a JSON fixture (anonymized production data, or synthetic data where no
+ * production example exists) and reads it back.
  *
- * These tests verify that OCF objects can be:
- * 1. Published to LocalNet from JSON fixtures, written through `CapTable_Update` as the transfer agent
- * 2. Read back via contract address (`OpenCapTable.<entity>.get`)
- * 3. Returned as valid OCF JSON that matches the input
- *
- * Tests use:
- * - Production fixtures (26 types): Anonymized real-world data from Fairmint database
- * - Synthetic fixtures (23 types): Realistic generated data for types without production examples
- *
- * Together they cover every record kind the SDK writes: the final test checks that against the entity registry.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration -- test/integration/production/
- * ```
+ * Run with: npm run test:integration -- test/integration/production/
  */
 
 import { ENTITY_REGISTRY } from '../../../src/functions/OpenCapTable/capTable/batchTypes';
@@ -171,6 +157,7 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
         contractId: book.issuerContractId,
         readAs: [ctx.transferAgentParty],
       });
+
       await validateOcfObject(readBack.data);
       expect(readBack.data.object_type).toBe('ISSUER');
       compareOcfData(stripInternalFields(prepared), readBack.data, 'Issuer with full details');
@@ -288,10 +275,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       await expectRoundTrip(ctx, created, prepared);
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Transaction Types - Stock
-  // -------------------------------------------------------------------------
 
   describe('Stock Transactions', () => {
     test('Stock Issuance (founders stock) round-trips correctly', async () => {
@@ -443,10 +426,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Convertible
-  // -------------------------------------------------------------------------
-
   describe('Convertible Transactions', () => {
     test('Convertible Issuance (SAFE) round-trips correctly', async () => {
       const ctx = getContext();
@@ -526,10 +505,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Equity Compensation
-  // -------------------------------------------------------------------------
-
   describe('Equity Compensation Transactions', () => {
     /** Issue an equity compensation fixture (its plan, class, vesting terms and stakeholder created with it). */
     async function roundTripIssuance(variant: string): Promise<void> {
@@ -603,10 +578,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Adjustments
-  // -------------------------------------------------------------------------
-
   describe('Adjustment Transactions', () => {
     test('Issuer Authorized Shares Adjustment round-trips correctly', async () => {
       const ctx = getContext();
@@ -663,10 +634,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Transaction Types - Warrants and vesting
-  // -------------------------------------------------------------------------
-
   describe('Warrant Transactions', () => {
     test('Warrant Issuance round-trips correctly', async () => {
       const ctx = getContext();
@@ -696,10 +663,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       await expectRoundTrip(ctx, created, prepared);
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Synthetic Fixtures - for types without production data
-  // -------------------------------------------------------------------------
 
   describe('Synthetic Fixtures - Stock Lifecycle', () => {
     test('Stock Acceptance round-trips correctly (synthetic)', async () => {

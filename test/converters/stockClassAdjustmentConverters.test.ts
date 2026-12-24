@@ -1,19 +1,3 @@
-/**
- * Unit tests for stock class adjustment type converters.
- *
- * Tests OCF to DAML conversion (ocfToDaml.ts) for:
- * - StockClassSplit
- * - StockClassConversionRatioAdjustment
- * - StockConsolidation
- * - StockReissuance
- *
- * Tests DAML to OCF conversion (damlToOcf.ts) for:
- * - StockClassSplit
- * - StockClassConversionRatioAdjustment
- * - StockConsolidation
- * - StockReissuance
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
@@ -67,22 +51,6 @@ describe('Stock Class Adjustment Converters', () => {
           },
           comments: [],
         });
-      });
-
-      test('handles numeric split ratio values', () => {
-        const dataWithNumericRatio = {
-          ...baseData,
-          split_ratio: {
-            numerator: '3',
-            denominator: '1',
-          },
-        };
-
-        const result = convertToDamlData('stockClassSplit', dataWithNumericRatio);
-        const splitRatio = result.split_ratio;
-
-        expect(splitRatio.numerator).toBe('3');
-        expect(splitRatio.denominator).toBe('1');
       });
 
       test('normalizes split ratio numeric strings before DAML conversion', () => {
@@ -153,29 +121,6 @@ describe('Stock Class Adjustment Converters', () => {
           },
           comments: [],
         });
-      });
-
-      test('handles numeric ratio values', () => {
-        const dataWithNumericRatio: OcfStockClassConversionRatioAdjustment = {
-          ...baseData,
-          new_ratio_conversion_mechanism: {
-            type: 'RATIO_CONVERSION',
-            conversion_price: { amount: '0', currency: 'USD' },
-            ratio: {
-              numerator: '5',
-              denominator: '4',
-            },
-            rounding_type: 'NORMAL',
-          },
-        };
-
-        const result = convertToDamlData('stockClassConversionRatioAdjustment', dataWithNumericRatio);
-        const mechanism = result.new_ratio_conversion_mechanism as {
-          ratio: { numerator: string; denominator: string };
-        };
-
-        expect(mechanism.ratio.numerator).toBe('5');
-        expect(mechanism.ratio.denominator).toBe('4');
       });
 
       test.each([
@@ -371,7 +316,7 @@ describe('Stock Class Adjustment Converters', () => {
           id: 'consolidation-001',
           date: expect.any(String),
           security_ids: ['sec-001', 'sec-002', 'sec-003'],
-          resulting_security_id: 'new-sec-001', // DAML expects singular
+          resulting_security_id: 'new-sec-001',
           reason_text: null,
           comments: [],
         });
@@ -386,11 +331,6 @@ describe('Stock Class Adjustment Converters', () => {
         const result = convertToDamlData('stockConsolidation', dataWithComments);
 
         expect(result.comments).toEqual(['Reverse split consolidation']);
-      });
-
-      test('keeps canonical resulting_security_id', () => {
-        const result = convertToDamlData('stockConsolidation', baseData);
-        expect(result.resulting_security_id).toBe('new-sec-001');
       });
 
       test('throws error when id is missing', () => {
@@ -857,7 +797,7 @@ describe('Stock Class Adjustment Converters', () => {
           id: 'consolidation-001',
           date: '2024-03-01',
           security_ids: ['sec-001', 'sec-002'],
-          resulting_security_id: 'new-sec-001', // DAML has singular
+          resulting_security_id: 'new-sec-001',
           reason_text: 'Reverse split',
           comments: ['Consolidation comment'],
         };

@@ -1,17 +1,4 @@
-/**
- * Integration tests for stock class adjustment types via `CapTable_Update`.
- *
- * Tests creating and reading:
- * - StockClassSplit
- * - StockClassConversionRatioAdjustment
- * - StockConsolidation and StockReissuance (stock events that write their resulting issuance with them)
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates stock class adjustments, consolidations, and reissuances through the batch API. */
 
 import { createIntegrationTestSuite } from '../setup';
 import {
@@ -28,11 +15,6 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
-  /**
-   * Test: Create a stock class split.
-   *
-   * Stock splits multiply existing shares by a ratio (e.g., 2-for-1 split).
-   */
   test('creates stock class split', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -114,11 +96,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     });
   });
 
-  /**
-   * Test: Create a stock consolidation.
-   *
-   * Combines multiple existing securities of one stakeholder and class into a single new security (reverse split).
-   */
   test('creates stock consolidation', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -169,11 +146,6 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(index.lotOf(resultingSecurityId)?.lot.quantity).toBe('6000');
   });
 
-  /**
-   * Test: Create a stock reissuance.
-   *
-   * Reissues a whole security to new securities of the same class, conserving its quantity.
-   */
   test('creates stock reissuance', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -274,12 +246,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(records.size).toBe(4);
   });
 
-  /**
-   * Test: Stock class split with approval dates.
-   *
-   * board_approval_date and stockholder_approval_date are internal SDK extensions, not OCF StockClassSplit schema
-   * fields, and the ledger's record does not hold them.
-   */
+  // The approval dates are neither OCF StockClassSplit fields nor supported by the DAML contract.
   test('rejects stock class split approval dates not supported by the OCF schema', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);

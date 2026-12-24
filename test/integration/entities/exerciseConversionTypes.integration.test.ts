@@ -1,16 +1,4 @@
-/**
- * Integration tests for exercise and conversion types via `CapTable_Update`.
- *
- * Tests creating and reading:
- * - WarrantExercise and ConvertibleConversion: plain records whose resulting stock securities are issued first
- * - StockConversion: a stock event that writes its resulting issuances and balance with it
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates exercise and conversion transactions through the batch API and reads them back as OCF. */
 
 import { OcpValidationError } from '../../../src/errors';
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
@@ -34,19 +22,13 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
-  /**
-   * Test: Create warrant exercise transaction.
-   *
-   * The ledger validates that the security_id references an existing warrant, and that its resulting securities
-   * resolve to stock issuances.
-   */
   test('creates warrant exercise and reads back as OCF (requires warrant issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
 
     const warrantSecurity = await setupWarrantSecurity(book);
 
-    // Warrant exercises resolve to stock issuances, so the resulting security needs a stock class + issuance.
+    // A warrant exercise resolves to a stock issuance, so the resulting security needs a stock class + issuance.
     const resultingStockSecurityId = generateTestId('resulting-stock');
     const warrantExerciseData = createTestWarrantExerciseData({
       security_id: warrantSecurity.securityId,
@@ -63,7 +45,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       { kind: 'create', type: 'warrantExercise', data: warrantExerciseData },
     ]);
 
-    // Read back as OCF
     const ocfResult = await ctx.ocp.OpenCapTable.warrantExercise.get({
       contractId: created.get(warrantExerciseData.id)?.contractId ?? '',
       readAs: [ctx.transferAgentParty],
@@ -75,7 +56,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /** Test: Create convertible conversion transaction. */
   test('creates convertible conversion and reads back as OCF (requires convertible issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -110,12 +90,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create stock conversion transaction.
-   *
-   * A stock conversion ends the source security's lot, and writes the resulting issuances
-   * (here in a preferred class) and the balance of the unconverted shares with it.
-   */
   test('creates stock conversion and reads back as OCF (requires stock issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -238,7 +212,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       index: book.index,
     });
 
-    // Warrant exercise without id should fail
     expect(() =>
       batch.create('warrantExercise', {
         id: '',
@@ -250,7 +223,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       })
     ).toThrow('warrantExercise.id');
 
-    // Convertible conversion without id should fail
     expect(() =>
       batch.create('convertibleConversion', {
         id: '',
@@ -263,7 +235,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       })
     ).toThrow('convertibleConversion.id');
 
-    // Stock conversion without id should fail
     expect(() =>
       batch.create('stockConversion', {
         id: '',

@@ -1,21 +1,4 @@
-/**
- * Integration tests for acceptance types via `CapTable_Update`.
- *
- * Tests creating, reading, editing and deleting:
- * - StockAcceptance
- * - WarrantAcceptance
- * - ConvertibleAcceptance
- * - EquityCompensationAcceptance
- *
- * Acceptances name an existing security, so each test issues one first. Edits and deletes go through
- * `CapTable_Restate`.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates, edits, and deletes acceptance transactions through the batch API. */
 
 import type {
   OcfConvertibleAcceptance,
@@ -36,7 +19,6 @@ import {
   setupWarrantSecurity,
 } from '../utils';
 
-/** Create test stock acceptance data with optional overrides. */
 function createTestStockAcceptanceData(
   overrides: Omit<Partial<OcfStockAcceptance>, 'object_type'> & { security_id: string }
 ): OcfStockAcceptance {
@@ -49,7 +31,6 @@ function createTestStockAcceptanceData(
   };
 }
 
-/** Create test warrant acceptance data with optional overrides. */
 function createTestWarrantAcceptanceData(
   overrides: Omit<Partial<OcfWarrantAcceptance>, 'object_type'> & { security_id: string }
 ): OcfWarrantAcceptance {
@@ -62,7 +43,6 @@ function createTestWarrantAcceptanceData(
   };
 }
 
-/** Create test convertible acceptance data with optional overrides. */
 function createTestConvertibleAcceptanceData(
   overrides: Omit<Partial<OcfConvertibleAcceptance>, 'object_type'> & { security_id: string }
 ): OcfConvertibleAcceptance {
@@ -75,7 +55,6 @@ function createTestConvertibleAcceptanceData(
   };
 }
 
-/** Create test equity compensation acceptance data with optional overrides. */
 function createTestEquityCompensationAcceptanceData(
   overrides: Omit<Partial<OcfEquityCompensationAcceptance>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationAcceptance {
@@ -221,7 +200,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(records.get(equityAcceptance.id)?.entityType).toBe('equityCompensationAcceptance');
   });
 
-  /** Test: Comments are optional. */
   test('creates acceptance without optional comments', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);

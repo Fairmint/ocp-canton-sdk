@@ -1,25 +1,15 @@
-/**
- * DAML to OCF converter for StockConsolidation.
- */
-
 import type { OcfStockConsolidation } from '../../../types/native';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/** DAML StockConsolidationOcfData structure */
 export interface DamlStockConsolidationData {
   id: string;
   date: string;
   security_ids: string[];
-  resulting_security_id: string; // DAML has singular
+  resulting_security_id: string;
   reason_text: string | null;
   comments: string[];
 }
 
-/**
- * Convert DAML StockConsolidation data to native OCF format.
- *
- * Converts DAML StockConsolidation data to canonical OCF format.
- */
 export function damlStockConsolidationToNative(d: DamlStockConsolidationData): OcfStockConsolidation {
   return {
     object_type: 'TX_STOCK_CONSOLIDATION',

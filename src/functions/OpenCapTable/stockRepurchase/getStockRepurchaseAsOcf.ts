@@ -5,13 +5,9 @@ import type { OcfStockRepurchase } from '../../../types/native';
 import { damlDateToDateString, damlMonetaryToNative, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Stock Repurchase Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/repurchase/StockRepurchase.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/repurchase/StockRepurchase.schema.json */
 export interface OcfStockRepurchaseEvent extends Omit<OcfStockRepurchase, 'quantity'> {
   object_type: 'TX_STOCK_REPURCHASE';
-  /** Quantity as string for OCF JSON serialization */
   quantity: string;
 }
 
@@ -22,7 +18,6 @@ export interface GetStockRepurchaseAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockRepurchase contract createArgument */
 type StockRepurchaseCreateArgument = Fairmint.OpenCapTable.OCF.StockRepurchase.StockRepurchase;
 
 export async function getStockRepurchaseAsOcf(
@@ -35,7 +30,7 @@ export async function getStockRepurchaseAsOcf(
   const contract = createArgument as StockRepurchaseCreateArgument;
   const data = contract.ocf_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

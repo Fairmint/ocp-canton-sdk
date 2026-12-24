@@ -1,11 +1,6 @@
-/**
- * DAML to OCF converter for StockReissuance.
- */
-
 import type { OcfStockReissuance } from '../../../types/native';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 
-/** DAML StockReissuanceOcfData structure */
 export interface DamlStockReissuanceData {
   id: string;
   date: string;
@@ -16,9 +11,6 @@ export interface DamlStockReissuanceData {
   comments: string[];
 }
 
-/**
- * Convert DAML StockReissuance data to native OCF format.
- */
 export function damlStockReissuanceToNative(d: DamlStockReissuanceData): OcfStockReissuance {
   return {
     object_type: 'TX_STOCK_REISSUANCE',

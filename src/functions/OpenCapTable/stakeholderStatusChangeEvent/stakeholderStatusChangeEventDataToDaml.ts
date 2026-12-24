@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StakeholderStatusChangeEvent.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { PkgStakeholderStatusChangeEventOcfData } from '../../../types/daml';
 import type { OcfStakeholderStatusChangeEvent } from '../../../types/native';

@@ -6,10 +6,7 @@ import { isRecord } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 import { damlWarrantExerciseToNative } from './damlToOcf';
 
-/**
- * OCF Warrant Exercise Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/exercise/WarrantExercise.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/exercise/WarrantExercise.schema.json */
 export type OcfWarrantExerciseEvent = OcfWarrantExercise;
 
 export type GetWarrantExerciseAsOcfParams = GetByContractIdParams;
@@ -19,10 +16,7 @@ export interface GetWarrantExerciseAsOcfResult {
   contractId: string;
 }
 
-/**
- * Read a WarrantExercise contract and return a generic OCF WarrantExercise object. Schema:
- * https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/exercise/WarrantExercise.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/exercise/WarrantExercise.schema.json */
 export async function getWarrantExerciseAsOcf(
   client: LedgerJsonApiClient,
   params: GetWarrantExerciseAsOcfParams

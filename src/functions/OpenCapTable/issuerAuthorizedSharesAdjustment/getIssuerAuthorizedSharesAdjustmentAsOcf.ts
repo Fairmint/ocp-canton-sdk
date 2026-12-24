@@ -15,10 +15,6 @@ export interface GetIssuerAuthorizedSharesAdjustmentAsOcfResult {
   contractId: string;
 }
 
-/**
- * Converts DAML IssuerAuthorizedSharesAdjustment data to native OCF format.
- * Used by damlToOcf dispatcher and getIssuerAuthorizedSharesAdjustmentAsOcf.
- */
 export function damlIssuerAuthorizedSharesAdjustmentDataToNative(
   d: Record<string, unknown>
 ): OcfIssuerAuthorizedSharesAdjustment {

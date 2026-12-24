@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for EquityCompensationRetraction entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfEquityCompensationRetraction } from '../../../types';
 import type { PkgEquityCompensationRetractionOcfData } from '../../../types/daml';

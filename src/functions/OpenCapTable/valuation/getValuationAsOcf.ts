@@ -12,15 +12,7 @@ export interface GetValuationAsOcfResult {
   contractId: string;
 }
 
-/**
- * Retrieve a valuation contract and return it as an OCF JSON object.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contract ID
- * @returns The valuation data in OCF format along with the contract ID
- *
- * @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/Valuation.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/Valuation.schema.json */
 export async function getValuationAsOcf(
   client: LedgerJsonApiClient,
   params: GetValuationAsOcfParams

@@ -1,14 +1,4 @@
-/**
- * Integration tests for remaining OCF type operations via `CapTable_Update`.
- *
- * Tests stakeholder change events.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates stakeholder change events through the batch API. */
 
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';

@@ -12,15 +12,7 @@ export interface GetVestingEventAsOcfResult {
   contractId: string;
 }
 
-/**
- * Retrieve a vesting event transaction contract and return it as an OCF JSON object.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contract ID
- * @returns The vesting event data in OCF format along with the contract ID
- *
- * @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/vesting/VestingEvent.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/vesting/VestingEvent.schema.json */
 export async function getVestingEventAsOcf(
   client: LedgerJsonApiClient,
   params: GetVestingEventAsOcfParams

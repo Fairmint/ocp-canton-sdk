@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StockReissuance.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { PkgStockReissuanceOcfData } from '../../../types/daml';
 import type { OcfStockReissuance } from '../../../types/native';

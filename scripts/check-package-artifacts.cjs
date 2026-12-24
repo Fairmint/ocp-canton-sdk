@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 
 /**
- * Repeatable npm package boundary check for @open-captable-protocol/canton.
- *
- * Production surface: dist/** (compiled SDK + intentional dist/ocf-schema and dist/ocf-extension-schema JSON)
- * plus npm's auto-included package metadata. Aligns with package.json#files: ["dist"].
- * LocalNet tooling and libs/** submodules are CI-only and must not publish.
+ * npm package boundary check: only dist/** (including dist/ocf-schema JSON) and npm's own metadata files may publish.
+ * LocalNet tooling and libs/** submodules must not.
  */
 
 const { spawnSync } = require('node:child_process');
@@ -47,13 +44,7 @@ function disallowedPackagePathReason(packagePath) {
   return 'outside allowlist (only dist/** and npm package metadata are permitted)';
 }
 
-/**
- * Validate npm pack metadata against the published SDK boundary.
- *
- * @param {{ name?: string, version?: string, unpackedSize?: number, files?: Array<{ path: string }> }} packResult
- * @param {{ maxUnpackedBytes?: number }} [options]
- * @returns {string[]} validation error messages (empty when valid)
- */
+/** Validate `npm pack` metadata against the published boundary; returns error messages, empty when valid. */
 function validatePackageArtifacts(packResult, options = {}) {
   const maxUnpackedBytes = options.maxUnpackedBytes ?? DEFAULT_MAX_UNPACKED_BYTES;
   const errors = [];
@@ -135,13 +126,10 @@ function publicSpecifiers(manifest) {
 }
 
 /**
- * Loads each public entry point the way consumers do, through `require` (CommonJS services such as the canton
- * workers) and `import` (ESM services such as ta-service), in a Node with require(esm) turned off. This package and
- * everything it loads at run time (its peer @fairmint/canton-node-sdk included) must be CommonJS-loadable: an ESM-only
- * dependency loads only through Node's require(esm), and with that off every cold start fails with ERR_REQUIRE_ESM
- * (canton-node-sdk 0.0.301, whose @fairmint/canton-protocol 0.1.0 was ESM only, took the ta-service DevNet API down that
- * way on Vercel, 30 November 2026). The child first proves the switch took effect: requiring an ES module must throw
- * ERR_REQUIRE_ESM. Returns the failures.
+ * Load each public entry point through both `require` and `import`, in a Node with require(esm) turned off, and return
+ * the failures. This package and all its run-time dependencies (the @fairmint/canton-node-sdk peer included) must be
+ * CommonJS-loadable, because some hosts run Node that way and an ESM-only dependency there fails with ERR_REQUIRE_ESM.
+ * The child first proves the switch took effect: requiring an ES module must throw.
  */
 function loadFailuresWithRequireEsmOff(specifiers, cwd = process.cwd()) {
   const flag = requireEsmOffFlag();

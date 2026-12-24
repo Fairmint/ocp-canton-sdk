@@ -42,20 +42,20 @@ import type {
   WarrantExerciseTrigger,
 } from '../../../src/types/native';
 
-/** Default issuance quantity large enough for production/synthetic fixture lifecycle events. */
+/** Large enough for the lifecycle events in the production and synthetic fixtures. */
 export const TEST_SECURITY_ISSUANCE_QUANTITY = '10000000';
 
-/** Past issuance date so lifecycle events and production fixtures are not rejected as predating issuance. */
+/** In the past, so lifecycle events in the fixtures do not predate the issuance. */
 export const TEST_SECURITY_ISSUANCE_DATE = '2020-01-01';
 
 export const DEFAULT_TEST_WARRANT_TRIGGER_ID = 'test-warrant-trigger-default';
 
 export const DEFAULT_TEST_CONVERTIBLE_TRIGGER_ID = 'test-convertible-trigger-default';
 
-/** Condition id in the default test VestingTerms whose trigger is VESTING_START_DATE (valid VestingStart target). */
+/** Condition in the default VestingTerms triggered by VESTING_START_DATE; a valid VestingStart target. */
 export const TEST_VESTING_START_CONDITION_ID = 'vesting-start';
 
-/** Condition id in the default test VestingTerms whose trigger is VESTING_EVENT (valid VestingEvent target). */
+/** Condition in the default VestingTerms triggered by VESTING_EVENT; a valid VestingEvent target. */
 export const TEST_VESTING_EVENT_CONDITION_ID = 'milestone-event';
 
 export function createDefaultWarrantExerciseTrigger(
@@ -74,7 +74,6 @@ export function createDefaultWarrantExerciseTrigger(
   };
 }
 
-/** Generate a unique test ID with the given prefix. Uses timestamp + random string for uniqueness. */
 export function generateTestId(prefix: string): string {
   const timestamp = Date.now().toString(36);
   const random = Math.random().toString(36).substring(2, 8);
@@ -105,7 +104,6 @@ type TestIssuerOverrides = Omit<
 > &
   IssuerSubdivisionOverrides;
 
-/** Create test issuer data with optional canonical overrides. */
 export function createTestIssuerData(overrides: TestIssuerOverrides = {}): OcfIssuer {
   const id = overrides.id ?? generateTestId('issuer');
   const {
@@ -129,7 +127,6 @@ export function createTestIssuerData(overrides: TestIssuerOverrides = {}): OcfIs
   };
 }
 
-/** Create test stakeholder data with optional overrides. */
 export function createTestStakeholderData(
   overrides: Omit<Partial<OcfStakeholder>, 'object_type'> = {}
 ): OcfStakeholder {
@@ -187,7 +184,6 @@ export function createTestStockClassData(overrides: Omit<Partial<OcfStockClass>,
   };
 }
 
-/** Create test stock legend template data with optional overrides. */
 export function createTestStockLegendTemplateData(
   overrides: Omit<Partial<OcfStockLegendTemplate>, 'object_type'> = {}
 ): OcfStockLegendTemplate {
@@ -204,21 +200,19 @@ export function createTestStockLegendTemplateData(
 type TestDocumentOverrides = Omit<Partial<OcfDocument>, 'object_type' | 'path' | 'uri'> &
   AtMostOne<{ path: string; uri: string }, 'path' | 'uri'>;
 
-/** Create test document data with optional canonical overrides. */
 export function createTestDocumentData(overrides: TestDocumentOverrides = {}): OcfDocument {
   const id = overrides.id ?? generateTestId('document');
   const { path, uri, ...rest } = overrides;
   const location = uri !== undefined ? { uri } : { path: path ?? `/documents/${id}.pdf` };
   return {
     id,
-    md5: '00000000000000000000000000000000', // Placeholder MD5 hash
+    md5: '00000000000000000000000000000000',
     ...rest,
     ...location,
     object_type: 'DOCUMENT',
   };
 }
 
-/** Create test valuation data with optional overrides. */
 export function createTestValuationData(
   overrides: Omit<Partial<OcfValuation>, 'object_type'> & { stock_class_id: string }
 ): OcfValuation {
@@ -237,7 +231,6 @@ export function createTestValuationData(
   };
 }
 
-/** Create test vesting start data with optional overrides. */
 export function createTestVestingStartData(
   overrides: Omit<Partial<OcfVestingStart>, 'object_type'> & { security_id: string; vesting_condition_id: string }
 ): OcfVestingStart {
@@ -253,7 +246,6 @@ export function createTestVestingStartData(
   };
 }
 
-/** Create test vesting event data with optional overrides. */
 export function createTestVestingEventData(
   overrides: Omit<Partial<OcfVestingEvent>, 'object_type'> & { security_id: string; vesting_condition_id: string }
 ): OcfVestingEvent {
@@ -269,7 +261,6 @@ export function createTestVestingEventData(
   };
 }
 
-/** Create test vesting acceleration data with optional overrides. */
 export function createTestVestingAccelerationData(
   overrides: Omit<Partial<OcfVestingAcceleration>, 'object_type'> & { security_id: string }
 ): OcfVestingAcceleration {
@@ -286,7 +277,6 @@ export function createTestVestingAccelerationData(
   };
 }
 
-/** Create test vesting terms data with optional overrides. */
 export function createTestVestingTermsData(
   overrides: Omit<Partial<OcfVestingTerms>, 'object_type'> = {}
 ): OcfVestingTerms {
@@ -351,7 +341,6 @@ export function createTestVestingTermsData(
   };
 }
 
-/** Create test stock plan data with optional overrides. */
 export function createTestStockPlanData(
   overrides: Omit<Partial<OcfStockPlan>, 'object_type'> & { stock_class_ids: string[] }
 ): OcfStockPlan {
@@ -369,7 +358,6 @@ export function createTestStockPlanData(
   };
 }
 
-/** Create test stock issuance data with optional overrides. */
 export function createTestStockIssuanceData(
   overrides: Omit<Partial<OcfStockIssuance>, 'object_type'> & {
     stakeholder_id: string;
@@ -395,7 +383,6 @@ export function createTestStockIssuanceData(
   };
 }
 
-/** Create test equity compensation issuance data with optional overrides. */
 export function createTestEquityCompensationIssuanceData(
   overrides: Omit<
     Partial<OcfEquityCompensationIssuance>,
@@ -420,7 +407,7 @@ export function createTestEquityCompensationIssuanceData(
     compensation_type: 'OPTION_ISO',
     quantity: '50000',
     exercise_price: { amount: '0.50', currency: 'USD' },
-    expiration_date: generateDateString(365 * 10), // 10 years
+    expiration_date: generateDateString(365 * 10),
     security_law_exemptions: [],
     termination_exercise_windows: [],
     ...rest,
@@ -428,9 +415,6 @@ export function createTestEquityCompensationIssuanceData(
   };
 }
 
-// ===== Exercise & Conversion Type Test Data Factories =====
-
-/** Create test warrant exercise data with optional overrides. */
 export function createTestWarrantExerciseData(
   overrides: Omit<Partial<OcfWarrantExercise>, 'object_type'> & {
     security_id: string;
@@ -450,7 +434,6 @@ export function createTestWarrantExerciseData(
   };
 }
 
-/** Create test convertible conversion data with optional overrides. */
 export function createTestConvertibleConversionData(
   overrides: Omit<Partial<OcfConvertibleConversion>, 'object_type'> & {
     security_id: string;
@@ -471,7 +454,6 @@ export function createTestConvertibleConversionData(
   };
 }
 
-/** Create test stock conversion data with optional overrides. */
 export function createTestStockConversionData(
   overrides: Omit<Partial<OcfStockConversion>, 'object_type'> & {
     security_id: string;
@@ -491,9 +473,6 @@ export function createTestStockConversionData(
   };
 }
 
-// ===== Remaining OCF Type Test Data Factories =====
-
-/** Create test stock retraction data with optional overrides. */
 export function createTestStockRetractionData(
   overrides: Omit<Partial<OcfStockRetraction>, 'object_type'> & { security_id: string }
 ): OcfStockRetraction {
@@ -509,7 +488,6 @@ export function createTestStockRetractionData(
   };
 }
 
-/** Create test warrant retraction data with optional overrides. */
 export function createTestWarrantRetractionData(
   overrides: Omit<Partial<OcfWarrantRetraction>, 'object_type'> & { security_id: string }
 ): OcfWarrantRetraction {
@@ -525,7 +503,6 @@ export function createTestWarrantRetractionData(
   };
 }
 
-/** Create test convertible retraction data with optional overrides. */
 export function createTestConvertibleRetractionData(
   overrides: Omit<Partial<OcfConvertibleRetraction>, 'object_type'> & { security_id: string }
 ): OcfConvertibleRetraction {
@@ -541,7 +518,6 @@ export function createTestConvertibleRetractionData(
   };
 }
 
-/** Create test equity compensation retraction data with optional overrides. */
 export function createTestEquityCompensationRetractionData(
   overrides: Omit<Partial<OcfEquityCompensationRetraction>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRetraction {
@@ -557,7 +533,6 @@ export function createTestEquityCompensationRetractionData(
   };
 }
 
-/** Create test equity compensation release data with optional overrides. */
 export function createTestEquityCompensationReleaseData(
   overrides: Omit<Partial<OcfEquityCompensationRelease>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRelease {
@@ -576,7 +551,6 @@ export function createTestEquityCompensationReleaseData(
   };
 }
 
-/** Create test equity compensation repricing data with optional overrides. */
 export function createTestEquityCompensationRepricingData(
   overrides: Omit<Partial<OcfEquityCompensationRepricing>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRepricing {
@@ -592,7 +566,6 @@ export function createTestEquityCompensationRepricingData(
   };
 }
 
-/** Create test stock plan return to pool data with optional overrides. */
 export function createTestStockPlanReturnToPoolData(
   overrides: Omit<Partial<OcfStockPlanReturnToPool>, 'object_type'> & { stock_plan_id: string; security_id: string }
 ): OcfStockPlanReturnToPool {
@@ -610,7 +583,6 @@ export function createTestStockPlanReturnToPoolData(
   };
 }
 
-/** Create test stakeholder relationship change event data with optional overrides. */
 export function createTestStakeholderRelationshipChangeData(
   overrides: Omit<Partial<OcfStakeholderRelationshipChangeEvent>, 'object_type'> & { stakeholder_id: string }
 ): OcfStakeholderRelationshipChangeEvent {
@@ -626,7 +598,6 @@ export function createTestStakeholderRelationshipChangeData(
   };
 }
 
-/** Create test stakeholder status change event data with optional overrides. */
 export function createTestStakeholderStatusChangeData(
   overrides: Omit<Partial<OcfStakeholderStatusChangeEvent>, 'object_type'> & { stakeholder_id: string }
 ): OcfStakeholderStatusChangeEvent {
@@ -661,7 +632,6 @@ export function createTestStockTransferData(
   };
 }
 
-/** Create test convertible transfer data with optional overrides. */
 export function createTestConvertibleTransferData(
   overrides: Omit<Partial<OcfConvertibleTransfer>, 'object_type'> & { security_id: string }
 ): OcfConvertibleTransfer {
@@ -678,7 +648,6 @@ export function createTestConvertibleTransferData(
   };
 }
 
-/** Create test equity compensation transfer data with optional overrides. */
 export function createTestEquityCompensationTransferData(
   overrides: Omit<Partial<OcfEquityCompensationTransfer>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationTransfer {
@@ -695,7 +664,6 @@ export function createTestEquityCompensationTransferData(
   };
 }
 
-/** Create test warrant transfer data with optional overrides. */
 export function createTestWarrantTransferData(
   overrides: Omit<Partial<OcfWarrantTransfer>, 'object_type'> & { security_id: string }
 ): OcfWarrantTransfer {
@@ -727,7 +695,7 @@ export function createTestWarrantIssuanceData(
     stakeholder_id,
     quantity: TEST_SECURITY_ISSUANCE_QUANTITY,
     purchase_price: { amount: '1000', currency: 'USD' },
-    warrant_expiration_date: generateDateString(365 * 5), // 5 years from now
+    warrant_expiration_date: generateDateString(365 * 5),
     exercise_triggers: exercise_triggers ?? [createDefaultWarrantExerciseTrigger()],
     security_law_exemptions: [],
     ...rest,
@@ -735,7 +703,6 @@ export function createTestWarrantIssuanceData(
   };
 }
 
-/** Create test convertible issuance data with optional overrides. */
 export function createTestConvertibleIssuanceData(
   overrides: Omit<Partial<OcfConvertibleIssuance>, 'object_type'> & { stakeholder_id: string }
 ): OcfConvertibleIssuance {
@@ -751,7 +718,7 @@ export function createTestConvertibleIssuanceData(
     investment_amount: { amount: '100000', currency: 'USD' },
     convertible_type: 'NOTE',
     security_law_exemptions: [],
-    // The ledger requires at least one conversion trigger
+    // DAML requires at least one conversion trigger.
     conversion_triggers: conversion_triggers ?? [
       {
         type: 'ELECTIVE_AT_WILL',
