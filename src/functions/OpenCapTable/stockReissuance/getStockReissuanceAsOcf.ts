@@ -21,7 +21,6 @@ export interface GetStockReissuanceAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockReissuance contract createArgument */
 type StockReissuanceCreateArgument = Fairmint.OpenCapTable.OCF.StockReissuance.StockReissuance;
 
 export async function getStockReissuanceAsOcf(

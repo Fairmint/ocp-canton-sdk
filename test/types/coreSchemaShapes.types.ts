@@ -35,14 +35,14 @@ async function assertCoreReaderInference(client: OcpClient): Promise<void> {
     await client.OpenCapTable.getByObjectType({ objectType: 'VESTING_TERMS', contractId: 'vesting-contract' })
   ).data;
 
-  void dedicatedDocument;
-  void genericDocument;
-  void dedicatedIssuer;
-  void genericIssuer;
-  void dedicatedStockPlan;
-  void genericStockPlan;
-  void dedicatedVestingTerms;
-  void genericVestingTerms;
+  dedicatedDocument;
+  genericDocument;
+  dedicatedIssuer;
+  genericIssuer;
+  dedicatedStockPlan;
+  genericStockPlan;
+  dedicatedVestingTerms;
+  genericVestingTerms;
 }
 
 const pathDocument: OcfDocument = {
@@ -232,29 +232,29 @@ const adjustmentWithStockholderApproval: OcfStockClassConversionRatioAdjustment 
   stockholder_approval_date: '2026-01-02',
 };
 
-void pathDocument;
-void uriDocument;
-void pathDocumentWithNullUri;
-void uriDocumentWithNullPath;
-void documentWithoutLocation;
-void documentWithBothLocations;
-void documentWithNullLocations;
-void stockPlan;
-void stockPlanWithEmptyClassIds;
-void stockPlanWithDeprecatedClassId;
-void issuerWithoutSubdivision;
-void issuerWithBothSubdivisions;
-void namedPhoneContact;
-void namedContactWithoutCollection;
-void emailContact;
-void contactWithoutCollection;
-void startedRelationship;
-void relationshipWithoutChange;
-void portionCondition;
-void conditionWithoutAmount;
-void conditionWithBothAmounts;
-void vestingTermsWithEmptyConditions;
-void adjustmentWithoutMechanism;
-void adjustmentWithBoardApproval;
-void adjustmentWithStockholderApproval;
-void assertCoreReaderInference;
+pathDocument;
+uriDocument;
+pathDocumentWithNullUri;
+uriDocumentWithNullPath;
+documentWithoutLocation;
+documentWithBothLocations;
+documentWithNullLocations;
+stockPlan;
+stockPlanWithEmptyClassIds;
+stockPlanWithDeprecatedClassId;
+issuerWithoutSubdivision;
+issuerWithBothSubdivisions;
+namedPhoneContact;
+namedContactWithoutCollection;
+emailContact;
+contactWithoutCollection;
+startedRelationship;
+relationshipWithoutChange;
+portionCondition;
+conditionWithoutAmount;
+conditionWithBothAmounts;
+vestingTermsWithEmptyConditions;
+adjustmentWithoutMechanism;
+adjustmentWithBoardApproval;
+adjustmentWithStockholderApproval;
+assertCoreReaderInference;

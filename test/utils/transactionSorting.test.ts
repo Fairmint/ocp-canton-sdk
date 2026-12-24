@@ -1,11 +1,3 @@
-/**
- * Unit tests for transaction sorting utilities.
- *
- * Transaction ordering is correctness-critical for cap table verification.
- * The sorting logic ensures Canton transactions are processed in the same
- * order as DB-loaded transactions by the cap table engine.
- */
-
 import { OcpErrorCodes } from '../../src/errors/codes';
 import { toSafeDiagnosticValue } from '../../src/errors/OcpError';
 import { OcpValidationError } from '../../src/errors/OcpValidationError';
@@ -148,11 +140,11 @@ describe('buildTransactionSortKey', () => {
     const parts = key.split('|');
 
     expect(parts).toHaveLength(5);
-    expect(parts[0]).toBe('2025-03-15'); // day
-    expect(parts[1]).toBe('010'); // weight (10 padded to 3 digits)
-    expect(parts[2]).toBe('sec-456'); // security_id
-    expect(parts[3]).toBe('2025-03-15T10:30:00.000Z'); // created
-    expect(parts[4]).toBe('tx-123'); // id
+    expect(parts[0]).toBe('2025-03-15');
+    expect(parts[1]).toBe('010');
+    expect(parts[2]).toBe('sec-456');
+    expect(parts[3]).toBe('2025-03-15T10:30:00.000Z');
+    expect(parts[4]).toBe('tx-123');
   });
 
   it('uses _no_security_ for transactions without security_id', () => {
@@ -355,7 +347,6 @@ describe('sortTransactions', () => {
 
     const sorted = sortTransactions(transactions);
 
-    // Issuance (weight 10) should come before exercise (weight 30)
     expect(sorted.map((tx) => tx.id)).toEqual(['issuance', 'exercise']);
   });
 
@@ -368,7 +359,6 @@ describe('sortTransactions', () => {
 
     const sorted = sortTransactions(transactions);
 
-    // adjustment (5) < issuance (10) < transfer (20)
     expect(sorted.map((tx) => tx.id)).toEqual(['adjustment', 'issuance', 'transfer']);
   });
 
@@ -382,7 +372,6 @@ describe('sortTransactions', () => {
 
     const sorted = sortTransactions(transactions);
 
-    // sec-a comes before sec-b alphabetically, then by created timestamp / id
     expect(requireDefined(sorted[0], 'first sorted transaction').security_id).toBe('sec-a');
     expect(requireDefined(sorted[1], 'second sorted transaction').security_id).toBe('sec-a');
     expect(requireDefined(sorted[2], 'third sorted transaction').security_id).toBe('sec-b');
@@ -447,7 +436,6 @@ describe('sortTransactions', () => {
   });
 
   it('handles complex real-world ordering scenario', () => {
-    // Simulates a day with multiple transaction types that must be in correct order
     const transactions = [
       { id: 'cancel-1', date: '2025-03-15', object_type: 'TX_STOCK_CANCELLATION', security_id: 'sec-a' },
       { id: 'exercise-1', date: '2025-03-15', object_type: 'TX_EQUITY_COMPENSATION_EXERCISE', security_id: 'sec-b' },
@@ -460,18 +448,7 @@ describe('sortTransactions', () => {
     const sorted = sortTransactions(transactions);
     const ids = sorted.map((tx) => tx.id);
 
-    // Expected order by weight:
-    // 1. adjustment (5)
-    // 2. issuances (10) - by security_id: sec-a before sec-b
-    // 3. transfers (25)
-    // 4. exercises (30)
-    // 5. cancellations (40)
-    expect(ids[0]).toBe('adjustment-1'); // weight 5
-    expect(ids[1]).toBe('issuance-2'); // weight 10, sec-a
-    expect(ids[2]).toBe('issuance-1'); // weight 10, sec-b
-    expect(ids[3]).toBe('transfer-1'); // weight 25
-    expect(ids[4]).toBe('exercise-1'); // weight 30
-    expect(ids[5]).toBe('cancel-1'); // weight 40
+    expect(ids).toEqual(['adjustment-1', 'issuance-2', 'issuance-1', 'transfer-1', 'exercise-1', 'cancel-1']);
   });
 });
 
@@ -618,13 +595,8 @@ describe('re-papered issuance ordering (result-security dependency)', () => {
   });
 
   it('same-day acceptance on a result security keeps DB-loader parity (acceptance before parent chain)', () => {
-    // The DB loader (libs/api service-ocp/utils/transactionSort.js) uses the same fixed
-    // weights, so a same-day acceptance (11) sorts before the parent transfer (20) and the
-    // re-papered companion issuance (36) on BOTH sides. This pins that parity contract:
-    // if either side gains dependency-aware ordering without the other, this test fails and
-    // the change must be made in libs/api first, in lockstep. The engine resolves
-    // acceptance-before-issuance symmetrically on both sides (UNKNOWN_SECURITY_FOR_ACCEPTANCE
-    // is a data-quality issue, not a DB-vs-Canton divergence).
+    // Pins parity with the DB loader, which uses the same fixed weights: acceptance (11) sorts before the parent
+    // transfer (20) and the re-papered issuance (36). Dependency-aware ordering must change on both sides together.
     const transactions = [
       {
         id: 'acceptance-1',

@@ -5,7 +5,6 @@ import importPlugin from 'eslint-plugin-import';
 import unusedImportsPlugin from 'eslint-plugin-unused-imports';
 
 const eslintConfig = [
-  // Global ignores (replaces .eslintignore)
   {
     ignores: [
       '**/dist/**',
@@ -16,11 +15,9 @@ const eslintConfig = [
       '**/*.js',
       '**/*.mjs',
       '**/libs/**',
-      // OCF schema submodule - contains TypeScript files not part of our codebase
       '**/Open-Cap-Format-OCF/**',
     ],
   },
-  // Main configuration for TypeScript files
   {
     files: ['**/*.ts', '**/*.tsx'],
     languageOptions: {
@@ -46,7 +43,6 @@ const eslintConfig = [
       },
     },
     rules: {
-      // TypeScript rules
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': 'off',
       '@typescript-eslint/explicit-function-return-type': 'off',
@@ -112,9 +108,9 @@ const eslintConfig = [
       '@typescript-eslint/return-await': ['error', 'in-try-catch'],
       '@typescript-eslint/no-shadow': ['warn', { ignoreTypeValueShadow: true }],
       '@typescript-eslint/no-array-constructor': 'error',
-      // Fairmint SDKs are imported through their public entry points only: `build/` and `dist/` subpaths are internals
-      // that the packages' `exports` maps do not keep. TypeScript's node10 resolution ignores `exports`, so this rule
-      // (and scripts/check-declarations.ts over the built dist) is what catches them.
+      // Import Fairmint SDKs through their public entry points only: `exports` maps do not keep `build/` and `dist/`
+      // subpaths. TypeScript's node10 resolution ignores `exports`, so this rule and scripts/check-declarations.ts (over
+      // the built dist) are what catch them.
       '@typescript-eslint/no-restricted-imports': [
         'error',
         {
@@ -127,7 +123,6 @@ const eslintConfig = [
         },
       ],
 
-      // Unused imports plugin
       'unused-imports/no-unused-imports': 'error',
       'unused-imports/no-unused-vars': [
         'warn',
@@ -139,13 +134,11 @@ const eslintConfig = [
         },
       ],
 
-      // Import plugin rules
       'import/order': 'off',
       'import/no-duplicates': 'warn',
       'import/no-unresolved': 'off',
       'import/no-named-as-default': 'off',
 
-      // General JavaScript/TypeScript rules
       'no-console': 'warn',
       'prefer-const': 'warn',
       'no-var': 'error',
@@ -186,7 +179,6 @@ const eslintConfig = [
       'no-array-constructor': 'off',
     },
   },
-  // Override rules for scripts and test directories
   {
     files: ['scripts/**/*', 'test/**/*'],
     rules: {
@@ -197,7 +189,7 @@ const eslintConfig = [
       '@typescript-eslint/no-non-null-assertion': 'off',
     },
   },
-  // Prettier config last to override any conflicting rules
+  // Must stay last so it overrides conflicting rules.
   eslintConfigPrettier,
 ];
 

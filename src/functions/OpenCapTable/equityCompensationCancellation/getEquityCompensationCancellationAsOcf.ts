@@ -4,10 +4,7 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Equity Compensation Cancellation Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/EquityCompensationCancellation.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/EquityCompensationCancellation.schema.json */
 export interface OcfEquityCompensationCancellationEvent {
   object_type: 'TX_EQUITY_COMPENSATION_CANCELLATION';
   id: string;
@@ -26,17 +23,9 @@ export interface GetEquityCompensationCancellationAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML EquityCompensationCancellation contract createArgument */
 type EquityCompensationCancellationCreateArgument =
   Fairmint.OpenCapTable.OCF.EquityCompensationCancellation.EquityCompensationCancellation;
 
-/**
- * Get an equity compensation cancellation contract and convert it to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contract ID
- * @returns The equity compensation cancellation event in OCF format
- */
 export async function getEquityCompensationCancellationAsOcf(
   client: LedgerJsonApiClient,
   params: GetEquityCompensationCancellationAsOcfParams
@@ -47,7 +36,7 @@ export async function getEquityCompensationCancellationAsOcf(
   const contract = createArgument as EquityCompensationCancellationCreateArgument;
   const data = contract.cancellation_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

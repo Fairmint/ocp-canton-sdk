@@ -157,7 +157,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     };
     const cantonData = roundTrip(baseWarrantIssuance);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 
   test('warrant issuance with undefined quantity and no quantity_source survives round-trip', () => {
@@ -187,7 +187,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     const dbData = { ...input, object_type: 'TX_WARRANT_ISSUANCE' };
     const cantonData = roundTrip(input);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 
   test('warrant issuance with quantity and quantity_source survives round-trip', () => {
@@ -199,7 +199,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     const dbData = { ...input, object_type: 'TX_WARRANT_ISSUANCE' };
     const cantonData = roundTrip(input);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 
   test('warrant issuance with empty comments array survives round-trip', () => {
@@ -229,7 +229,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     };
     const cantonData = roundTrip(input);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 
   test('warrant issuance with approval dates, consideration_text, and vestings survives round-trip', () => {
@@ -243,7 +243,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
     const dbData = { ...input, object_type: 'TX_WARRANT_ISSUANCE' };
     const cantonData = roundTrip(input);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 
   test.each(['board_approval_date', 'stockholder_approval_date'] as const)(
@@ -953,6 +953,6 @@ describe('WarrantIssuance round-trip equivalence', () => {
     };
     const cantonData = roundTrip(input);
 
-    expect(ocfDeepEqual(dbData as Record<string, unknown>, cantonData)).toBe(true);
+    expect(ocfDeepEqual(dbData, cantonData)).toBe(true);
   });
 });

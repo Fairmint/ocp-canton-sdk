@@ -4,10 +4,7 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Warrant Cancellation Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/WarrantCancellation.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/cancellation/WarrantCancellation.schema.json */
 export interface OcfWarrantCancellationEvent {
   object_type: 'TX_WARRANT_CANCELLATION';
   id: string;
@@ -26,16 +23,8 @@ export interface GetWarrantCancellationAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML WarrantCancellation contract createArgument */
 type WarrantCancellationCreateArgument = Fairmint.OpenCapTable.OCF.WarrantCancellation.WarrantCancellation;
 
-/**
- * Get a warrant cancellation contract and convert it to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contract ID
- * @returns The warrant cancellation event in OCF format
- */
 export async function getWarrantCancellationAsOcf(
   client: LedgerJsonApiClient,
   params: GetWarrantCancellationAsOcfParams
@@ -46,7 +35,7 @@ export async function getWarrantCancellationAsOcf(
   const contract = createArgument as WarrantCancellationCreateArgument;
   const data = contract.cancellation_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

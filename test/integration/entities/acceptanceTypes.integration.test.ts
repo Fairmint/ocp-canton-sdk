@@ -1,21 +1,4 @@
-/**
- * Integration tests for acceptance type operations via batch API.
- *
- * Tests creating acceptance transactions for different security types:
- * - Stock Acceptance
- * - Warrant Acceptance
- * - Convertible Acceptance
- * - Equity Compensation Acceptance
- *
- * These tests verify that acceptance transactions can be created via the batch API
- * and that the data is correctly converted between OCF and DAML formats.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates, edits, and deletes acceptance transactions through the batch API. */
 
 import type {
   OcfConvertibleAcceptance,
@@ -35,9 +18,6 @@ import {
   setupWarrantSecurity,
 } from '../utils';
 
-/**
- * Create test stock acceptance data with optional overrides.
- */
 function createTestStockAcceptanceData(
   overrides: Omit<Partial<OcfStockAcceptance>, 'object_type'> = {}
 ): OcfStockAcceptance {
@@ -51,9 +31,6 @@ function createTestStockAcceptanceData(
   };
 }
 
-/**
- * Create test warrant acceptance data with optional overrides.
- */
 function createTestWarrantAcceptanceData(
   overrides: Omit<Partial<OcfWarrantAcceptance>, 'object_type'> = {}
 ): OcfWarrantAcceptance {
@@ -67,9 +44,6 @@ function createTestWarrantAcceptanceData(
   };
 }
 
-/**
- * Create test convertible acceptance data with optional overrides.
- */
 function createTestConvertibleAcceptanceData(
   overrides: Omit<Partial<OcfConvertibleAcceptance>, 'object_type'> = {}
 ): OcfConvertibleAcceptance {
@@ -83,9 +57,6 @@ function createTestConvertibleAcceptanceData(
   };
 }
 
-/**
- * Create test equity compensation acceptance data with optional overrides.
- */
 function createTestEquityCompensationAcceptanceData(
   overrides: Omit<Partial<OcfEquityCompensationAcceptance>, 'object_type'> = {}
 ): OcfEquityCompensationAcceptance {
@@ -100,29 +71,21 @@ function createTestEquityCompensationAcceptanceData(
 }
 
 createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
-  /**
-   * Test: Create stock acceptance via batch API.
-   *
-   * Verifies that a stock acceptance transaction can be created atomically.
-   */
   test('creates stock acceptance via batch API', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -151,9 +114,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create warrant acceptance via batch API.
-   */
   test('creates warrant acceptance via batch API', async () => {
     const ctx = getContext();
 
@@ -163,14 +123,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite warrant security (V30 DAML contracts validate security_id exists)
     const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: warrantSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -199,9 +157,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create convertible acceptance via batch API.
-   */
   test('creates convertible acceptance via batch API', async () => {
     const ctx = getContext();
 
@@ -211,14 +166,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite convertible security (V30 DAML contracts validate security_id exists)
     const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({
       contractId: convertibleSecurity.capTableContractId,
     });
@@ -249,9 +202,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create equity compensation acceptance via batch API.
-   */
   test('creates equity compensation acceptance via batch API', async () => {
     const ctx = getContext();
 
@@ -261,14 +211,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite equity compensation security (V30 DAML contracts validate security_id exists)
     const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: eqCompSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -297,11 +245,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Create multiple acceptance types in a single batch.
-   *
-   * Verifies that different acceptance types can be created atomically in one batch transaction.
-   */
   test('creates multiple acceptance types in single batch', async () => {
     const ctx = getContext();
 
@@ -311,17 +254,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite securities for each acceptance type (V30 DAML contracts validate security_id exists)
-    // We need to chain these to properly update the cap table contract after each
-
-    // 1. Create stock security
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table details after stock security
     let events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     let currentCapTableDetails = events.created?.createdEvent
       ? {
@@ -332,7 +270,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
         }
       : undefined;
 
-    // 2. Create warrant security
     const warrantSecurity = await setupWarrantSecurity(ctx.ocp, {
       issuerContractId: stockSecurity.capTableContractId,
       issuerParty: ctx.issuerParty,
@@ -349,7 +286,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
         }
       : undefined;
 
-    // 3. Create convertible security
     const convertibleSecurity = await setupConvertibleSecurity(ctx.ocp, {
       issuerContractId: warrantSecurity.capTableContractId,
       issuerParty: ctx.issuerParty,
@@ -366,7 +302,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
         }
       : undefined;
 
-    // 4. Create equity compensation security
     const eqCompSecurity = await setupEquityCompensationSecurity(ctx.ocp, {
       issuerContractId: convertibleSecurity.capTableContractId,
       issuerParty: ctx.issuerParty,
@@ -417,11 +352,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Acceptance without comments.
-   *
-   * Verifies that acceptance transactions work without optional comments.
-   */
   test('creates acceptance without optional comments', async () => {
     const ctx = getContext();
 
@@ -431,14 +361,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details
     const events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const updatedCapTableDetails = events.created?.createdEvent
       ? {
@@ -449,7 +377,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
         }
       : undefined;
 
-    // Create acceptance data without comments
     const stockAcceptanceData: OcfStockAcceptance = {
       id: generateTestId('no-comments-accept'),
       date: generateDateString(0),
@@ -469,29 +396,21 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(result.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Edit stock acceptance via batch API.
-   *
-   * Verifies that an existing stock acceptance can be edited via the batch API.
-   */
   test('edits stock acceptance via batch API', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details after security setup
     let events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const currentCapTableDetails = events.created?.createdEvent
       ? {
@@ -509,7 +428,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       comments: ['Original comment'],
     });
 
-    // Create the acceptance first
     const createBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: stockSecurity.capTableContractId,
       capTableContractDetails: currentCapTableDetails,
@@ -519,7 +437,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const createResult = await createBatch.create('stockAcceptance', stockAcceptanceData).execute();
     expect(createResult.createdCids).toHaveLength(1);
 
-    // Get updated CapTable contract details for the edit operation
     const newCapTableContractId = createResult.updatedCapTableCid;
     events = await ctx.ocp.ledger.getEventsByContractId({
       contractId: newCapTableContractId,
@@ -534,7 +451,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
     };
 
-    // Edit the acceptance with updated comments
     const updatedAcceptanceData: OcfStockAcceptance = {
       ...stockAcceptanceData,
       comments: ['Updated comment after edit'],
@@ -552,29 +468,21 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(editResult.updatedCapTableCid).toBeTruthy();
   });
 
-  /**
-   * Test: Delete stock acceptance via batch API.
-   *
-   * Verifies that an existing stock acceptance can be deleted via the batch API.
-   */
   test('deletes stock acceptance via batch API', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Create prerequisite stock security (V30 DAML contracts validate security_id exists)
     const stockSecurity = await setupStockSecurity(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
       capTableContractDetails: issuerSetup.capTableContractDetails,
     });
 
-    // Get updated cap table contract details after security setup
     let events = await ctx.ocp.ledger.getEventsByContractId({ contractId: stockSecurity.capTableContractId });
     const currentCapTableDetails = events.created?.createdEvent
       ? {
@@ -591,7 +499,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       security_id: stockSecurity.securityId,
     });
 
-    // Create the acceptance first
     const createBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: stockSecurity.capTableContractId,
       capTableContractDetails: currentCapTableDetails,
@@ -601,7 +508,6 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const createResult = await createBatch.create('stockAcceptance', stockAcceptanceData).execute();
     expect(createResult.createdCids).toHaveLength(1);
 
-    // Get updated CapTable contract details for the delete operation
     const newCapTableContractId = createResult.updatedCapTableCid;
     events = await ctx.ocp.ledger.getEventsByContractId({
       contractId: newCapTableContractId,
@@ -616,14 +522,12 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
     };
 
-    // Delete the acceptance
     const deleteBatch = ctx.ocp.OpenCapTable.capTable.update({
       capTableContractId: newCapTableContractId,
       capTableContractDetails: newCapTableContractDetails,
       actAs: [ctx.issuerParty],
     });
 
-    // Delete operation should not throw
     await deleteBatch.delete('stockAcceptance', acceptanceId).execute();
   });
 });

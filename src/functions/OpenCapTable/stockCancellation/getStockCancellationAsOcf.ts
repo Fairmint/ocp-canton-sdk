@@ -21,7 +21,6 @@ export interface GetStockCancellationAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockCancellation contract createArgument */
 type StockCancellationCreateArgument = Fairmint.OpenCapTable.OCF.StockCancellation.StockCancellation;
 
 export async function getStockCancellationAsOcf(
@@ -34,7 +33,7 @@ export async function getStockCancellationAsOcf(
   const contract = createArgument as StockCancellationCreateArgument;
   const data = contract.cancellation_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

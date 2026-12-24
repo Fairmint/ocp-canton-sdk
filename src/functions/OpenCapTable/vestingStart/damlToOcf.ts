@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for VestingStart entities.
- */
-
 import type { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfVestingStart } from '../../../types';
 import {
@@ -13,18 +9,8 @@ import {
 } from '../../../utils/generatedDamlValidation';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 
-/**
- * DAML VestingStart data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export type DamlVestingStartData = Fairmint.OpenCapTable.OCF.VestingStart.VestingStartOcfData;
 
-/**
- * Convert DAML VestingStart data to native OCF format.
- *
- * @param d - The DAML vesting start data object
- * @returns The native OCF VestingStart object
- */
 export function damlVestingStartToNative(d: DamlVestingStartData, source = 'vestingStart'): OcfVestingStart {
   assertSafeGeneratedDamlJson(d, source);
   const data = requireGeneratedRecord(d, source);

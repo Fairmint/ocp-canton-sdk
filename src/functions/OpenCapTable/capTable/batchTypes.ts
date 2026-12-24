@@ -1,10 +1,3 @@
-/**
- * Type definitions for the batch cap table update API.
- *
- * These types provide a type-safe interface for the UpdateCapTable choice, which supports atomic batch creates, edits,
- * and deletes of OCF entities.
- */
-
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfObjectType } from '../../../types/native';
 import type {
@@ -42,7 +35,6 @@ export {
   type OcfReadableObjectType,
 } from './entityTypes';
 
-// Re-export DAML types for convenience
 export type OcfCreateData = Fairmint.OpenCapTable.CapTable.OcfCreateData;
 export type OcfEditData = Fairmint.OpenCapTable.CapTable.OcfEditData;
 export type OcfDeleteData = Fairmint.OpenCapTable.CapTable.OcfDeleteData;
@@ -84,15 +76,14 @@ function editOnlyEntityOperations<const Name extends EditableBatchName>(name: Na
 export interface OcfEntityRegistryEntry {
   /** Canonical OCF object_type accepted by schema validation. */
   objectType: OcfObjectType;
-  /** Generated DAML template identity required when reading this entity from the ledger. */
+  /** Template identity required when reading this entity from the ledger. */
   templateId: string;
-  /** Field containing entity data in DAML contract create arguments. */
+  /** Create-argument field containing the entity data. */
   dataField: string;
   /** CapTable map field that stores object-id to contract-id entries. */
   capTableField?: string;
   /** CapTable map field that stores security-id uniqueness entries. */
   securityIdField?: string;
-  /** Exact generated DAML union tags supported by this entity. */
   operations: OcfEntityOperationTags;
 }
 
@@ -116,8 +107,7 @@ type OcfEntityRegistry = {
 /**
  * Single source of truth for entity-level metadata.
  *
- * Schema-supported PlanSecurity objects normalize to the canonical EquityCompensation family
- * before reaching typed batch operations.
+ * PlanSecurity objects have no entry: they normalize to the EquityCompensation family before reaching batch operations.
  */
 export const ENTITY_REGISTRY = {
   convertibleAcceptance: {
@@ -522,17 +512,14 @@ function mapRegistryValues<TValue>(
   ) as Record<OcfEntityType, TValue>;
 }
 
-/** Mapping from entity type to its exact canonical OCF object_type. */
 export const ENTITY_OBJECT_TYPE_MAP = mapRegistryValues((entry) => entry.objectType) as {
   readonly [EntityType in OcfEntityType]: OcfEntityDataMap[EntityType]['object_type'];
 };
 
-/** Mapping from entity type to the generated DAML template required at the ledger read boundary. */
 export const ENTITY_TEMPLATE_ID_MAP = mapRegistryValues((entry) => entry.templateId) as {
   readonly [EntityType in OcfEntityType]: (typeof ENTITY_REGISTRY)[EntityType]['templateId'];
 };
 
-/** Mapping from entity type to DAML create-argument data field. */
 export const ENTITY_DATA_FIELD_MAP = mapRegistryValues((entry) => entry.dataField);
 
 /** Mapping from CapTable contract field names to OCF entity types. */
@@ -555,11 +542,6 @@ export const SECURITY_ID_FIELD_TO_ENTITY_TYPE = Object.fromEntries(
     .map(([entityType, metadata]) => [metadata.securityIdField, entityType])
 );
 
-/**
- * Mapping from entity type to DAML tag names.
- *
- * Every tag is constrained to the generated DAML union for the registry key.
- */
 export const ENTITY_TAG_MAP = mapRegistryValues((entry) => entry.operations) as {
   readonly [EntityType in OcfEntityType]: (typeof ENTITY_REGISTRY)[EntityType]['operations'];
 };

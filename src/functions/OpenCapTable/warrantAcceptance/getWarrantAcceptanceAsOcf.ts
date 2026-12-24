@@ -5,9 +5,6 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Warrant Acceptance event with object_type discriminator.
- */
 export interface OcfWarrantAcceptanceEvent extends OcfWarrantAcceptance {
   object_type: 'TX_WARRANT_ACCEPTANCE';
 }
@@ -19,9 +16,6 @@ export interface GetWarrantAcceptanceAsOcfResult {
   contractId: string;
 }
 
-/**
- * DAML WarrantAcceptance contract createArgument structure.
- */
 interface WarrantAcceptanceCreateArgument {
   acceptance_data: {
     id: string;
@@ -36,13 +30,6 @@ function hasWarrantAcceptanceData(arg: unknown): arg is WarrantAcceptanceCreateA
   return typeof record.acceptance_data === 'object' && record.acceptance_data !== null;
 }
 
-/**
- * Retrieve a Warrant Acceptance contract and convert to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contractId
- * @returns The OCF-formatted warrant acceptance event
- */
 export async function getWarrantAcceptanceAsOcf(
   client: LedgerJsonApiClient,
   params: GetWarrantAcceptanceAsOcfParams

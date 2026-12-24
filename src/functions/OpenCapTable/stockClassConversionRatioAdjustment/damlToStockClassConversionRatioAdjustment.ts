@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converter for StockClassConversionRatioAdjustment.
- */
-
 import { OcpErrorCodes, OcpParseError, type OcpErrorCode } from '../../../errors';
 import type { OcfStockClassConversionRatioAdjustment } from '../../../types/native';
 import { assertSafeGeneratedDamlJson } from '../../../utils/generatedDamlValidation';
@@ -28,7 +24,6 @@ export function damlRatioRoundingTypeToNative(
   }
 }
 
-/** DAML StockClassConversionRatioAdjustmentOcfData structure */
 export interface DamlStockClassConversionRatioAdjustmentData {
   id: string;
   date: string;
@@ -163,11 +158,6 @@ function readCurrency(value: string, source: string): string {
   return value;
 }
 
-/**
- * Convert DAML StockClassConversionRatioAdjustment data to native OCF format.
- *
- * Extracts the ratio from the nested OcfRatioConversionMechanism structure.
- */
 export function damlStockClassConversionRatioAdjustmentToNative(
   d: DamlStockClassConversionRatioAdjustmentData
 ): OcfStockClassConversionRatioAdjustment {

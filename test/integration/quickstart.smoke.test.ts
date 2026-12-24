@@ -1,10 +1,3 @@
-/**
- * Smoke tests for LocalNet/quickstart integration.
- *
- * These tests verify basic connectivity and SDK functionality against a running Canton LocalNet (cn-quickstart)
- * environment. Run with: npm run test:integration
- */
-
 import { buildIntegrationTestClientConfig } from '@fairmint/canton-dev-tools/testing';
 import { OcpClient } from '../../src/OcpClient';
 import { createLedgerAndValidatorClients } from '../utils/cantonNodeSdkCompat';

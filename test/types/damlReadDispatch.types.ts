@@ -20,9 +20,9 @@ const decodedStakeholder: Fairmint.OpenCapTable.OCF.Stakeholder.StakeholderOcfDa
 );
 const stakeholderTemplateId: string = ENTITY_TEMPLATE_ID_MAP.stakeholder;
 
-void stakeholder;
-void decodedStakeholder;
-void stakeholderTemplateId;
+stakeholder;
+decodedStakeholder;
+stakeholderTemplateId;
 
 // @ts-expect-error the entity kind and generated DAML payload must remain correlated
 convertToOcf('stakeholder', stockClassDamlData);

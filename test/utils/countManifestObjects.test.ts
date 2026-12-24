@@ -15,8 +15,6 @@ describe('countManifestObjects', () => {
   };
 
   test('counts all objects in a full manifest', () => {
-    // 1 issuer + 2 stakeholders + 1 stockClass + 0 stockPlans + 1 vestingTerms
-    // + 3 transactions + 1 valuation + 2 documents + 1 financing + 0 stockLegendTemplates = 12
     expect(countManifestObjects(fullManifest)).toBe(12);
   });
 
@@ -29,10 +27,8 @@ describe('countManifestObjects', () => {
       stockPlans: fullManifest.stockPlans,
       vestingTerms: fullManifest.vestingTerms,
       transactions: fullManifest.transactions,
-      // valuations, documents, stockLegendTemplates intentionally omitted
     };
 
-    // 1 + 2 + 1 + 0 + 1 + 3 = 8 (omitted fields treated as empty)
     expect(countManifestObjects(partial)).toBe(8);
   });
 

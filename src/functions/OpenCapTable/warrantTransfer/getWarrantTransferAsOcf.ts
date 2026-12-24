@@ -5,13 +5,9 @@ import type { OcfWarrantTransfer } from '../../../types/native';
 import { damlTimeToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Warrant Transfer Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/WarrantTransfer.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/transfer/WarrantTransfer.schema.json */
 export interface OcfWarrantTransferEvent extends Omit<OcfWarrantTransfer, 'quantity'> {
   object_type: 'TX_WARRANT_TRANSFER';
-  /** Quantity as string for OCF JSON serialization */
   quantity: string;
 }
 
@@ -22,7 +18,6 @@ export interface GetWarrantTransferAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML WarrantTransfer contract createArgument */
 type WarrantTransferCreateArgument = Fairmint.OpenCapTable.OCF.WarrantTransfer.WarrantTransfer;
 
 export async function getWarrantTransferAsOcf(
@@ -35,7 +30,7 @@ export async function getWarrantTransferAsOcf(
   const contract = createArgument as WarrantTransferCreateArgument;
   const data = contract.transfer_data;
 
-  // Convert quantity to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const quantity = data.quantity as string | number;
   const quantityStr = typeof quantity === 'number' ? quantity.toString() : quantity;
 

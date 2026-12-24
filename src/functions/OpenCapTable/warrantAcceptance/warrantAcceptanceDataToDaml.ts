@@ -2,9 +2,6 @@ import { OcpValidationError } from '../../../errors';
 import type { OcfWarrantAcceptance } from '../../../types';
 import { cleanComments, damlTimeToDateString, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlWarrantAcceptanceData {
   id: string;
   date: string;
@@ -12,12 +9,6 @@ export interface DamlWarrantAcceptanceData {
   comments: string[];
 }
 
-/**
- * Convert OCF Warrant Acceptance data to DAML format.
- *
- * @param d - The native OCF warrant acceptance data
- * @returns The DAML-formatted warrant acceptance data
- */
 export function warrantAcceptanceDataToDaml(d: OcfWarrantAcceptance): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('warrantAcceptance.id', 'Required field is missing or empty', {
@@ -33,12 +24,6 @@ export function warrantAcceptanceDataToDaml(d: OcfWarrantAcceptance): Record<str
   };
 }
 
-/**
- * Convert DAML Warrant Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted warrant acceptance data
- * @returns The native OCF warrant acceptance object
- */
 export function damlWarrantAcceptanceToNative(damlData: DamlWarrantAcceptanceData): OcfWarrantAcceptance {
   return {
     object_type: 'TX_WARRANT_ACCEPTANCE',

@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StakeholderRelationshipChangeEvent.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { OcfStakeholderRelationshipChangeEvent } from '../../../types/native';
 import { stakeholderRelationshipTypeToDaml } from '../../../utils/enumConversions';
@@ -9,12 +5,6 @@ import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
 import { parseOcfEntityInput } from '../../../utils/ocfZodSchemas';
 import { cleanComments, dateStringToDAMLTime } from '../../../utils/typeConversions';
 
-/**
- * Convert native OCF StakeholderRelationshipChangeEvent data to DAML format.
- *
- * @param data - The native OCF stakeholder relationship change event data
- * @returns The DAML-formatted data object
- */
 export function stakeholderRelationshipChangeEventDataToDaml(
   data: OcfStakeholderRelationshipChangeEvent
 ): Record<string, unknown> {

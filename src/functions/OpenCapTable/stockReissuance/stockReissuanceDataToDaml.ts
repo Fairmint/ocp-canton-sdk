@@ -1,14 +1,7 @@
-/**
- * OCF to DAML converter for StockReissuance.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfStockReissuance } from '../../../types/native';
 import { cleanComments, dateStringToDAMLTime, optionalString } from '../../../utils/typeConversions';
 
-/**
- * Convert native OCF StockReissuance data to DAML format.
- */
 export function stockReissuanceDataToDaml(d: OcfStockReissuance): Record<string, unknown> {
   if (!d.id) {
     throw new OcpValidationError('stockReissuance.id', 'Required field is missing or empty', {

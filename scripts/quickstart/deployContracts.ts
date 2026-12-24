@@ -1,6 +1,4 @@
-/**
- * Deploy DAML contracts to LocalNet (manual / debugging). Integration tests deploy via the harness.
- */
+/** Deploys the DAML contracts to LocalNet by hand. Integration tests deploy through their harness instead. */
 
 import * as fs from 'fs';
 

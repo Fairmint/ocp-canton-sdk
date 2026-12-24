@@ -1,18 +1,3 @@
-/**
- * Integration tests for Issuer operations.
- *
- * Tests the full lifecycle of Issuer entities:
- *
- * - Create issuer and read back as valid OCF
- * - Data round-trip verification
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
-
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
 import { createTestIssuerData, generateTestId, setupTestIssuer } from '../utils';
@@ -31,16 +16,13 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
       },
     });
 
-    // Read back the issuer as OCF using the actual Issuer contract ID
     const ocfResult = await ctx.ocp.OpenCapTable.issuer.get({
       contractId: testSetup.issuerOcfContractId,
     });
 
-    // Validate OCF structure
     expect(ocfResult.data.object_type).toBe('ISSUER');
     expect(ocfResult.data.legal_name).toBe('Integration Test Corp');
 
-    // Validate against official OCF schema
     await validateOcfObject(ocfResult.data);
   });
 
@@ -69,7 +51,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
       contractId: testSetup.issuerOcfContractId,
     });
 
-    // Verify data round-trip
     expect(ocfResult.data.id).toBe(originalData.id);
     expect(ocfResult.data.legal_name).toBe(originalData.legal_name);
     expect(ocfResult.data.formation_date).toBe(originalData.formation_date);
@@ -81,7 +62,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
   test('edits issuer via batch UpdateCapTable', async () => {
     const ctx = getContext();
 
-    // Create issuer with initial data
     const originalData = createTestIssuerData({
       id: generateTestId('issuer-batch-edit'),
       legal_name: 'Original Corp Name',
@@ -96,7 +76,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
       issuerData: originalData,
     });
 
-    // Edit the issuer using batch API
     const updatedIssuerData = {
       ...originalData,
       legal_name: 'Updated Corp Name',
@@ -111,7 +90,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
 
     const result = await batch.edit('issuer', updatedIssuerData).execute();
 
-    // Verify the edit was successful
     expect(result.updatedCapTableCid).toBeTruthy();
     expect(result.editedCids).toHaveLength(1);
   });
