@@ -470,7 +470,7 @@ export interface RegisterTransactionResult {
  * its controller signs, so none is disclosed.
  */
 export interface CapTableCommand extends CommandWithDisclosedContracts {
-  /** The choice's controller: the transfer agent, or `system_operator` for `CapTable_Purge` and `CapTable_Close` */
+  /** The choice's controller: the transfer agent, or `system_operator` for a purge, close or removal */
   readonly actAs: string[];
 }
 

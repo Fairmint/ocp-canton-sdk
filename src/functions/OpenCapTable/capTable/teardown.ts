@@ -1,7 +1,7 @@
 /**
  * Teardown of a book being rebuilt: the transfer agent's `CapTable_BeginTeardown` ends every write, then
  * `system_operator` archives the book's contracts with `CapTable_Purge`, at most 500 at a time, and leaves the anchor
- * as a tombstone with `CapTable_Close`.
+ * as a tombstone with `CapTable_Close`. A closed book can still be purged. `CapTable_Remove` archives its anchor last.
  */
 
 import { OCP_TEMPLATES, type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
@@ -22,6 +22,7 @@ import { decodeContractIdResult } from './results';
 const BEGIN_TEARDOWN_CHOICE = 'CapTable_BeginTeardown';
 const PURGE_CHOICE = 'CapTable_Purge';
 const CLOSE_CHOICE = 'CapTable_Close';
+const REMOVE_CHOICE = 'CapTable_Remove';
 
 /** Parameters of `CapTable_BeginTeardown`. */
 export interface BeginTeardownParams extends CapTableAnchorRef {
@@ -39,6 +40,12 @@ export interface PurgeParams extends CapTableAnchorRef {
 
 /** Parameters of `CapTable_Close`. */
 export interface CloseParams extends CapTableAnchorRef {
+  /** `system_operator`: the choice's controller */
+  systemOperator: string;
+}
+
+/** Parameters of `CapTable_Remove`. */
+export interface RemoveParams extends CapTableAnchorRef {
   /** `system_operator`: the choice's controller */
   systemOperator: string;
 }
@@ -85,8 +92,8 @@ export function readBeginTeardownResult(
 }
 
 /**
- * Build `CapTable_Purge`, submitted as `system_operator` on the tearing-down anchor. Refused locally as the ledger
- * refuses it: no target or more than 500, and a contract named twice, which the second archive would fail on.
+ * Build `CapTable_Purge`, submitted as `system_operator` on the tearing-down or closed anchor. Refused locally as the
+ * ledger refuses it: no target or more than 500, and a contract named twice, which the second archive would fail on.
  *
  * @throws OcpValidationError for an argument the ledger would refuse
  */
@@ -126,4 +133,13 @@ export function readCloseResult(
   options: { capTableContractId?: string } = {}
 ): string {
   return readAnchor(response, CLOSE_CHOICE, options);
+}
+
+/**
+ * Build `CapTable_Remove`, submitted as `system_operator` on the closed anchor, which it archives. Nothing can purge the
+ * book afterwards and the ledger cannot tell whether a contract is left, so read the book's active contracts first.
+ */
+export function buildRemoveCommand(params: RemoveParams): CapTableCommand {
+  const choiceArgument: Fairmint.OpenCapTable.CapTable.CapTable_Remove = {};
+  return anchorCommand(params, REMOVE_CHOICE, choiceArgument, requireText(params.systemOperator, 'systemOperator'));
 }
