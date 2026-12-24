@@ -384,7 +384,7 @@ describe('part of a book', () => {
     const cases: Array<[OcfJson[], string]> = [
       [[...lot, ...sale()], 'overdraw'],
       [[option('o'), optionCancellation('x', 'o', '1000')], 'overdraw'],
-      [[...lot, stockCancellation('x', 's', '10')], 'partial_without_balance?'],
+      [[...lot, stockCancellation('x', 's', '10')], 'stock_partial_without_balance'],
       [
         [...lot, stockCancellation('x', 's', '10', { balance_security_id: 'b' }), stock('b', { date: D })],
         'balance_quantity',
@@ -1009,7 +1009,7 @@ describe('a certificate that was reissued ahead of its split', () => {
     expect(sold('2021-01-08', '600')).toEqual(['quantity_mismatch_uncertain?']);
     // After the first split only the second is still to come.
     expect(sold('2021-01-20', '600')).toEqual(['quantity_mismatch_uncertain?']);
-    expect(sold('2021-02-02', '500')).toEqual(['quantity_mismatch_uncertain?', 'partial_without_balance?']);
+    expect(sold('2021-02-02', '500')).toEqual(['stock_partial_without_balance', 'quantity_mismatch_uncertain?']);
   });
 
   it('may be reissued again ahead of an earlier split, and sold between the two', () => {
@@ -1025,8 +1025,8 @@ describe('a certificate that was reissued ahead of its split', () => {
         cancelled('p', cancelledQuantity),
       ]);
     expect(sold('2021-01-09', '600')).toEqual(['quantity_mismatch_uncertain?']);
-    expect(sold('2021-01-11', '600')).not.toContain('partial_without_balance?');
-    expect(sold('2021-01-11', '500')).toContain('partial_without_balance?');
+    expect(sold('2021-01-11', '600')).not.toContain('stock_partial_without_balance');
+    expect(sold('2021-01-11', '500')).toContain('stock_partial_without_balance');
   });
 
   it('may come from one that was issued on the day of an earlier split, in the units before that', () => {

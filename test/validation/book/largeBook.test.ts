@@ -277,7 +277,7 @@ describe('one list for thousands of events', () => {
           stock(`t${index}`, { stock_class_id: 'b', quantity: `${2 * count - index - 1}`, date: day(index) }),
         ]),
       ],
-      ['class_over_authorized?', 'partial_without_balance?', 'unlinked_successor?'],
+      ['class_over_authorized?', 'stock_partial_without_balance', 'unlinked_successor?'],
     ],
   ])(
     'is read once: %s',

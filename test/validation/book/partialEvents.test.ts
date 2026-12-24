@@ -26,6 +26,8 @@ const NEXT = '2021-06-01';
 const LATER = '2022-01-01';
 const LAST = '2023-01-01';
 const PARTIAL = 'partial_without_balance?';
+/** The same for a lot of stock, which the register ends with its event. */
+const STOCK_PARTIAL = 'stock_partial_without_balance';
 
 const of300 = { quantity: '300' };
 const cancelWarrant = (id: string, from: string, quantity: string, fields: OcfJson = {}): OcfJson =>
@@ -101,8 +103,9 @@ describe('an event that takes part of a security and names no balance', () => {
     // As before, more than a warrant holds may come from its terms.
     const tooMany = name.startsWith('warrant') ? 'quantity_mismatch_uncertain?' : 'overdraw';
     const first = take('x', '100', D);
-    expect(left(first)).toContain(PARTIAL);
-    expect(left(first).filter((rule) => !rule.endsWith('?'))).toEqual(
+    const partial = issued.some(({ object_type: type }) => type === 'TX_STOCK_ISSUANCE') ? STOCK_PARTIAL : PARTIAL;
+    expect(left(first)).toContain(partial);
+    expect(left(first).filter((rule) => rule !== partial && !rule.endsWith('?'))).toEqual(
       left(take('x', '300', D)).filter((rule) => !rule.endsWith('?'))
     );
 
@@ -117,7 +120,7 @@ describe('an event that takes part of a security and names no balance', () => {
     expect(errors(first, take('y', '200', NEXT), take('z', '1', LATER))).toEqual(['two_terminal_events']);
   });
 
-  it('says how much stays where', () => {
+  it('says how much is left', () => {
     const { violations, ok } = validateOcfBook([
       ...definitions(),
       stock('s', of300),
@@ -126,16 +129,16 @@ describe('an event that takes part of a security and names no balance', () => {
     ]);
     expect(ok).toBe(false);
     expect(violations).toMatchObject([
-      { rule: 'overdraw', recordIds: ['y'], details: { expected: '200', actual: '250' } },
       {
-        rule: 'partial_without_balance',
-        severity: 'warning',
+        rule: 'stock_partial_without_balance',
+        severity: 'error',
         recordIds: ['x'],
         details: { expected: '300', actual: '100', remainder: '200' },
-        message: expect.stringContaining('the other 200 stay in s') as unknown,
+        message: expect.stringContaining('no balance security for the other 200') as unknown,
       },
+      { rule: 'overdraw', recordIds: ['y'], details: { expected: '200', actual: '250' } },
     ]);
-    expect(violations[0]?.causedBy).toBeUndefined();
+    expect(violations[1]?.causedBy?.rule).toBe(STOCK_PARTIAL);
   });
 
   it('may be on the same day as others, in any order', () => {
@@ -145,20 +148,20 @@ describe('an event that takes part of a security and names no balance', () => {
       stock('b', { date: D, quantity: '30' }),
     ];
     for (const day of [events, [...events].reverse()]) {
-      expect(findings([stock('s', of300), ...day])).toEqual([PARTIAL, PARTIAL]);
-      expect(findings([stock('s', of300), ...named, ...day])).toEqual([PARTIAL, PARTIAL]);
-      expect(findings([stock('s', { quantity: '249' }), ...day])).toEqual(['overdraw', PARTIAL]);
+      expect(findings([stock('s', of300), ...day])).toEqual([STOCK_PARTIAL, STOCK_PARTIAL]);
+      expect(findings([stock('s', of300), ...named, ...day])).toEqual([STOCK_PARTIAL, STOCK_PARTIAL]);
+      expect(findings([stock('s', { quantity: '249' }), ...day])).toEqual([STOCK_PARTIAL, 'overdraw']);
     }
     // What takes the rest without saying how much comes last.
     const reissued = [
       tx('TX_STOCK_REISSUANCE', 'a', { security_id: 's', resulting_security_ids: ['r'] }),
       stock('r', { date: D, quantity: '50' }),
     ];
-    expect(findings([stock('s', of300), ...reissued, ...events])).toEqual([PARTIAL, PARTIAL]);
+    expect(findings([stock('s', of300), ...reissued, ...events])).toEqual([STOCK_PARTIAL, STOCK_PARTIAL]);
     expect(findings([stock('s', { quantity: '301' }), ...reissued, ...events])).toEqual([
+      STOCK_PARTIAL,
+      STOCK_PARTIAL,
       'reissuance_sum',
-      PARTIAL,
-      PARTIAL,
     ]);
   });
 
@@ -326,14 +329,14 @@ describe('what stays in a security', () => {
       lot('b1', { quantity: '200', date: D }),
       ...more,
     ];
-    expect(findings(history('300'))).toEqual([PARTIAL, 'unlinked_successor?']);
+    expect(findings(history('300'))).toEqual([STOCK_PARTIAL, 'unlinked_successor?']);
     const other = (quantity: string) => lot('t', { quantity, date: LATER, stakeholder_id: 'bob' });
     expect(over(history('300', [other('100')]))).toEqual([]);
     expect(over(history('300', [other('101')]))).toEqual(['class_over_authorized?']);
     // Either of the two may be the one that is used.
     for (const id of ['s', 'b1']) {
       const used = stockCancellation('y', id, '200', { date: NEXT });
-      expect(findings(history('300', [used]))).toEqual([PARTIAL, 'unlinked_successor?']);
+      expect(findings(history('300', [used]))).toEqual([STOCK_PARTIAL, 'unlinked_successor?']);
       expect(over(history('300', [used, other('101')]))).toEqual(id === 's' ? ['class_over_authorized?'] : []);
     }
   });

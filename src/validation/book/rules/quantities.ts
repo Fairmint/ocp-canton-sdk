@@ -73,6 +73,7 @@ function checkSign(record: BookRecord, report: Reporter): void {
 type SumRule =
   | 'overdraw'
   | 'partial_without_balance'
+  | 'stock_partial_without_balance'
   | 'balance_quantity'
   | 'transfer_results'
   | 'consolidation_sum'
@@ -215,7 +216,7 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
     // Interest only adds to the principal, so taking less than the principal is a partial event even with interest.
     const certain = family === 'convertible' && action !== 'conversion' && book.issuances.get(securityId)?.length === 1;
     const cause = reportMismatch(
-      'partial_without_balance',
+      family === 'stock' ? 'stock_partial_without_balance' : 'partial_without_balance',
       {
         event,
         securityIds: [securityId],
@@ -223,7 +224,11 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
         actual: quantity,
         message:
           `${record.subject} takes ${formatUnits(quantity)} of the ${formatUnits(available)} in ${securityId} ` +
-          `and names no balance security, so the other ${formatUnits(remainder)} stay in ${securityId}`,
+          `and names no balance security${
+            family === 'stock'
+              ? ` for the other ${formatUnits(remainder)}`
+              : `, so the other ${formatUnits(remainder)} stay in ${securityId}`
+          }`,
         uncertainty: certain ? undefined : uncertainty,
         details: {
           remainder: formatUnits(remainder),
