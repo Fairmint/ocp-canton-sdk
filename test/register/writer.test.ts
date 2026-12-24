@@ -8,7 +8,7 @@ import { baseBook, financing, stakeholder } from './bookFixtures';
 import { deferred, FakeLedger, settle, type LedgerEffects } from './fakeLedger';
 import { anchorEvent, CONTEXT, damlData, recordEvent } from './registerLedgerFixtures';
 
-const NEW_HOLDER: UpdateOperation = { kind: 'record', type: 'stakeholder', data: stakeholder('SH-C') };
+const NEW_HOLDER: UpdateOperation = { kind: 'create', type: 'stakeholder', data: stakeholder('SH-C') };
 
 function anchoredBook(): RegisterIndex {
   const index = baseBook().index();
@@ -77,7 +77,7 @@ describe('RegisterWriter', () => {
       effects: { exercised: [anchorExercise('CapTable_Update', EMPTY_BOOK_RESULT).ExercisedEvent as never] },
     });
     const writer = writerOf(ledger);
-    const wrong: UpdateOperation = { kind: 'record', type: 'financing', data: financing('FIN', ['NONE']) };
+    const wrong: UpdateOperation = { kind: 'create', type: 'financing', data: financing('FIN', ['NONE']) };
 
     await expect(writer.update([wrong])).rejects.toThrow(OcpBookUpdateError);
     expect(ledger.submitted).toEqual([]);
@@ -110,7 +110,7 @@ describe('RegisterWriter', () => {
     const locks = new InProcessLockProvider();
     const first = writerOf(ledger, { locks }).update([NEW_HOLDER]);
     const second = writerOf(ledger, { locks }).update([
-      { kind: 'record', type: 'stakeholder', data: stakeholder('SH-D') },
+      { kind: 'create', type: 'stakeholder', data: stakeholder('SH-D') },
     ]);
     await settle();
     expect(ledger.submitted).toHaveLength(1);
@@ -201,7 +201,7 @@ describe('the outcome of a submission', () => {
     ledger.commit(updateEffects('SH-C'), commandId);
     await expect(writer.reconcile()).resolves.toMatchObject({ outcome: 'committed', evidence: 'completion' });
     expect(writer.unresolved()).toBeNull();
-    await writer.update([{ kind: 'record', type: 'stakeholder', data: stakeholder('SH-D') }]);
+    await writer.update([{ kind: 'create', type: 'stakeholder', data: stakeholder('SH-D') }]);
     expect(writer.index.record('stakeholder', 'SH-C')).not.toBeNull();
   });
 

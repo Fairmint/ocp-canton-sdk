@@ -1,7 +1,7 @@
 /**
  * A small OpenCapTable-v36 book built straight into a key index, for the inputs-resolution and command tests: OCF
- * records as the reader admits them (their writer-chosen IDs claimed in the shards), stock states, class epochs and the
- * 256 initial shards.
+ * records as the reader admits them (their writer-chosen IDs claimed in the shards), stock lots, other securities, class
+ * splits and the 256 initial shards.
  */
 
 import { ENTITY_REGISTRY } from '../../src/functions/OpenCapTable/capTable/batchTypes';
@@ -35,15 +35,15 @@ import type {
 } from '../../src/types/native';
 import type {
   IdNamespace,
+  NonStockSecurityState,
   RecordedSplit,
   RegisterContext,
   RegisterRecord,
-  SplitWindow,
-  StockSecurityState,
+  StockLotState,
 } from '../../src/types/register';
-import { CONTEXT, stockState } from './registerFixtures';
+import { CONTEXT, nonStockSecurity, stockLot } from './registerFixtures';
 
-export { CONTEXT, stockState };
+export { CONTEXT, nonStockSecurity, stockLot };
 
 export function stakeholder(id: string): OcfStakeholder {
   return { object_type: 'STAKEHOLDER', id, name: { legal_name: `Holder ${id}` }, stakeholder_type: 'INDIVIDUAL' };
@@ -234,39 +234,38 @@ export class TestBook {
     return this;
   }
 
-  state(state: StockSecurityState, contractId = `state-${state.security_id}`): this {
+  lot(lot: StockLotState, contractId = `lot-${lot.security_id}`): this {
     this.built.add({
-      kind: 'state',
+      kind: 'lot',
+      context: this.context,
+      contract: { contractId, templateId: 'lot-template', createdOffset: 1, lot: { ...lot, context: this.context } },
+    });
+    return this;
+  }
+
+  nonStock(security: NonStockSecurityState, contractId = `non-stock-${security.security_id}`): this {
+    this.built.add({
+      kind: 'nonStock',
       context: this.context,
       contract: {
         contractId,
-        templateId: 'state-template',
+        templateId: 'non-stock-template',
         createdOffset: 1,
-        state: { ...state, context: this.context },
+        security: { ...security, context: this.context },
       },
     });
     return this;
   }
 
-  epoch(
-    stockClassId: string,
-    options: { splits?: RecordedSplit[]; frozen?: boolean; split_window?: SplitWindow } = {},
-    contractId = `epoch-${stockClassId}`
-  ): this {
+  classSplits(stockClassId: string, splits: RecordedSplit[] = [], contractId = `splits-${stockClassId}`): this {
     this.built.add({
-      kind: 'epoch',
+      kind: 'classSplits',
       context: this.context,
       contract: {
         contractId,
-        templateId: 'epoch-template',
+        templateId: 'splits-template',
         createdOffset: 1,
-        epoch: {
-          context: this.context,
-          stock_class_id: stockClassId,
-          frozen: options.frozen ?? false,
-          splits: options.splits ?? [],
-          split_window: options.split_window ?? null,
-        },
+        classSplits: { context: this.context, stock_class_id: stockClassId, splits },
       },
     });
     return this;
@@ -313,13 +312,13 @@ export function objectShard(objectType: OcfReadableObjectType, objectId: string)
   return initialShardOf('object', objectClaimId({ objectType, objectId }));
 }
 
-/** The book most tests start from: stakeholders SH-A and SH-B, class CLS-A with its epoch, issuance ISS-A1 of S-A1. */
-export function baseBook(state: Partial<StockSecurityState> = {}): TestBook {
+/** The book most tests start from: stakeholders SH-A and SH-B, class CLS-A with its splits, issuance ISS-A1 of S-A1. */
+export function baseBook(lot: Partial<StockLotState> = {}): TestBook {
   return new TestBook()
     .record('stakeholder', stakeholder('SH-A'))
     .record('stakeholder', stakeholder('SH-B'))
     .record('stockClass', stockClass('CLS-A'))
-    .epoch('CLS-A')
+    .classSplits('CLS-A')
     .record('stockIssuance', stockIssuance())
-    .state(stockState(state));
+    .lot(stockLot(lot));
 }

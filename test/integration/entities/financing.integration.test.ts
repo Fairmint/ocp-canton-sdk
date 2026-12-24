@@ -28,7 +28,7 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
       date: generateDateString(),
     };
 
-    const created = await applyOperations(book, [{ kind: 'record', type: 'financing', data: financing }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'financing', data: financing }]);
     const financingContractId = created.get(financing.id)?.contractId ?? '';
 
     await expect(
@@ -65,7 +65,7 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
       issuance_ids: [generateTestId('missing-issuance')],
       date: generateDateString(),
     };
-    const operation = { kind: 'record', type: 'financing', data: financing } as const;
+    const operation = { kind: 'create', type: 'financing', data: financing } as const;
 
     expect(() => checkUpdate(book.index, [operation])).toThrow(financing.issuance_ids[0]);
 

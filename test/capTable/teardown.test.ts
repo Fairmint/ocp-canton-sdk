@@ -62,8 +62,9 @@ describe('teardown', () => {
   it('purges up to 500 contracts of every kind as system_operator', () => {
     const targets: PurgeTarget[] = [
       { kind: 'record', entityType: 'stockIssuance', contractId: 'cid-ISS' },
-      { kind: 'state', contractId: 'state-1' },
-      { kind: 'epoch', contractId: 'epoch-1' },
+      { kind: 'lot', contractId: 'lot-1' },
+      { kind: 'nonStock', contractId: 'non-stock-1' },
+      { kind: 'classSplits', contractId: 'splits-1' },
       { kind: 'shard', contractId: 'shard-1' },
     ];
     const command = buildPurgeCommand({ capTableContractId: ANCHOR, systemOperator: SYSTEM_OPERATOR, targets });
@@ -71,8 +72,9 @@ describe('teardown', () => {
     expect(decodeChoice(Fairmint.OpenCapTable.CapTable.CapTable_Purge, exerciseOf(command).choiceArgument)).toEqual({
       targets: [
         { tag: 'PurgeRecord', value: { tag: 'OcfRecordCidStockIssuance', value: 'cid-ISS' } },
-        { tag: 'PurgeState', value: 'state-1' },
-        { tag: 'PurgeEpoch', value: 'epoch-1' },
+        { tag: 'PurgeLot', value: 'lot-1' },
+        { tag: 'PurgeNonStock', value: 'non-stock-1' },
+        { tag: 'PurgeClassSplits', value: 'splits-1' },
         { tag: 'PurgeShard', value: 'shard-1' },
       ],
     });
@@ -80,7 +82,7 @@ describe('teardown', () => {
     const purge = (list: PurgeTarget[]) => () =>
       buildPurgeCommand({ capTableContractId: ANCHOR, systemOperator: SYSTEM_OPERATOR, targets: list });
     const many = (count: number): PurgeTarget[] =>
-      Array.from({ length: count }, (_, index) => ({ kind: 'state', contractId: `state-${index}` }));
+      Array.from({ length: count }, (_, index) => ({ kind: 'lot', contractId: `lot-${index}` }));
     expect(purge(many(500))).not.toThrow();
     expect(purge(many(501))).toThrow('CapTable_Purge archives at most 500 contracts');
     expect(purge([])).toThrow('CapTable_Purge needs at least one contract');

@@ -74,9 +74,9 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     });
 
     const created1 = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: founder1Data },
-      { kind: 'record', type: 'stakeholder', data: founder2Data },
-      { kind: 'record', type: 'stockLegendTemplate', data: legendData },
+      { kind: 'create', type: 'stakeholder', data: founder1Data },
+      { kind: 'create', type: 'stakeholder', data: founder2Data },
+      { kind: 'create', type: 'stockLegendTemplate', data: legendData },
     ]);
     expect(created1.size).toBe(3);
 
@@ -85,7 +85,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       id: generateTestId('vesting'),
       name: 'Standard 4-Year Vesting',
     });
-    const created2 = await applyOperations(book, [{ kind: 'record', type: 'vestingTerms', data: vestingTermsData }]);
+    const created2 = await applyOperations(book, [{ kind: 'create', type: 'vestingTerms', data: vestingTermsData }]);
     expect(created2.size).toBe(1);
 
     // Verify all stakeholders can be read back as valid OCF
@@ -126,8 +126,8 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     });
 
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: employeeData },
-      { kind: 'record', type: 'stakeholder', data: investorData },
+      { kind: 'create', type: 'stakeholder', data: employeeData },
+      { kind: 'create', type: 'stakeholder', data: investorData },
     ]);
 
     expect(created.size).toBe(2);
@@ -152,7 +152,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
         name: { legal_name: `Sequential Stakeholder ${i}` },
       });
 
-      const created = await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholderData }]);
+      const created = await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholderData }]);
 
       expect(created.size).toBe(1);
       createdStakeholders.push({
@@ -193,7 +193,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       provider: 'Valuation Co',
       valuation_type: '409A',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'valuation', data: valuationData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'valuation', data: valuationData }]);
 
     const readBack = await ctx.ocp.OpenCapTable.valuation.get({
       contractId: requireDefined(created.get(valuationData.id), 'created valuation').contractId,
@@ -218,7 +218,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       name: '4-Year with 1-Year Cliff',
       description: 'Standard Silicon Valley vesting: 25% after 1 year, then monthly for 3 years',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'vestingTerms', data: vestingTermsData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'vestingTerms', data: vestingTermsData }]);
 
     const readBack = await ctx.ocp.OpenCapTable.vestingTerms.get({
       contractId: requireDefined(created.get(vestingTermsData.id), 'created vesting terms').contractId,
@@ -245,12 +245,12 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
 
     const created = await applyOperations(book, [
       {
-        kind: 'record',
+        kind: 'create',
         type: 'stakeholder',
         data: createTestStakeholderData({ id: stakeholder1Id, name: { legal_name: 'To Be Edited' } }),
       },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'stakeholder',
         data: createTestStakeholderData({ id: stakeholder2Id, name: { legal_name: 'To Be Deleted' } }),
       },

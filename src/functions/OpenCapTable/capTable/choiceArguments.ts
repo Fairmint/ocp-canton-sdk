@@ -13,36 +13,40 @@ import type { HoldType, Monetary, OcfStockIssuance, Vesting } from '../../../typ
 import type {
   BookInputs,
   CancelHold,
-  CorrectOperation,
   CreateOperation,
   DrawLot,
+  LotCorrection,
+  LotVesting,
   OcfObjectKey,
   PlaceHoldLot,
   PurgeTarget,
   RegisterRecordRef,
   SettleBuyer,
   SettleLot,
-  StateRestatement,
-  StockVesting,
+  StockEventWithOutputs,
   UpdateOperation,
   VestedSnapshot,
 } from '../../../types/register';
 import { damlEnumConstructor } from '../../../utils/damlEnums';
 import { normalizeObjectType } from '../../../utils/planSecurityAliases';
-import { requireChoiceDate, requireDecimal, requireDistinct, requireText } from './anchorCommand';
+import { requireChoiceDate, requireDecimal, requireText } from './anchorCommand';
 import { ENTITY_REGISTRY } from './batchTypes';
-import { isOcfDeletableEntityType, isOcfEditableEntityType, isOcfEntityType } from './entityTypes';
+import {
+  isOcfCreatableEntityType,
+  isOcfDeletableEntityType,
+  isOcfEditableEntityType,
+  isOcfEntityType,
+  type OcfEntityType,
+} from './entityTypes';
 import { convertToDaml, convertToDamlData } from './ocfToDaml';
 
 type DamlBookInputs = Fairmint.OpenCapTable.Book.BookInputs;
 type DamlOcfRecordCid = Fairmint.OpenCapTable.OcfRecords.OcfRecordCid;
 type DamlObjectKey = Fairmint.OpenCapTable.Types.ObjectType.ObjectKey;
 type DamlUpdateOperation = Fairmint.OpenCapTable.Update.UpdateOperation;
-type DamlApplyOperation = Fairmint.OpenCapTable.Apply.ApplyOperation;
-type DamlRestateOperation = Fairmint.OpenCapTable.Restate.RestateOperation;
-type DamlStateRestatement = Fairmint.OpenCapTable.Restate.StateRestatement;
-type DamlStockVesting = Fairmint.OpenCapTable.State.StockVesting;
-type DamlVestedSnapshot = Fairmint.OpenCapTable.State.VestedSnapshot;
+type DamlLotCorrection = Fairmint.OpenCapTable.Corrections.LotCorrection;
+type DamlLotVesting = Fairmint.OpenCapTable.StockLot.LotVesting;
+type DamlVestedSnapshot = Fairmint.OpenCapTable.StockLot.VestedSnapshot;
 type DamlOcfVesting = Fairmint.OpenCapTable.Types.Vesting.OcfVesting;
 type DamlOcfMonetary = Fairmint.OpenCapTable.Types.Monetary.OcfMonetary;
 type DamlPlaceHoldLot = Fairmint.OpenCapTable.Holds.PlaceHoldLot;
@@ -81,17 +85,6 @@ function requireRecord(value: unknown, fieldPath: string): Record<string, unknow
   return value as Record<string, unknown>;
 }
 
-function requireSeq(value: unknown, fieldPath: string): string {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-    throw new OcpValidationError(fieldPath, "a state's seq is not negative", {
-      code: OcpErrorCodes.OUT_OF_RANGE,
-      expectedType: 'non-negative safe integer',
-      receivedValue: value,
-    });
-  }
-  return String(value);
-}
-
 function contractIds<Template>(values: readonly string[], fieldPath: string): Array<ContractId<Template>> {
   return requireArray(values, fieldPath).map((value, index) =>
     contractIdArgument<Template>(value, `${fieldPath}[${index}]`)
@@ -120,8 +113,9 @@ export function recordCidToDaml(ref: RegisterRecordRef, fieldPath: string): Daml
 export function bookInputsToDaml(inputs: BookInputs, fieldPath = 'inputs'): DamlBookInputs {
   requireRecord(inputs, fieldPath);
   return {
-    states: contractIds(inputs.states, `${fieldPath}.states`),
-    epochs: contractIds(inputs.epochs, `${fieldPath}.epochs`),
+    lots: contractIds(inputs.lots, `${fieldPath}.lots`),
+    non_stock: contractIds(inputs.nonStock, `${fieldPath}.nonStock`),
+    class_splits: contractIds(inputs.classSplits, `${fieldPath}.classSplits`),
     shards: contractIds(inputs.shards, `${fieldPath}.shards`),
     records: requireArray(inputs.records, `${fieldPath}.records`).map((ref, index) =>
       recordCidToDaml(ref, `${fieldPath}.records[${index}]`)
@@ -149,21 +143,21 @@ function vestingsToDaml(vestings: readonly Vesting[], fieldPath: string): DamlOc
   });
 }
 
-function stockVestingToDaml(vesting: StockVesting, fieldPath: string): DamlStockVesting {
+function lotVestingToDaml(vesting: LotVesting, fieldPath: string): DamlLotVesting {
   const record = requireRecord(vesting, fieldPath);
   const { kind } = record;
   switch (vesting.kind) {
     case 'none':
-      return { tag: 'StockVestingNone', value: {} };
+      return { tag: 'LotVestingNone', value: {} };
     case 'tranches':
-      return { tag: 'StockVestingTranches', value: vestingsToDaml(vesting.tranches, `${fieldPath}.tranches`) };
+      return { tag: 'LotVestingTranches', value: vestingsToDaml(vesting.tranches, `${fieldPath}.tranches`) };
     case 'on_terms':
       return {
-        tag: 'StockVestingOnTerms',
+        tag: 'LotVestingOnTerms',
         value: requireText(vesting.vesting_terms_id, `${fieldPath}.vesting_terms_id`),
       };
     default:
-      throw new OcpValidationError(`${fieldPath}.kind`, 'Unknown stock vesting kind', {
+      throw new OcpValidationError(`${fieldPath}.kind`, 'Unknown lot vesting kind', {
         code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
         expectedType: "'none' | 'tranches' | 'on_terms'",
         receivedValue: kind,
@@ -181,32 +175,24 @@ function snapshotToDaml(snapshot: VestedSnapshot, fieldPath: string): DamlVested
 
 // ===== CapTable_Update =====
 
-const BUNDLED_EVENT_CHOICES: Readonly<Record<string, string>> = {
-  stockTransfer: 'write a stock transfer with its issuances (CapTableUpdate.stockTransfer)',
-  stockCancellation: 'write a stock cancellation with its issuances (CapTableUpdate.stockCancellation)',
-  stockRepurchase: 'write a stock repurchase with its issuances (CapTableUpdate.stockRepurchase)',
-  stockConversion: 'write a stock conversion with its issuances (CapTableUpdate.stockConversion)',
-  stockReissuance: 'write a stock reissuance with its issuances (CapTableUpdate.stockReissuance)',
-  stockConsolidation: 'write a stock consolidation with its issuances (CapTableUpdate.stockConsolidation)',
-};
+const STOCK_EVENTS_WITH_OUTPUTS: ReadonlySet<OcfEntityType> = new Set<StockEventWithOutputs>([
+  'stockTransfer',
+  'stockCancellation',
+  'stockRepurchase',
+  'stockConversion',
+  'stockReissuance',
+  'stockConsolidation',
+]);
 
 const REFUSED_CREATE_RECORDS: Readonly<Record<string, string>> = {
-  issuer: 'the issuer record is written when the cap table is created and edited by an edit operation',
+  issuer: 'the issuer record is written when the cap table is created and corrected by an edit operation',
   stockHold: 'holds are placed by CapTable_PlaceHolds',
   stockHoldCancellation: 'holds are canceled by CapTable_CancelHolds or CapTable_Settle',
-  ...BUNDLED_EVENT_CHOICES,
 };
 
 function issuanceToDaml(issuance: OcfStockIssuance, fieldPath: string): DamlStockIssuanceOcfData {
   requireRecord(issuance, fieldPath);
   return convertToDamlData('stockIssuance', issuance);
-}
-
-function optionalIssuanceToDaml(
-  issuance: OcfStockIssuance | null | undefined,
-  fieldPath: string
-): DamlStockIssuanceOcfData | null {
-  return issuance === undefined || issuance === null ? null : issuanceToDaml(issuance, fieldPath);
 }
 
 function issuancesToDaml(issuances: readonly OcfStockIssuance[], fieldPath: string): DamlStockIssuanceOcfData[] {
@@ -215,7 +201,7 @@ function issuancesToDaml(issuances: readonly OcfStockIssuance[], fieldPath: stri
   );
 }
 
-function preSplitPrefix(value: unknown, fieldPath: string): string {
+function shardPrefix(value: unknown, fieldPath: string): string {
   const prefix = requireText(value, fieldPath);
   if (!/^[01]{8,256}$/.test(prefix)) {
     throw new OcpValidationError(fieldPath, 'A shard prefix is 8 to 256 bits, as "0" and "1"', {
@@ -226,169 +212,33 @@ function preSplitPrefix(value: unknown, fieldPath: string): string {
   return prefix;
 }
 
-/**
- * A create. A plain record that the ledger writes only another way (the issuer, the hold pair, a bundled stock event)
- * is refused with the ledger's message; a consolidation's securities are checked as the ledger checks them before it
- * reads any state.
- */
-function createOperationToDaml(operation: CreateOperation, fieldPath: string): DamlApplyOperation {
-  const record = requireRecord(operation, fieldPath);
-  const { kind } = record;
-  switch (operation.kind) {
-    case 'record': {
-      const { type } = record;
-      if (typeof type === 'string' && Object.prototype.hasOwnProperty.call(REFUSED_CREATE_RECORDS, type)) {
-        throw new OcpValidationError(`${fieldPath}.type`, REFUSED_CREATE_RECORDS[type] ?? type, {
-          code: OcpErrorCodes.INVALID_TYPE,
-          receivedValue: type,
-        });
-      }
-      if (typeof type !== 'string' || !isOcfEditableEntityType(type)) {
-        throw new OcpValidationError(`${fieldPath}.type`, 'Unknown OCF entity type', {
-          code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-          receivedValue: type,
-        });
-      }
-      requireRecord(operation.data, `${fieldPath}.data`);
-      return { tag: 'ApplyRecord', value: convertToDaml(operation.type, operation.data) };
-    }
-    case 'stockTransfer':
-      requireRecord(operation.transfer, `${fieldPath}.transfer`);
-      return {
-        tag: 'ApplyStockTransfer',
-        value: {
-          transfer: convertToDamlData('stockTransfer', operation.transfer),
-          resulting: issuancesToDaml(operation.resulting, `${fieldPath}.resulting`),
-          balance: optionalIssuanceToDaml(operation.balance, `${fieldPath}.balance`),
-        },
-      };
-    case 'stockCancellation':
-      requireRecord(operation.cancellation, `${fieldPath}.cancellation`);
-      return {
-        tag: 'ApplyStockCancellation',
-        value: {
-          cancellation: convertToDamlData('stockCancellation', operation.cancellation),
-          balance: optionalIssuanceToDaml(operation.balance, `${fieldPath}.balance`),
-        },
-      };
-    case 'stockRepurchase':
-      requireRecord(operation.repurchase, `${fieldPath}.repurchase`);
-      return {
-        tag: 'ApplyStockRepurchase',
-        value: {
-          repurchase: convertToDamlData('stockRepurchase', operation.repurchase),
-          balance: optionalIssuanceToDaml(operation.balance, `${fieldPath}.balance`),
-        },
-      };
-    case 'stockConversion':
-      requireRecord(operation.conversion, `${fieldPath}.conversion`);
-      return {
-        tag: 'ApplyStockConversion',
-        value: {
-          conversion: convertToDamlData('stockConversion', operation.conversion),
-          resulting: issuancesToDaml(operation.resulting, `${fieldPath}.resulting`),
-          balance: optionalIssuanceToDaml(operation.balance, `${fieldPath}.balance`),
-        },
-      };
-    case 'stockReissuance':
-      requireRecord(operation.reissuance, `${fieldPath}.reissuance`);
-      return {
-        tag: 'ApplyStockReissuance',
-        value: {
-          reissuance: convertToDamlData('stockReissuance', operation.reissuance),
-          resulting: issuancesToDaml(operation.resulting, `${fieldPath}.resulting`),
-        },
-      };
-    case 'stockConsolidation': {
-      requireRecord(operation.consolidation, `${fieldPath}.consolidation`);
-      // Checked as the ledger checks them, before the OCF schema's own uniqueness rule reports them otherwise.
-      const securities: unknown = operation.consolidation.security_ids;
-      const securitiesPath = `${fieldPath}.consolidation.security_ids`;
-      if (Array.isArray(securities)) {
-        if (securities.length === 0) {
-          throw new OcpValidationError(securitiesPath, 'a consolidation needs at least one security', {
-            code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-          });
-        }
-        requireDistinct(
-          securities.map((security) => String(security)),
-          securitiesPath,
-          'a consolidation names each security once'
-        );
-      }
-      return {
-        tag: 'ApplyStockConsolidation',
-        value: {
-          consolidation: convertToDamlData('stockConsolidation', operation.consolidation),
-          resulting_issuance: issuanceToDaml(operation.resultingIssuance, `${fieldPath}.resultingIssuance`),
-        },
-      };
-    }
-    case 'vestingSnapshot':
-      return {
-        tag: 'ApplyVestingSnapshot',
-        value: {
-          security_id: requireText(operation.securityId, `${fieldPath}.securityId`),
-          as_of: requireChoiceDate(operation.asOf, `${fieldPath}.asOf`),
-          vested: requireDecimal(operation.vested, `${fieldPath}.vested`),
-        },
-      };
-    case 'preSplitShard':
-      return { tag: 'ApplyPreSplitShard', value: { prefix: preSplitPrefix(operation.prefix, `${fieldPath}.prefix`) } };
-    default:
-      throw new OcpValidationError(`${fieldPath}.kind`, 'Unknown CapTable_Update operation kind', {
-        code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-        receivedValue: kind,
-      });
+/** A create. A record that the ledger writes only another way is refused with the ledger's message. */
+function createOperationToDaml(operation: CreateOperation, fieldPath: string): DamlUpdateOperation {
+  const { type, outputs } = requireRecord(operation, fieldPath);
+  if (typeof type === 'string' && Object.prototype.hasOwnProperty.call(REFUSED_CREATE_RECORDS, type)) {
+    throw new OcpValidationError(`${fieldPath}.type`, REFUSED_CREATE_RECORDS[type] ?? type, {
+      code: OcpErrorCodes.INVALID_TYPE,
+      receivedValue: type,
+    });
   }
-}
-
-/**
- * A restated stock state. `accelerated_since_snapshot` must be stated (`null` for none), as the snapshot it adds to is,
- * and so must `derived_ids`, as a wrong `false` could release a security ID whose derived IDs are used. `seq` is given
- * only to recreate a state.
- */
-export function stateRestatementToDaml(state: StateRestatement, fieldPath: string): DamlStateRestatement {
-  const record = requireRecord(state, fieldPath);
-  if (!Object.prototype.hasOwnProperty.call(record, 'accelerated_since_snapshot')) {
-    throw new OcpValidationError(
-      `${fieldPath}.accelerated_since_snapshot`,
-      'A restated state states the shares accelerated since its snapshot (null for none)',
-      { code: OcpErrorCodes.REQUIRED_FIELD_MISSING }
-    );
+  if (typeof type !== 'string' || !isOcfCreatableEntityType(type)) {
+    throw new OcpValidationError(`${fieldPath}.type`, 'Unknown OCF entity type', {
+      code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
+      receivedValue: type,
+    });
   }
-  if (typeof record.derived_ids !== 'boolean') {
-    throw new OcpValidationError(
-      `${fieldPath}.derived_ids`,
-      'A restated state states whether the register ever chose an ID under its security (true when unsure)',
-      {
-        code: record.derived_ids === undefined ? OcpErrorCodes.REQUIRED_FIELD_MISSING : OcpErrorCodes.INVALID_TYPE,
-        expectedType: 'boolean',
-        receivedValue: record.derived_ids,
-      }
-    );
+  requireRecord(operation.data, `${fieldPath}.data`);
+  if (Array.isArray(outputs) && outputs.length > 0 && !STOCK_EVENTS_WITH_OUTPUTS.has(type)) {
+    throw new OcpValidationError(`${fieldPath}.outputs`, `a ${type} is not a stock event and takes no outputs`, {
+      code: OcpErrorCodes.INVALID_FORMAT,
+    });
   }
-  const seq = state.seq === undefined || state.seq === null ? null : requireSeq(state.seq, `${fieldPath}.seq`);
   return {
-    security_id: requireText(state.security_id, `${fieldPath}.security_id`),
-    issue_date: requireChoiceDate(state.issue_date, `${fieldPath}.issue_date`),
-    last_event_date: requireChoiceDate(state.last_event_date, `${fieldPath}.last_event_date`),
-    origin_transaction_id: requireText(state.origin_transaction_id, `${fieldPath}.origin_transaction_id`),
-    quantity: requireDecimal(state.quantity, `${fieldPath}.quantity`),
-    stakeholder_id: requireText(state.stakeholder_id, `${fieldPath}.stakeholder_id`),
-    stock_class_id: requireText(state.stock_class_id, `${fieldPath}.stock_class_id`),
-    vesting: stockVestingToDaml(state.vesting, `${fieldPath}.vesting`),
-    snapshot: state.snapshot === null ? null : snapshotToDaml(state.snapshot, `${fieldPath}.snapshot`),
-    accelerated_since_snapshot:
-      state.accelerated_since_snapshot === null
-        ? null
-        : requireDecimal(state.accelerated_since_snapshot, `${fieldPath}.accelerated_since_snapshot`),
-    derived_ids: record.derived_ids,
-    seq,
-    hold_events_through:
-      state.hold_events_through === undefined || state.hold_events_through === null
-        ? null
-        : requireChoiceDate(state.hold_events_through, `${fieldPath}.hold_events_through`),
+    tag: 'UpdateCreate',
+    value: {
+      record: convertToDaml(operation.type, operation.data),
+      outputs: issuancesToDaml(operation.outputs ?? [], `${fieldPath}.outputs`),
+    },
   };
 }
 
@@ -400,97 +250,62 @@ function objectKeyToDaml(key: OcfObjectKey, fieldPath: string): DamlObjectKey {
   };
 }
 
-function textList(values: readonly string[], fieldPath: string): string[] {
-  return requireArray(values, fieldPath).map((value, index) => requireText(value, `${fieldPath}[${index}]`));
+/** What a write states of a lot. */
+export function lotCorrectionToDaml(lot: LotCorrection, fieldPath: string): DamlLotCorrection {
+  requireRecord(lot, fieldPath);
+  const { vesting, snapshot } = lot;
+  return {
+    security_id: requireText(lot.security_id, `${fieldPath}.security_id`),
+    last_event_date: requireChoiceDate(lot.last_event_date, `${fieldPath}.last_event_date`),
+    vesting: vesting === null ? null : lotVestingToDaml(vesting, `${fieldPath}.vesting`),
+    snapshot: snapshot === null ? null : snapshotToDaml(snapshot, `${fieldPath}.snapshot`),
+  };
 }
 
-/** A correction. */
-function correctOperationToDaml(operation: CorrectOperation, fieldPath: string): DamlRestateOperation {
-  const record = requireRecord(operation, fieldPath);
-  const { kind } = record;
+/** One operation of a `CapTable_Update`. */
+export function updateOperationToDaml(operation: UpdateOperation, fieldPath: string): DamlUpdateOperation {
+  const { kind, type } = requireRecord(operation, fieldPath);
   switch (operation.kind) {
-    case 'edit': {
-      const { type } = record;
+    case 'create':
+      return createOperationToDaml(operation, fieldPath);
+    case 'edit':
       if (typeof type !== 'string' || !isOcfEditableEntityType(type)) {
         throw new OcpValidationError(
           `${fieldPath}.type`,
-          typeof type === 'string' && (type === 'stockHold' || type === 'stockHoldCancellation')
-            ? 'hold records are never restated'
+          type === 'stockHold' || type === 'stockHoldCancellation'
+            ? 'hold records are never corrected'
             : 'Unknown OCF entity type',
           { code: OcpErrorCodes.INVALID_TYPE, receivedValue: type }
         );
       }
       requireRecord(operation.data, `${fieldPath}.data`);
-      return { tag: 'RestateEdit', value: convertToDaml(operation.type, operation.data) };
-    }
+      return { tag: 'UpdateEdit', value: { record: convertToDaml(operation.type, operation.data) } };
     case 'delete': {
-      const { type } = record;
       if (typeof type !== 'string' || !isOcfDeletableEntityType(type)) {
         throw new OcpValidationError(`${fieldPath}.type`, 'Not an entity type an update deletes', {
           code: OcpErrorCodes.INVALID_TYPE,
           receivedValue: type,
         });
       }
+      const { objectType } = ENTITY_REGISTRY[type];
       return {
-        tag: 'RestateDelete',
-        value: objectKeyToDaml(
-          { objectType: ENTITY_REGISTRY[type].objectType, objectId: operation.objectId },
-          fieldPath
-        ),
+        tag: 'UpdateDelete',
+        value: { object: objectKeyToDaml({ objectType, objectId: operation.objectId }, fieldPath) },
       };
     }
-    case 'setState':
-      return { tag: 'RestateSetState', value: stateRestatementToDaml(operation.state, `${fieldPath}.state`) };
-    case 'endState':
-      return { tag: 'RestateEndState', value: requireText(operation.securityId, `${fieldPath}.securityId`) };
-    case 'splitUnitsIssuance':
+    case 'correctLot':
+      return { tag: 'UpdateCorrectLot', value: lotCorrectionToDaml(operation.lot, `${fieldPath}.lot`) };
+    case 'vestingSnapshot':
       return {
-        tag: 'SplitUnitsIssuance',
+        tag: 'UpdateVestingSnapshot',
         value: {
-          split_id: requireText(operation.splitId, `${fieldPath}.splitId`),
-          issuance_id: requireText(operation.issuanceId, `${fieldPath}.issuanceId`),
-          mode: splitModeToDaml(operation.mode, `${fieldPath}.mode`),
-          written_by:
-            operation.writtenBy === undefined || operation.writtenBy === null
-              ? null
-              : {
-                  record: objectKeyToDaml(operation.writtenBy.event, `${fieldPath}.writtenBy.event`),
-                  source_seq: requireSeq(operation.writtenBy.sourceSeq, `${fieldPath}.writtenBy.sourceSeq`),
-                },
-        },
-      };
-    case 'splitUnitsEvent':
-      return {
-        tag: 'SplitUnitsEvent',
-        value: {
-          split_id: requireText(operation.splitId, `${fieldPath}.splitId`),
-          record: objectKeyToDaml(operation.event, `${fieldPath}.event`),
-          origin_issuance_ids: textList(operation.originIssuanceIds, `${fieldPath}.originIssuanceIds`),
-          origin_offsets: requireArray(operation.originOffsets, `${fieldPath}.originOffsets`).map((offset, index) =>
-            requireDecimal(offset, `${fieldPath}.originOffsets[${index}]`)
-          ),
-          output_issuance_ids: textList(operation.outputIssuanceIds, `${fieldPath}.outputIssuanceIds`),
-        },
-      };
-    case 'splitUnitsHold':
-      return {
-        tag: 'SplitUnitsHold',
-        value: {
-          split_id: requireText(operation.splitId, `${fieldPath}.splitId`),
-          hold_id: requireText(operation.holdId, `${fieldPath}.holdId`),
-          origin_issuance_id: requireText(operation.originIssuanceId, `${fieldPath}.originIssuanceId`),
-          origin_offset: requireDecimal(operation.originOffset, `${fieldPath}.originOffset`),
-        },
-      };
-    case 'splitUnitsState':
-      return {
-        tag: 'SplitUnitsState',
-        value: {
-          split_id: requireText(operation.splitId, `${fieldPath}.splitId`),
           security_id: requireText(operation.securityId, `${fieldPath}.securityId`),
-          offset: requireDecimal(operation.offset, `${fieldPath}.offset`),
+          as_of: requireChoiceDate(operation.asOf, `${fieldPath}.asOf`),
+          vested: requireDecimal(operation.vested, `${fieldPath}.vested`),
         },
       };
+    case 'splitShard':
+      return { tag: 'UpdateSplitShard', value: { prefix: shardPrefix(operation.prefix, `${fieldPath}.prefix`) } };
     default:
       throw new OcpValidationError(`${fieldPath}.kind`, 'Unknown CapTable_Update operation kind', {
         code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
@@ -499,59 +314,16 @@ function correctOperationToDaml(operation: CorrectOperation, fieldPath: string):
   }
 }
 
-function splitModeToDaml(mode: unknown, fieldPath: string): Fairmint.OpenCapTable.State.SplitMode {
-  if (mode === 'scaled') return 'SplitScaled';
-  if (mode === 'stated') return 'SplitStated';
-  throw new OcpValidationError(fieldPath, 'Unknown split mode', {
-    code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-    expectedType: "'scaled' | 'stated'",
-    receivedValue: mode,
-  });
-}
-
-/** One operation of a `CapTable_Update`: a create, a correction or a split's bracket on its class. */
-export function updateOperationToDaml(operation: UpdateOperation, fieldPath: string): DamlUpdateOperation {
-  requireRecord(operation, fieldPath);
-  switch (operation.kind) {
-    case 'freezeClass':
-      return { tag: 'UpdateFreezeClass', value: requireText(operation.stockClassId, `${fieldPath}.stockClassId`) };
-    case 'unfreezeClass':
-      return { tag: 'UpdateUnfreezeClass', value: requireText(operation.stockClassId, `${fieldPath}.stockClassId`) };
-    case 'withdrawSplit':
-      return { tag: 'UpdateWithdrawSplit', value: requireText(operation.stockClassId, `${fieldPath}.stockClassId`) };
-    case 'edit':
-    case 'delete':
-    case 'setState':
-    case 'endState':
-    case 'splitUnitsIssuance':
-    case 'splitUnitsEvent':
-    case 'splitUnitsHold':
-    case 'splitUnitsState':
-      return { tag: 'UpdateCorrect', value: correctOperationToDaml(operation, fieldPath) };
-    case 'record':
-    case 'stockTransfer':
-    case 'stockCancellation':
-    case 'stockRepurchase':
-    case 'stockConversion':
-    case 'stockReissuance':
-    case 'stockConsolidation':
-    case 'vestingSnapshot':
-    case 'preSplitShard':
-    default:
-      return { tag: 'UpdateCreate', value: createOperationToDaml(operation, fieldPath) };
-  }
-}
-
 // ===== Holds and settlement =====
 
-/** A lot of a hold placement, checked against the hold type as the ledger checks it before it reads the lot's state. */
+/** A lot of a hold placement, checked against the hold type as the ledger checks it before it reads the lot. */
 export function placeHoldLotToDaml(lot: PlaceHoldLot, holdType: HoldType, fieldPath: string): DamlPlaceHoldLot {
   requireRecord(lot, fieldPath);
   const securityId = requireText(lot.security_id, `${fieldPath}.security_id`);
   const quantity = lot.quantity ?? null;
-  const origin = (lot as { origin_issuance?: string | null }).origin_issuance ?? null;
-  if (origin === null) {
-    throw new OcpValidationError(`${fieldPath}.origin_issuance`, "a hold needs the security's origin issuance", {
+  const issuance = (lot as { issuance_cid?: string | null }).issuance_cid ?? null;
+  if (issuance === null) {
+    throw new OcpValidationError(`${fieldPath}.issuance_cid`, "a hold needs the security's stock issuance", {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
     });
   }
@@ -570,7 +342,7 @@ export function placeHoldLotToDaml(lot: PlaceHoldLot, holdType: HoldType, fieldP
   return {
     security_id: securityId,
     quantity: quantity === null ? null : requireDecimal(quantity, `${fieldPath}.quantity`),
-    origin_issuance: contractIdArgument(origin, `${fieldPath}.origin_issuance`),
+    issuance_cid: contractIdArgument(issuance, `${fieldPath}.issuance_cid`),
   };
 }
 
@@ -606,7 +378,7 @@ export function drawLotToDaml(lot: DrawLot, fieldPath: string): DamlDrawLot {
         ? null
         : monetaryToDaml(lot.balance_cost_basis, `${fieldPath}.balance_cost_basis`),
     balance_vestings: vestingsToDaml(lot.balance_vestings, `${fieldPath}.balance_vestings`),
-    origin_issuance: contractIdArgument(lot.origin_issuance, `${fieldPath}.origin_issuance`),
+    issuance_cid: contractIdArgument(lot.issuance_cid, `${fieldPath}.issuance_cid`),
   };
 }
 
@@ -664,16 +436,18 @@ export function purgeTargetToDaml(target: PurgeTarget, fieldPath: string): DamlP
         tag: 'PurgeRecord',
         value: recordCidToDaml({ entityType: target.entityType, contractId: target.contractId }, fieldPath),
       };
-    case 'state':
-      return { tag: 'PurgeState', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
-    case 'epoch':
-      return { tag: 'PurgeEpoch', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
+    case 'lot':
+      return { tag: 'PurgeLot', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
+    case 'nonStock':
+      return { tag: 'PurgeNonStock', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
+    case 'classSplits':
+      return { tag: 'PurgeClassSplits', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
     case 'shard':
       return { tag: 'PurgeShard', value: contractIdArgument(target.contractId, `${fieldPath}.contractId`) };
     default:
       throw new OcpValidationError(`${fieldPath}.kind`, 'Unknown purge target kind', {
         code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
-        expectedType: "'record' | 'state' | 'epoch' | 'shard'",
+        expectedType: "'record' | 'lot' | 'nonStock' | 'classSplits' | 'shard'",
         receivedValue: kind,
       });
   }

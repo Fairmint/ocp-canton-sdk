@@ -48,9 +48,9 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     const documentData = createTestDocumentData({ id: generateTestId('batch-document') });
 
     const records = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: stakeholder1Data },
-      { kind: 'record', type: 'stakeholder', data: stakeholder2Data },
-      { kind: 'record', type: 'document', data: documentData },
+      { kind: 'create', type: 'stakeholder', data: stakeholder1Data },
+      { kind: 'create', type: 'stakeholder', data: stakeholder2Data },
+      { kind: 'create', type: 'document', data: documentData },
     ]);
 
     // One transaction created all three records
@@ -72,7 +72,7 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
       name: { legal_name: 'Original Name' },
       stakeholder_type: 'INDIVIDUAL',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholderData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholderData }]);
     const originalContractId = created.get(stakeholderData.id)?.contractId;
 
     // Edit the stakeholder
@@ -96,7 +96,7 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     const book = await setupTestBook(ctx);
 
     const documentData = createTestDocumentData({ id: generateTestId('delete-document') });
-    await applyOperations(book, [{ kind: 'record', type: 'document', data: documentData }]);
+    await applyOperations(book, [{ kind: 'create', type: 'document', data: documentData }]);
     expect(book.index.record('document', documentData.id)).not.toBeNull();
 
     // Delete the document
@@ -107,7 +107,7 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     expect((await readTestBook(book)).record('document', documentData.id)).toBeNull();
 
     // The deletion released the ID: it can be used again
-    const recreated = await applyOperations(book, [{ kind: 'record', type: 'document', data: documentData }]);
+    const recreated = await applyOperations(book, [{ kind: 'create', type: 'document', data: documentData }]);
     expect(recreated.get(documentData.id)).toBeDefined();
   });
 
@@ -126,15 +126,15 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     });
     const toCreate = createTestStakeholderData({ id: generateTestId('create-stakeholder') });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: toEdit },
-      { kind: 'record', type: 'stakeholder', data: toDelete },
+      { kind: 'create', type: 'stakeholder', data: toEdit },
+      { kind: 'create', type: 'stakeholder', data: toDelete },
     ]);
     expect(created.size).toBe(2);
 
     const restated = await applyOperations(book, [
       { kind: 'edit', type: 'stakeholder', data: { ...toEdit, name: { legal_name: 'Successfully Edited' } } },
       { kind: 'delete', type: 'stakeholder', objectId: toDelete.id },
-      { kind: 'record', type: 'stakeholder', data: toCreate },
+      { kind: 'create', type: 'stakeholder', data: toCreate },
     ]);
 
     // The edit and the create make contracts; the deleted record is gone
@@ -155,10 +155,10 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
       id: generateTestId('existing-stakeholder'),
       name: { legal_name: 'Original' },
     });
-    await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: existing }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: existing }]);
 
     const legend = createTestStockLegendTemplateData({ id: generateTestId('new-legend') });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'stockLegendTemplate', data: legend }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'stockLegendTemplate', data: legend }]);
     const edited = await applyOperations(book, [
       { kind: 'edit', type: 'stakeholder', data: { ...existing, name: { legal_name: 'Updated' } } },
     ]);
@@ -188,8 +188,8 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     });
 
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stockClass', data: stockClassData },
-      { kind: 'record', type: 'stockPlan', data: stockPlanData },
+      { kind: 'create', type: 'stockClass', data: stockClassData },
+      { kind: 'create', type: 'stockPlan', data: stockPlanData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.stockPlan.get({
@@ -209,7 +209,7 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
       id: generateTestId('vesting-terms'),
       name: 'Standard 4-Year Vesting',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'vestingTerms', data: vestingTermsData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'vestingTerms', data: vestingTermsData }]);
 
     const readBack = await ctx.ocp.OpenCapTable.vestingTerms.get({
       contractId: created.get(vestingTermsData.id)?.contractId ?? '',
@@ -260,7 +260,7 @@ createIntegrationTestSuite('CapTable_Update operations', (getContext) => {
     const book = await setupTestBook(ctx);
 
     const operations = Array.from({ length: 10 }, (_unused, i) => ({
-      kind: 'record' as const,
+      kind: 'create' as const,
       type: 'stakeholder' as const,
       data: createTestStakeholderData({
         id: generateTestId(`batch-member-${i}`),

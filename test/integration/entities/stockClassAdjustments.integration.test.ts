@@ -1,10 +1,10 @@
 /**
- * Integration tests for stock class adjustment types via `CapTable_Apply`.
+ * Integration tests for stock class adjustment types via `CapTable_Update`.
  *
  * Tests creating and reading:
- * - StockClassSplit (through the split procedure: freeze the class, record the split, unfreeze)
+ * - StockClassSplit
  * - StockClassConversionRatioAdjustment
- * - StockConsolidation and StockReissuance (bundled stock events that write their resulting issuance with them)
+ * - StockConsolidation and StockReissuance (stock events that write their resulting issuance with them)
  *
  * Run with:
  *
@@ -31,8 +31,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
   /**
    * Test: Create a stock class split.
    *
-   * Stock splits multiply existing shares by a ratio (e.g., 2-for-1 split). The ledger records a split only on a frozen
-   * class, so one update freezes the class, records the split and unfreezes it.
+   * Stock splits multiply existing shares by a ratio (e.g., 2-for-1 split).
    */
   test('creates stock class split', async () => {
     const ctx = getContext();
@@ -53,7 +52,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
 
     expect(result.get(splitId)?.entityType).toBe('stockClassSplit');
 
-    // The split reads back as OCF, and the class is not frozen any more
+    // The split reads back as OCF, and the class lists it
     const readBack = await ctx.ocp.OpenCapTable.stockClassSplit.get({
       contractId: result.get(splitId)?.contractId ?? '',
       readAs: [ctx.transferAgentParty],
@@ -64,11 +63,10 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       split_ratio: { numerator: '2', denominator: '1' },
     });
     const index = await readTestBook(book);
-    expect(index.epochOf(stockSecurity.stockClassId)?.epoch.frozen).toBe(false);
-    expect(index.epochOf(stockSecurity.stockClassId)?.epoch.splits).toHaveLength(1);
+    expect(index.classSplitsOf(stockSecurity.stockClassId)?.classSplits.splits).toHaveLength(1);
 
-    // Lots are split lazily: the state keeps its quantity until its next event, and reads scale by the split
-    expect(index.stateOf(stockSecurity.securityId)?.state.quantity).toBe('1000');
+    // Lots are split lazily: the lot keeps its quantity until its next event, and reads scale by the split
+    expect(index.lotOf(stockSecurity.securityId)?.lot.quantity).toBe('1000');
     expect(index.currentQuantity(stockSecurity.securityId, generateDateString(0))).toBe('2000');
   });
 
@@ -87,7 +85,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     const adjustmentId = generateTestId('conversion-ratio-adj');
     const created = await applyOperations(book, [
       {
-        kind: 'record',
+        kind: 'create',
         type: 'stockClassConversionRatioAdjustment',
         data: {
           id: adjustmentId,
@@ -136,8 +134,9 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     const consolidationId = generateTestId('consolidation');
     const created = await applyOperations(book, [
       {
-        kind: 'stockConsolidation',
-        consolidation: {
+        kind: 'create',
+        type: 'stockConsolidation',
+        data: {
           id: consolidationId,
           date: consolidationDate,
           security_ids: [first.securityId, second.securityId, third.securityId],
@@ -145,14 +144,15 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
           comments: ['Consolidation of three lots'],
           object_type: 'TX_STOCK_CONSOLIDATION',
         },
-        // The resulting security holds the sum of its inputs
-        resultingIssuance: createTestStockIssuanceData({
-          stakeholder_id: first.stakeholderId,
-          stock_class_id: first.stockClassId,
-          security_id: resultingSecurityId,
-          quantity: '6000',
-          date: consolidationDate,
-        }),
+        outputs: [
+          createTestStockIssuanceData({
+            stakeholder_id: first.stakeholderId,
+            stock_class_id: first.stockClassId,
+            security_id: resultingSecurityId,
+            quantity: '6000',
+            date: consolidationDate,
+          }),
+        ],
       },
     ]);
 
@@ -163,10 +163,10 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     expect(readBack.data.security_ids).toEqual([first.securityId, second.securityId, third.securityId]);
     expect(readBack.data.resulting_security_id).toBe(resultingSecurityId);
 
-    // The three lots' states ended; the resulting one holds the sum
+    // The three lots ended; the resulting one holds the sum
     const index = await readTestBook(book);
-    expect(index.stateOf(first.securityId)).toBeNull();
-    expect(index.stateOf(resultingSecurityId)?.state.quantity).toBe('6000');
+    expect(index.lotOf(first.securityId)?.lot.ended).not.toBeNull();
+    expect(index.lotOf(resultingSecurityId)?.lot.quantity).toBe('6000');
   });
 
   /**
@@ -185,8 +185,9 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
     const reissuanceId = generateTestId('reissuance');
     const created = await applyOperations(book, [
       {
-        kind: 'stockReissuance',
-        reissuance: {
+        kind: 'create',
+        type: 'stockReissuance',
+        data: {
           id: reissuanceId,
           date: reissuanceDate,
           security_id: stockSecurity.securityId,
@@ -194,7 +195,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
           comments: ['Reissued after forfeiture period'],
           object_type: 'TX_STOCK_REISSUANCE',
         },
-        resulting: [
+        outputs: [
           createTestStockIssuanceData({
             stakeholder_id: stockSecurity.stakeholderId,
             stock_class_id: stockSecurity.stockClassId,
@@ -243,8 +244,9 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
 
     const records = await applyOperations(book, [
       {
-        kind: 'stockConsolidation',
-        consolidation: {
+        kind: 'create',
+        type: 'stockConsolidation',
+        data: {
           id: generateTestId('batch-consolidation'),
           date: batchDate,
           security_ids: [first.securityId, second.securityId],
@@ -252,11 +254,12 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
           comments: ['Batch consolidation'],
           object_type: 'TX_STOCK_CONSOLIDATION',
         },
-        resultingIssuance: issuance(consolidatedSecurityId, '3000'),
+        outputs: [issuance(consolidatedSecurityId, '3000')],
       },
       {
-        kind: 'stockReissuance',
-        reissuance: {
+        kind: 'create',
+        type: 'stockReissuance',
+        data: {
           id: generateTestId('batch-reissue'),
           date: batchDate,
           security_id: third.securityId,
@@ -264,7 +267,7 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
           comments: ['Batch reissuance'],
           object_type: 'TX_STOCK_REISSUANCE',
         },
-        resulting: [issuance(reissuedSecurityId, '3000')],
+        outputs: [issuance(reissuedSecurityId, '3000')],
       },
     ]);
 

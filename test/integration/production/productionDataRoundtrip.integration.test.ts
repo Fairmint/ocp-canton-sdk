@@ -2,7 +2,7 @@
  * Production Data Round-Trip Integration Tests
  *
  * These tests verify that OCF objects can be:
- * 1. Published to LocalNet from JSON fixtures, written through `CapTable_Apply` as the transfer agent
+ * 1. Published to LocalNet from JSON fixtures, written through `CapTable_Update` as the transfer agent
  * 2. Read back via contract address (`OpenCapTable.<entity>.get`)
  * 3. Returned as valid OCF JSON that matches the input
  *
@@ -20,9 +20,13 @@
  */
 
 import { ENTITY_REGISTRY } from '../../../src/functions/OpenCapTable/capTable/batchTypes';
-import type { OcfEntityType, OcfReadableObjectType } from '../../../src/functions/OpenCapTable/capTable/entityTypes';
+import type {
+  OcfCreatableEntityType,
+  OcfEntityType,
+  OcfReadableObjectType,
+} from '../../../src/functions/OpenCapTable/capTable/entityTypes';
 import { OCF_LEDGER_WRITTEN_ENTITY_TYPES } from '../../../src/functions/OpenCapTable/capTable/entityTypes';
-import type { CreateRecordEntityType, UpdateOperation } from '../../../src/types/register';
+import type { UpdateOperation } from '../../../src/types/register';
 import {
   DEFAULT_DEPRECATED_FIELDS,
   DEFAULT_INTERNAL_FIELDS,
@@ -95,9 +99,9 @@ function compareOcfData(source: Fixture, readBack: Fixture, description: string)
   expect(result.equal).toBe(true);
 }
 
-/** A `CapTable_Apply` record operation for fixture data (typed loosely: the ledger validates it at runtime). */
-function record(type: CreateRecordEntityType, data: object): UpdateOperation {
-  return { kind: 'record', type, data } as UpdateOperation;
+/** A `CapTable_Update` record operation for fixture data (typed loosely: the ledger validates it at runtime). */
+function record(type: OcfCreatableEntityType, data: object): UpdateOperation {
+  return { kind: 'create', type, data } as UpdateOperation;
 }
 
 /** A stock issuance dated on an event's date, for the issuances a bundled stock event writes. */
@@ -353,13 +357,16 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       // The cancellation retires part of the lot: the shares that remain are the balance's, written with it
       const created = await applyOperations(book, [
         {
-          kind: 'stockCancellation',
-          cancellation: prepared as never,
-          balance: outputIssuance(stockSecurity, {
-            securityId: balanceSecurityId,
-            quantity: String(10_000_000 - Number(prepared.quantity)),
-            date: String(prepared.date),
-          }),
+          kind: 'create',
+          type: 'stockCancellation',
+          data: prepared as never,
+          outputs: [
+            outputIssuance(stockSecurity, {
+              securityId: balanceSecurityId,
+              quantity: String(10_000_000 - Number(prepared.quantity)),
+              date: String(prepared.date),
+            }),
+          ],
         },
       ]);
       await expectRoundTrip(ctx, created, prepared);
@@ -378,13 +385,16 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
 
       const created = await applyOperations(book, [
         {
-          kind: 'stockRepurchase',
-          repurchase: prepared as never,
-          balance: outputIssuance(stockSecurity, {
-            securityId: balanceSecurityId,
-            quantity: String(10_000_000 - Number(prepared.quantity)),
-            date: String(prepared.date),
-          }),
+          kind: 'create',
+          type: 'stockRepurchase',
+          data: prepared as never,
+          outputs: [
+            outputIssuance(stockSecurity, {
+              securityId: balanceSecurityId,
+              quantity: String(10_000_000 - Number(prepared.quantity)),
+              date: String(prepared.date),
+            }),
+          ],
         },
       ]);
       await expectRoundTrip(ctx, created, prepared);
@@ -409,9 +419,10 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       // The resulting securities hold exactly the transferred quantity; the balance holds what remains
       const created = await applyOperations(book, [
         {
-          kind: 'stockTransfer',
-          transfer: prepared as never,
-          resulting: [
+          kind: 'create',
+          type: 'stockTransfer',
+          data: prepared as never,
+          outputs: [
             outputIssuance(
               { stakeholderId: buyer, stockClassId: stockSecurity.stockClassId },
               { securityId: result1 ?? '', quantity: String(quantity * 0.6), date }
@@ -420,12 +431,12 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
               { stakeholderId: buyer, stockClassId: stockSecurity.stockClassId },
               { securityId: result2 ?? '', quantity: String(quantity * 0.4), date }
             ),
+            outputIssuance(stockSecurity, {
+              securityId: String(prepared.balance_security_id),
+              quantity: String(10_000_000 - quantity),
+              date,
+            }),
           ],
-          balance: outputIssuance(stockSecurity, {
-            securityId: String(prepared.balance_security_id),
-            quantity: String(10_000_000 - quantity),
-            date,
-          }),
         },
       ]);
       await expectRoundTrip(ctx, created, prepared);
@@ -643,7 +654,6 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       const ctx = getContext();
       const book = await getBook();
 
-      // A split is recorded on a frozen class by the split procedure, after the class's records
       const stockSecurity = await setupStockSecurity(book, { issuanceOverrides: { quantity: '1000' } });
       const prepared = prepareFixture(loadProductionFixture<Fixture>('stockClassSplit'), 'stock-class-split', {
         stock_class_id: stockSecurity.stockClassId,
@@ -733,19 +743,20 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
 
       const created = await applyOperations(book, [
         {
-          kind: 'stockConversion',
-          conversion: prepared as never,
-          resulting: [
+          kind: 'create',
+          type: 'stockConversion',
+          data: prepared as never,
+          outputs: [
             outputIssuance(
               { stakeholderId: stockSecurity.stakeholderId, stockClassId: preferredClass.id },
               { securityId: (prepared.resulting_security_ids as string[])[0] ?? '', quantity: String(converted), date }
             ),
+            outputIssuance(stockSecurity, {
+              securityId: String(prepared.balance_security_id),
+              quantity: String(10_000_000 - converted),
+              date,
+            }),
           ],
-          balance: outputIssuance(stockSecurity, {
-            securityId: String(prepared.balance_security_id),
-            quantity: String(10_000_000 - converted),
-            date,
-          }),
         },
       ]);
       await expectRoundTrip(ctx, created, prepared);
@@ -764,9 +775,10 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
       // A same-class reissuance conserves the quantity of the whole security
       const created = await applyOperations(book, [
         {
-          kind: 'stockReissuance',
-          reissuance: prepared as never,
-          resulting: [
+          kind: 'create',
+          type: 'stockReissuance',
+          data: prepared as never,
+          outputs: [
             outputIssuance(stockSecurity, {
               securityId: (prepared.resulting_security_ids as string[])[0] ?? '',
               quantity: '10000000',
@@ -794,13 +806,16 @@ createIntegrationTestSuite('Production Data Round-Trip Tests', (getContext) => {
 
       const created = await applyOperations(book, [
         {
-          kind: 'stockConsolidation',
-          consolidation: prepared as never,
-          resultingIssuance: outputIssuance(first, {
-            securityId: String(prepared.resulting_security_id),
-            quantity: '150000',
-            date: String(prepared.date),
-          }),
+          kind: 'create',
+          type: 'stockConsolidation',
+          data: prepared as never,
+          outputs: [
+            outputIssuance(first, {
+              securityId: String(prepared.resulting_security_id),
+              quantity: '150000',
+              date: String(prepared.date),
+            }),
+          ],
         },
       ]);
       await expectRoundTrip(ctx, created, prepared);

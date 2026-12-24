@@ -201,7 +201,7 @@ interface PreparedCommand {
  * @example
  * ```typescript
  * const writer = ocp.OpenCapTable.register.writer({ index });
- * await writer.update([{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+ * await writer.update([{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
  * ```
  */
 export class RegisterWriter {

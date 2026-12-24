@@ -8,7 +8,7 @@ import {
 } from '../../src/functions/OpenCapTable/capTable/batch';
 import { convertToDaml, convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import { buildUpdateCommand, CapTableUpdate, readUpdateResult } from '../../src/functions/OpenCapTable/capTable/update';
-import type { StateRestatement, UpdateOperation } from '../../src/types/register';
+import type { LotCorrection, UpdateOperation } from '../../src/types/register';
 import { baseBook, stakeholder } from '../register/bookFixtures';
 import {
   ANCHOR,
@@ -30,18 +30,11 @@ function argumentOf(command: { command: unknown }): Fairmint.OpenCapTable.CapTab
   return decodeChoice(Fairmint.OpenCapTable.CapTable.CapTable_Update, exerciseOf(command).choiceArgument);
 }
 
-const STATE: StateRestatement = {
+const CORRECTION: LotCorrection = {
   security_id: 'S-A1',
-  issue_date: '2024-01-01',
   last_event_date: '2024-02-01',
-  origin_transaction_id: 'ISS-S-A1',
-  quantity: '900.0',
-  stakeholder_id: 'SH-A',
-  stock_class_id: 'CLS-A',
-  vesting: { kind: 'none' },
+  vesting: { kind: 'tranches', tranches: [{ date: '2025-01-01', amount: '900.0' }] },
   snapshot: null,
-  accelerated_since_snapshot: null,
-  derived_ids: false,
 };
 
 const RESULT = {
@@ -55,8 +48,9 @@ const RESULT = {
       { tag: 'OcfRecordCidStockIssuance', value: 'cid-issuance' },
     ],
   ],
-  states: [['S-B1', 'state-S-B1']],
-  epochs: [['CLS-A', 'epoch-CLS-A-2']],
+  lots: [['S-B1', 'lot-S-B1']],
+  non_stock: [['S-W1', 'non-stock-S-W1']],
+  class_splits: [['CLS-A', 'splits-CLS-A-2']],
   shards: [['00000000', 'shard-a']],
 };
 
@@ -75,10 +69,10 @@ describe('CapTableUpdate', () => {
 
     const command = new CapTableUpdate(PARAMS)
       .create('stakeholder', STAKEHOLDER)
-      .stockTransfer({ transfer: TRANSFER, resulting: [toBuyer], balance })
-      .stockConsolidation({ consolidation, resultingIssuance: consolidated })
+      .create('stockTransfer', TRANSFER, [toBuyer, balance])
+      .create('stockConsolidation', consolidation, [consolidated])
       .vestingSnapshot({ securityId: 'S-V1', asOf: '2025-03-01', vested: '40.50' })
-      .preSplitShard('00000000')
+      .splitShard('00000000')
       .build();
 
     expect(command.actAs).toEqual([TRANSFER_AGENT]);
@@ -91,192 +85,120 @@ describe('CapTableUpdate', () => {
     const argument = argumentOf(command);
     expect(argument.batch_id).toBeNull();
     expect(argument.inputs).toEqual(DAML_INPUTS);
-    expect(argument.operations).toEqual(
-      [
-        { tag: 'ApplyRecord', value: convertToDaml('stakeholder', STAKEHOLDER) },
-        {
-          tag: 'ApplyStockTransfer',
-          value: {
-            transfer: convertToDamlData('stockTransfer', TRANSFER),
-            resulting: [convertToDamlData('stockIssuance', toBuyer)],
-            balance: convertToDamlData('stockIssuance', balance),
-          },
+    expect(argument.operations).toEqual([
+      { tag: 'UpdateCreate', value: { record: convertToDaml('stakeholder', STAKEHOLDER), outputs: [] } },
+      {
+        tag: 'UpdateCreate',
+        value: {
+          record: convertToDaml('stockTransfer', TRANSFER),
+          outputs: [convertToDamlData('stockIssuance', toBuyer), convertToDamlData('stockIssuance', balance)],
         },
-        {
-          tag: 'ApplyStockConsolidation',
-          value: {
-            consolidation: convertToDamlData('stockConsolidation', consolidation),
-            resulting_issuance: convertToDamlData('stockIssuance', consolidated),
-          },
-        },
-        { tag: 'ApplyVestingSnapshot', value: { security_id: 'S-V1', as_of: '2025-03-01', vested: '40.5' } },
-        { tag: 'ApplyPreSplitShard', value: { prefix: '00000000' } },
-      ].map((value) => ({ tag: 'UpdateCreate', value }))
-    );
-  });
-
-  it('writes a stock event without a balance as None', () => {
-    const cancellation = {
-      object_type: 'TX_STOCK_CANCELLATION' as const,
-      id: 'CX-1',
-      date: '2025-03-01',
-      security_id: 'S-A1',
-      quantity: '1000',
-      reason_text: 'Repriced',
-    };
-    const [operation] = argumentOf(new CapTableUpdate(PARAMS).stockCancellation({ cancellation }).build()).operations;
-    expect(operation).toEqual({
-      tag: 'UpdateCreate',
-      value: {
-        tag: 'ApplyStockCancellation',
-        value: { cancellation: convertToDamlData('stockCancellation', cancellation), balance: null },
       },
-    });
+      {
+        tag: 'UpdateCreate',
+        value: {
+          record: convertToDaml('stockConsolidation', consolidation),
+          outputs: [convertToDamlData('stockIssuance', consolidated)],
+        },
+      },
+      { tag: 'UpdateVestingSnapshot', value: { security_id: 'S-V1', as_of: '2025-03-01', vested: '40.5' } },
+      { tag: 'UpdateSplitShard', value: { prefix: '00000000' } },
+    ]);
   });
 
-  it('builds corrections, class operations and a batch’s ID in the order given', () => {
+  it('builds corrections and a batch’s ID in the order given', () => {
     const corrected = issuance({ quantity: '900' });
     const command = new CapTableUpdate({ ...PARAMS, batchId: 'batch-1' })
-      .freezeClass('CLS-A')
       .edit('stockIssuance', corrected)
-      .setState(STATE)
       .delete('stakeholder', 'SH-B')
-      .endState('S-A9')
-      .withdrawSplit('CLS-A')
-      .unfreezeClass('CLS-A')
+      .correctLot(CORRECTION)
+      .correctLot({ ...CORRECTION, security_id: 'S-A2', vesting: null })
+      .correctLot({
+        ...CORRECTION,
+        security_id: 'S-A3',
+        vesting: { kind: 'on_terms', vesting_terms_id: 'VT' },
+        snapshot: { as_of: '2024-02-01', vested: '10.0' },
+      })
       .build();
     const argument = argumentOf(command);
     expect(argument.batch_id).toBe('batch-1');
     expect(argument.operations).toEqual([
-      { tag: 'UpdateFreezeClass', value: 'CLS-A' },
-      { tag: 'UpdateCorrect', value: { tag: 'RestateEdit', value: convertToDaml('stockIssuance', corrected) } },
+      { tag: 'UpdateEdit', value: { record: convertToDaml('stockIssuance', corrected) } },
+      { tag: 'UpdateDelete', value: { object: { object_type: 'OcfObjectTypeStakeholder', object_id: 'SH-B' } } },
       {
-        tag: 'UpdateCorrect',
+        tag: 'UpdateCorrectLot',
         value: {
-          tag: 'RestateSetState',
-          value: {
-            ...STATE,
-            quantity: '900',
-            vesting: { tag: 'StockVestingNone', value: {} },
-            seq: null,
-            hold_events_through: null,
-          },
+          security_id: 'S-A1',
+          last_event_date: '2024-02-01',
+          vesting: { tag: 'LotVestingTranches', value: [{ date: '2025-01-01', amount: '900' }] },
+          snapshot: null,
         },
       },
       {
-        tag: 'UpdateCorrect',
-        value: { tag: 'RestateDelete', value: { object_type: 'OcfObjectTypeStakeholder', object_id: 'SH-B' } },
+        tag: 'UpdateCorrectLot',
+        value: { security_id: 'S-A2', last_event_date: '2024-02-01', vesting: null, snapshot: null },
       },
-      { tag: 'UpdateCorrect', value: { tag: 'RestateEndState', value: 'S-A9' } },
-      { tag: 'UpdateWithdrawSplit', value: 'CLS-A' },
-      { tag: 'UpdateUnfreezeClass', value: 'CLS-A' },
+      {
+        tag: 'UpdateCorrectLot',
+        value: {
+          security_id: 'S-A3',
+          last_event_date: '2024-02-01',
+          vesting: { tag: 'LotVestingOnTerms', value: 'VT' },
+          snapshot: { as_of: '2024-02-01', vested: '10' },
+        },
+      },
     ]);
-  });
-
-  it('builds a split’s unit settlement', () => {
-    const event = { objectType: 'TX_STOCK_TRANSFER' as const, objectId: 'TR-1' };
-    const operations: UpdateOperation[] = [
-      { kind: 'splitUnitsIssuance', splitId: 'SPLIT-1', issuanceId: 'ISS-S-A1', mode: 'scaled' },
-      {
-        kind: 'splitUnitsIssuance',
-        splitId: 'SPLIT-1',
-        issuanceId: 'test-1:issuance',
-        mode: 'stated',
-        writtenBy: { event, sourceSeq: 2 },
-      },
-      {
-        kind: 'splitUnitsEvent',
-        splitId: 'SPLIT-1',
-        event,
-        originIssuanceIds: ['ISS-S-A1'],
-        originOffsets: ['0'],
-        outputIssuanceIds: ['ISS-S-B1'],
-      },
-      { kind: 'splitUnitsHold', splitId: 'SPLIT-1', holdId: 'H-1', originIssuanceId: 'ISS-S-A1', originOffset: '1.50' },
-      { kind: 'splitUnitsState', splitId: 'SPLIT-1', securityId: 'S-B1', offset: '0' },
-    ];
-    const record = { object_type: 'OcfObjectTypeTxStockTransfer', object_id: 'TR-1' };
-    expect(argumentOf(buildUpdateCommand(PARAMS, operations)).operations).toEqual(
-      [
-        {
-          tag: 'SplitUnitsIssuance',
-          value: { split_id: 'SPLIT-1', issuance_id: 'ISS-S-A1', mode: 'SplitScaled', written_by: null },
-        },
-        {
-          tag: 'SplitUnitsIssuance',
-          value: {
-            split_id: 'SPLIT-1',
-            issuance_id: 'test-1:issuance',
-            mode: 'SplitStated',
-            written_by: { record, source_seq: '2' },
-          },
-        },
-        {
-          tag: 'SplitUnitsEvent',
-          value: {
-            split_id: 'SPLIT-1',
-            record,
-            origin_issuance_ids: ['ISS-S-A1'],
-            origin_offsets: ['0'],
-            output_issuance_ids: ['ISS-S-B1'],
-          },
-        },
-        {
-          tag: 'SplitUnitsHold',
-          value: { split_id: 'SPLIT-1', hold_id: 'H-1', origin_issuance_id: 'ISS-S-A1', origin_offset: '1.5' },
-        },
-        { tag: 'SplitUnitsState', value: { split_id: 'SPLIT-1', security_id: 'S-B1', offset: '0' } },
-      ].map((value) => ({ tag: 'UpdateCorrect', value }))
-    );
   });
 
   it('takes any number of operations but not none', () => {
     expect(() => new CapTableUpdate(PARAMS).build()).toThrow('CapTable_Update needs at least one operation');
-    const many = Array.from({ length: 1200 }, (_, n): UpdateOperation => ({ kind: 'endState', securityId: `S-${n}` }));
+    const many = Array.from({ length: 1200 }, (_, n): UpdateOperation => ({
+      kind: 'delete',
+      type: 'stakeholder',
+      objectId: `SH-${n}`,
+    }));
     expect(argumentOf(buildUpdateCommand(PARAMS, many)).operations).toHaveLength(1200);
   });
 
   it('refuses at the call what no update can carry', () => {
     const update = () => new CapTableUpdate(PARAMS);
-    expect(() => update().operation({ kind: 'record', type: 'issuer', data: {} } as never)).toThrow(
+    const refused = (operation: object): jest.JestMatchers<unknown> =>
+      expect(() => update().operation(operation as never));
+    refused({ kind: 'create', type: 'issuer', data: {} }).toThrow(
       'the issuer record is written when the cap table is created'
     );
-    expect(() => update().operation({ kind: 'record', type: 'stockTransfer', data: TRANSFER } as never)).toThrow(
-      'write a stock transfer with its issuances'
+    refused({ kind: 'create', type: 'stockHold', data: {} }).toThrow('holds are placed by CapTable_PlaceHolds');
+    refused({ kind: 'create', type: 'stakeholder', data: STAKEHOLDER, outputs: [issuance()] }).toThrow(
+      'a stakeholder is not a stock event and takes no outputs'
     );
-    expect(() => update().operation({ kind: 'edit', type: 'stockHold', data: { id: 'H-1' } } as never)).toThrow(
-      'hold records are never restated'
+    refused({ kind: 'edit', type: 'stockHold', data: { id: 'H-1' } }).toThrow('hold records are never corrected');
+    refused({ kind: 'delete', type: 'issuer', objectId: 'ISS-1' }).toThrow('Not an entity type an update deletes');
+    refused({ kind: 'apply' }).toThrow('Unknown CapTable_Update operation kind');
+    refused({ kind: 'delete', type: 'stakeholder', objectId: 'SH-1', extra: 1 }).toThrow(OcpValidationError);
+    refused({ kind: 'correctLot', lot: { ...CORRECTION, last_event_date: '2024-2-1' } }).toThrow(
+      'Expected a Daml Date (YYYY-MM-DD)'
     );
-    expect(() => update().operation({ kind: 'delete', type: 'issuer', objectId: 'ISS-1' } as never)).toThrow(
-      'Not an entity type an update deletes'
+    refused({ kind: 'correctLot', lot: { ...CORRECTION, vesting: { kind: 'monthly' } } }).toThrow(
+      'Unknown lot vesting kind'
     );
-    expect(() => update().operation({ kind: 'apply' } as never)).toThrow('Unknown CapTable_Update operation kind');
-    expect(() => update().operation({ kind: 'endState', securityId: 'S-1', extra: 1 } as never)).toThrow(
+    refused({ kind: 'correctLot', lot: { security_id: 'S-A1', last_event_date: '2024-02-01' } }).toThrow(
       OcpValidationError
     );
-    expect(() => update().preSplitShard('0000')).toThrow('A shard prefix is 8 to 256 bits');
+    expect(() => update().splitShard('0000')).toThrow('A shard prefix is 8 to 256 bits');
     expect(() => update().create('stakeholder', { ...STAKEHOLDER, id: 7 } as never)).toThrow(OcpValidationError);
-    const { accelerated_since_snapshot: _, ...unstated } = STATE;
-    expect(() => update().setState(unstated as StateRestatement)).toThrow(
-      'A restated state states the shares accelerated since its snapshot'
-    );
-    const { derived_ids: __, ...unsure } = STATE;
-    expect(() => update().setState(unsure as StateRestatement)).toThrow(
-      'A restated state states whether the register ever chose an ID under its security (true when unsure)'
-    );
-    expect(() => update().setState({ ...STATE, derived_ids: 'false' } as never)).toThrow(OcpValidationError);
-    expect(() => update().setState({ ...STATE, seq: -1 })).toThrow("a state's seq is not negative");
   });
 
   it('resolves the inputs from a key index, and refuses what the book does not hold', () => {
     const withIndex = { capTableContractId: ANCHOR, transferAgent: TRANSFER_AGENT, index: baseBook().index() };
     const command = new CapTableUpdate(withIndex).edit('stakeholder', stakeholder('SH-B')).build();
     expect(argumentOf(command).inputs.records).toEqual([{ tag: 'OcfRecordCidStakeholder', value: 'cid-SH-B' }]);
-    expect(() => new CapTableUpdate(withIndex).endState('S-X').build()).toThrow(
+    expect(() => new CapTableUpdate(withIndex).delete('stakeholder', 'SH-X').build()).toThrow(
       expect.objectContaining({ classification: 'register_inputs_missing' })
     );
     expect(() =>
-      new CapTableUpdate({ capTableContractId: ANCHOR, transferAgent: TRANSFER_AGENT }).endState('S-X').build()
+      new CapTableUpdate({ capTableContractId: ANCHOR, transferAgent: TRANSFER_AGENT })
+        .delete('stakeholder', 'SH-X')
+        .build()
     ).toThrow('Give the update its inputs, or a key index to resolve them from');
   });
 
@@ -284,13 +206,13 @@ describe('CapTableUpdate', () => {
     const update = new CapTableUpdate(PARAMS)
       .create('stakeholder', STAKEHOLDER)
       .delete('stockClass', 'CLS-X')
-      .setState(STATE)
-      .freezeClass('CLS-A');
+      .correctLot(CORRECTION)
+      .splitShard('00000000');
     expect(update.getDetailedSummary()).toEqual([
-      { index: 0, kind: 'record', entityType: 'stakeholder', id: 'SH-B' },
+      { index: 0, kind: 'create', entityType: 'stakeholder', id: 'SH-B' },
       { index: 1, kind: 'delete', entityType: 'stockClass', id: 'CLS-X' },
-      { index: 2, kind: 'setState', securityId: 'S-A1' },
-      { index: 3, kind: 'freezeClass', id: 'CLS-A' },
+      { index: 2, kind: 'correctLot', securityId: 'S-A1' },
+      { index: 3, kind: 'splitShard', id: '00000000' },
     ]);
     expect(update.size).toBe(4);
     expect(update.clear().isEmpty).toBe(true);
@@ -305,8 +227,9 @@ describe('readUpdateResult', () => {
       { entityType: 'stakeholder', objectId: 'SAME-ID', contractId: 'cid-stakeholder' },
       { entityType: 'stockIssuance', objectId: 'SAME-ID', contractId: 'cid-issuance' },
     ]);
-    expect([...result.states]).toEqual([['S-B1', 'state-S-B1']]);
-    expect([...result.epochs]).toEqual([['CLS-A', 'epoch-CLS-A-2']]);
+    expect([...result.lots]).toEqual([['S-B1', 'lot-S-B1']]);
+    expect([...result.nonStock]).toEqual([['S-W1', 'non-stock-S-W1']]);
+    expect([...result.classSplits]).toEqual([['CLS-A', 'splits-CLS-A-2']]);
     expect([...result.shards]).toEqual([['00000000', 'shard-a']]);
   });
 
@@ -324,17 +247,17 @@ describe('readUpdateResult', () => {
           { tag: 'OcfRecordCidStockClass', value: 'cid-class' },
         ],
       ],
-      states: [
-        ['A', 'state-1'],
-        ['A 1', 'state-2'],
+      lots: [
+        ['A', 'lot-1'],
+        ['A 1', 'lot-2'],
       ],
     };
     const result = readUpdateResult(transaction([anchorExercise('CapTable_Update', created)]));
     expect(new Set(result.records.map((record) => record.contractId))).toEqual(new Set(['cid-terms', 'cid-class']));
-    expect(result.states).toEqual(
+    expect(result.lots).toEqual(
       new Map([
-        ['A', 'state-1'],
-        ['A 1', 'state-2'],
+        ['A', 'lot-1'],
+        ['A 1', 'lot-2'],
       ])
     );
   });

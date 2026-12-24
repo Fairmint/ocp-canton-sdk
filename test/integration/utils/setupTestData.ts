@@ -2,7 +2,7 @@
  * Test data for integration tests.
  *
  * These utilities create consistent OCF test fixtures for the LocalNet suites that write an OpenCapTable-v36 book
- * through `CapTable_Apply` / `CapTable_Restate` as the transfer agent. They hold no ledger access, so they run in unit
+ * through `CapTable_Update` / `CapTable_Restate` as the transfer agent. They hold no ledger access, so they run in unit
  * tests too; the book helpers live in `testBook.ts`.
  */
 

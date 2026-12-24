@@ -1,5 +1,5 @@
 /**
- * Integration tests for acceptance types via `CapTable_Apply`.
+ * Integration tests for acceptance types via `CapTable_Update`.
  *
  * Tests creating, reading, editing and deleting:
  * - StockAcceptance
@@ -98,10 +98,10 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const stockAcceptanceData = createTestStockAcceptanceData({
       id: generateTestId('stock-accept'),
       security_id: stockSecurity.securityId,
-      comments: ['Stock acceptance created via CapTable_Apply'],
+      comments: ['Stock acceptance created via CapTable_Update'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stockAcceptance', data: stockAcceptanceData },
+      { kind: 'create', type: 'stockAcceptance', data: stockAcceptanceData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.stockAcceptance.get({
@@ -111,7 +111,7 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     expect(readBack.data).toMatchObject({
       object_type: 'TX_STOCK_ACCEPTANCE',
       security_id: stockSecurity.securityId,
-      comments: ['Stock acceptance created via CapTable_Apply'],
+      comments: ['Stock acceptance created via CapTable_Update'],
     });
   });
 
@@ -124,10 +124,10 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const warrantAcceptanceData = createTestWarrantAcceptanceData({
       id: generateTestId('warrant-accept'),
       security_id: warrantSecurity.securityId,
-      comments: ['Warrant acceptance created via CapTable_Apply'],
+      comments: ['Warrant acceptance created via CapTable_Update'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'warrantAcceptance', data: warrantAcceptanceData },
+      { kind: 'create', type: 'warrantAcceptance', data: warrantAcceptanceData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.warrantAcceptance.get({
@@ -149,10 +149,10 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const convertibleAcceptanceData = createTestConvertibleAcceptanceData({
       id: generateTestId('conv-accept'),
       security_id: convertibleSecurity.securityId,
-      comments: ['Convertible acceptance created via CapTable_Apply'],
+      comments: ['Convertible acceptance created via CapTable_Update'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'convertibleAcceptance', data: convertibleAcceptanceData },
+      { kind: 'create', type: 'convertibleAcceptance', data: convertibleAcceptanceData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.convertibleAcceptance.get({
@@ -174,10 +174,10 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const equityAcceptanceData = createTestEquityCompensationAcceptanceData({
       id: generateTestId('equity-accept'),
       security_id: equitySecurity.securityId,
-      comments: ['Equity compensation acceptance created via CapTable_Apply'],
+      comments: ['Equity compensation acceptance created via CapTable_Update'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'equityCompensationAcceptance', data: equityAcceptanceData },
+      { kind: 'create', type: 'equityCompensationAcceptance', data: equityAcceptanceData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.equityCompensationAcceptance.get({
@@ -208,10 +208,10 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const equityAcceptance = createTestEquityCompensationAcceptanceData({ security_id: equitySecurity.securityId });
 
     const records = await applyOperations(book, [
-      { kind: 'record', type: 'stockAcceptance', data: stockAcceptance },
-      { kind: 'record', type: 'warrantAcceptance', data: warrantAcceptance },
-      { kind: 'record', type: 'convertibleAcceptance', data: convertibleAcceptance },
-      { kind: 'record', type: 'equityCompensationAcceptance', data: equityAcceptance },
+      { kind: 'create', type: 'stockAcceptance', data: stockAcceptance },
+      { kind: 'create', type: 'warrantAcceptance', data: warrantAcceptance },
+      { kind: 'create', type: 'convertibleAcceptance', data: convertibleAcceptance },
+      { kind: 'create', type: 'equityCompensationAcceptance', data: equityAcceptance },
     ]);
 
     expect(records.size).toBe(4);
@@ -230,7 +230,7 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
     const stockAcceptanceData = createTestStockAcceptanceData({ security_id: stockSecurity.securityId });
     expect(stockAcceptanceData.comments).toBeUndefined();
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stockAcceptance', data: stockAcceptanceData },
+      { kind: 'create', type: 'stockAcceptance', data: stockAcceptanceData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.stockAcceptance.get({
@@ -252,7 +252,7 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       security_id: stockSecurity.securityId,
       comments: ['Original comment'],
     });
-    await applyOperations(book, [{ kind: 'record', type: 'stockAcceptance', data: stockAcceptanceData }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stockAcceptance', data: stockAcceptanceData }]);
 
     const edited = await applyOperations(book, [
       {
@@ -279,7 +279,7 @@ createIntegrationTestSuite('Acceptance Type operations', (getContext) => {
       id: generateTestId('delete-stock-accept'),
       security_id: stockSecurity.securityId,
     });
-    await applyOperations(book, [{ kind: 'record', type: 'stockAcceptance', data: stockAcceptanceData }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stockAcceptance', data: stockAcceptanceData }]);
     expect((await readTestBook(book)).record('stockAcceptance', stockAcceptanceData.id)).not.toBeNull();
 
     await applyOperations(book, [{ kind: 'delete', type: 'stockAcceptance', objectId: stockAcceptanceData.id }]);

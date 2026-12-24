@@ -1040,7 +1040,7 @@ interface CapTableMethods {
   /** Build `CapTable_PlaceHolds`: one hold per lot under one reference */
   buildPlaceHolds: typeof buildPlaceHoldsCommand;
   readPlaceHoldsResult: typeof readPlaceHoldsResult;
-  /** Build `CapTable_CancelHolds`: whole holds, current or voided */
+  /** Build `CapTable_CancelHolds`: whole holds, current or void */
   buildCancelHolds: typeof buildCancelHoldsCommand;
   readCancelHoldsResult: typeof readCancelHoldsResult;
   /** Build `CapTable_Settle`, for tests and tooling; production settles through the trade desk */

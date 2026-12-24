@@ -5,39 +5,33 @@
  * shows a change to a person before it is written can ask for them.
  */
 
+import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { UpdateOperation } from '../types/register';
-import { reviewClassTotals } from './classTotals';
-import { findCorrectionProblems } from './corrections';
 import { todayUtc } from './dates';
+import { recordsToReviewForSplit } from './lateSplits';
 import { DEFAULT_MAX_REQUEST_SIZE } from './limits';
+import { findLotsToCorrect } from './lotCorrections';
 import { toUnits } from './numeric';
-import { createdRecords } from './references';
+import { createdRecords, namesAnyInstrument, resultingSecurities } from './references';
 import type { RegisterIndex } from './registerIndex';
 import { estimateRequestSize } from './requestSize';
-import { splitsOnOrBefore } from './splits';
-import { findVestingDifferences } from './vestingChanges';
+import { splitsDatedIn } from './splits';
 
 /** Something to look at again in an update. */
 export interface UpdateWarning {
   /**
-   * - `acceleration_left`: an acceleration stays on a lot whose issuance is deleted
-   * - `class_total`: the lots a deleted event leaves outstanding are not what its records account for
-   * - `shared_lot`: a lot of another class keeps the quantity it had with the part of a deleted event
+   * - `lot_to_correct`: the update leaves a lot behind its records; on a lot the update writes, the ledger refuses that
+   * - `split_behind_records`: a split is recorded on or before the date of records of its class
+   * - `shared_lot`: a lot that several events result in keeps its quantity when one of them is deleted
    * - `moved_across_split`: a corrected issuance has a date in other units and the quantity it had
-   * - `same_day_split_order`: a split goes after one of its day that the SDK applies later, by record ID
-   * - `acceleration_out_of_order`: an acceleration comes after a later one, and the lot's tranches are not corrected
-   * - `vesting_differs`: a corrected or restated lot has other vesting than its records give
    * - `acceleration_past_split`: an acceleration is dated ahead, on or after a split that has yet to come
    * - `request_size`: the update is likely above the synchronizer's request size
    */
   kind:
-    | 'acceleration_left'
-    | 'class_total'
+    | 'lot_to_correct'
+    | 'split_behind_records'
     | 'shared_lot'
     | 'moved_across_split'
-    | 'same_day_split_order'
-    | 'acceleration_out_of_order'
-    | 'vesting_differs'
     | 'acceleration_past_split'
     | 'request_size';
   /** The operation it is about, by place; `null` for the whole update */
@@ -53,23 +47,18 @@ export interface UpdateWarningOptions {
   maxRequestSize?: number;
 }
 
+const recordKey = (entityType: OcfEntityType, objectId: string): string => `${entityType}:${objectId}`;
+
 type Add = (kind: UpdateWarning['kind'], operationIndex: number | null, message: string) => void;
 
 function checkMovedIssuance(index: RegisterIndex, operation: UpdateOperation, place: number, add: Add): void {
   if (operation.kind !== 'edit' || operation.type !== 'stockIssuance') return;
   const { data } = operation;
   const before = index.record('stockIssuance', data.id)?.data;
-  const splits = index.epochOf(data.stock_class_id)?.epoch.splits;
-  if (
-    before === undefined ||
-    before === null ||
-    splits === undefined ||
-    before.stock_class_id !== data.stock_class_id
-  ) {
-    return;
-  }
-  if (splitsOnOrBefore(splits, before.date) === splitsOnOrBefore(splits, data.date)) return;
-  if (toUnits(before.quantity) !== toUnits(data.quantity)) return;
+  const splits = index.classSplitsOf(data.stock_class_id)?.classSplits.splits ?? [];
+  if (before?.stock_class_id !== data.stock_class_id) return;
+  const [first, last] = before.date < data.date ? [before.date, data.date] : [data.date, before.date];
+  if (splitsDatedIn(splits, first, last).length === 0 || toUnits(before.quantity) !== toUnits(data.quantity)) return;
   add(
     'moved_across_split',
     place,
@@ -77,16 +66,46 @@ function checkMovedIssuance(index: RegisterIndex, operation: UpdateOperation, pl
   );
 }
 
-function checkSplitOrder(index: RegisterIndex, operation: UpdateOperation, place: number, add: Add): void {
-  if (operation.kind !== 'record' || operation.type !== 'stockClassSplit') return;
+function checkSplit(
+  index: RegisterIndex,
+  operation: UpdateOperation,
+  place: number,
+  corrected: ReadonlySet<string>,
+  add: Add
+): void {
+  if (operation.kind !== 'create' || operation.type !== 'stockClassSplit') return;
   const { id, date, stock_class_id: stockClassId } = operation.data;
-  const later = index.epochOf(stockClassId)?.epoch.splits.find((split) => split.date === date && split.split_id > id);
-  if (later === undefined) return;
-  add(
-    'same_day_split_order',
-    place,
-    `Split ${id} goes after split ${later.split_id} of the same day, while validateOcfBook and planBook apply the splits of a day by record ID: rounding can differ unless both ratios are whole`
+  const behind = recordsToReviewForSplit(index, stockClassId, date).filter(
+    ({ entityType, objectId }) => !corrected.has(recordKey(entityType, objectId))
   );
+  if (behind.length === 0) return;
+  add(
+    'split_behind_records',
+    place,
+    `Split ${id} of ${date} is recorded behind ${behind.length} records of stock class ${stockClassId} dated on or after it, which this update leaves as they are: correct those that state shares or prices from before it (recordsToReviewForSplit)`
+  );
+}
+
+function checkSharedLots(
+  index: RegisterIndex,
+  operation: UpdateOperation,
+  place: number,
+  corrected: ReadonlySet<string>,
+  add: Add
+): void {
+  if (operation.kind !== 'delete' || !namesAnyInstrument(operation.type)) return;
+  const data: object | null | undefined = index.record(operation.type, operation.objectId)?.data;
+  if (data === undefined || data === null) return;
+  for (const securityId of resultingSecurities(operation.type, data)) {
+    const issuance = index.issuanceOf(securityId);
+    if (issuance?.entityType !== 'stockIssuance' || issuance.data === null) continue;
+    if (corrected.has(recordKey('stockIssuance', issuance.objectId))) continue;
+    add(
+      'shared_lot',
+      place,
+      `Security ${securityId} keeps its ${issuance.data.quantity} shares when ${operation.type} ${operation.objectId}, which results in it, is deleted: correct its issuance in this update if that event's part goes`
+    );
+  }
 }
 
 function checkAcceleration(
@@ -96,43 +115,18 @@ function checkAcceleration(
   today: string,
   add: Add
 ): void {
-  if (operation.kind !== 'record' || operation.type !== 'vestingAcceleration') return;
+  if (operation.kind !== 'create' || operation.type !== 'vestingAcceleration') return;
   const { id, date, security_id: securityId } = operation.data;
-  const state = index.stateOf(securityId)?.state;
-  if (state === undefined || date <= today) return;
-  const split = index
-    .epochOf(state.stock_class_id)
-    ?.epoch.splits.find((candidate) => candidate.date > today && candidate.date <= date);
+  const lot = index.lotOf(securityId)?.lot;
+  if (lot?.ended !== null || lot.vesting.kind !== 'tranches' || date <= today) return;
+  const splits = index.classSplitsOf(lot.stock_class_id)?.classSplits.splits ?? [];
+  const [split] = splitsDatedIn(splits, today, date);
   if (split === undefined) return;
   add(
     'acceleration_past_split',
     place,
     `TX_VESTING_ACCELERATION ${id} is dated ${date}, after split ${split.split_id} of ${split.date}, which is still to come: write it once the split has taken effect`
   );
-}
-
-function checkVesting(index: RegisterIndex, operations: readonly UpdateOperation[], today: string, add: Add): void {
-  for (const { cause, securityId, operationIndex, isOnTerms } of findVestingDifferences(index, operations, today)) {
-    if (cause === 'late') {
-      add(
-        'acceleration_out_of_order',
-        operationIndex,
-        `An acceleration of security ${securityId} comes after a later acceleration or split, and would leave its tranches different from those in date order: write what accelerationOperations returns for all of the update's accelerations together`
-      );
-    } else if (isOnTerms) {
-      add(
-        'vesting_differs',
-        operationIndex,
-        `Security ${securityId} is on vesting terms, and its snapshot or the shares accelerated since it may count an acceleration that this update corrects: state both again (restateLotAfter), or apply the TA's next snapshot`
-      );
-    } else {
-      add(
-        'vesting_differs',
-        operationIndex,
-        `The update leaves security ${securityId} with other vesting than its issuance and accelerations give, and the register does not compare them: set the state that restateLotAfter returns, or check the one that is set`
-      );
-    }
-  }
 }
 
 /**
@@ -150,30 +144,26 @@ export function findUpdateWarnings(
   const add: Add = (kind, operationIndex, message) => {
     warnings.push({ kind, operationIndex, message });
   };
-  for (const { kind, severity, operationIndex, message } of findCorrectionProblems(index, operations)) {
-    if (severity === 'warning' && kind === 'acceleration_left') add(kind, operationIndex, message);
+  const corrected = new Set<string>();
+  for (const operation of operations) {
+    if (operation.kind === 'edit') corrected.add(recordKey(operation.type, operation.data.id));
+    if (operation.kind === 'delete') corrected.add(recordKey(operation.type, operation.objectId));
   }
-  const { changes, uncorrected } = reviewClassTotals(index, operations);
-  for (const { stockClassId, expected, actual } of changes) {
+  for (const { securityId, reason, operationIndex } of findLotsToCorrect(index, operations)) {
     add(
-      'class_total',
-      null,
-      `Stock class ${stockClassId} would have ${actual} shares outstanding after the correction, and its records account for ${expected}: compare it with the corrected records (compareClassTotals)`
-    );
-  }
-  for (const { securityId, stockClassId, quantity, operationIndex } of uncorrected) {
-    add(
-      'shared_lot',
-      operationIndex,
-      `Security ${securityId} of stock class ${stockClassId} stays with the ${quantity} shares it had, and the deleted event had a part in them: correct its quantity in this update if the part goes, and compare the class with the corrected records (compareClassTotals)`
+      'lot_to_correct',
+      operationIndex < operations.length ? operationIndex : null,
+      reason === 'splits'
+        ? `The lot of security ${securityId} does not reflect its class's splits as they stand, and its next event is refused until it does: add what withLotCorrections gives`
+        : `The update changes what vests on security ${securityId} without stating it: add what withLotCorrections gives`
     );
   }
   operations.forEach((operation, place) => {
     checkMovedIssuance(index, operation, place, add);
-    checkSplitOrder(index, operation, place, add);
+    checkSplit(index, operation, place, corrected, add);
+    checkSharedLots(index, operation, place, corrected, add);
     checkAcceleration(index, operation, place, today, add);
   });
-  checkVesting(index, operations, today, add);
   const size = estimateRequestSize(index, operations);
   if (size > maxRequestSize) {
     const created = operations.flatMap(createdRecords).length;

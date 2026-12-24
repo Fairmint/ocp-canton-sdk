@@ -263,12 +263,8 @@ function applyRegisterRules(
     if (!view.ok) throw registerRuleError(view, contractId, templateId, operation);
     return;
   }
-  const key =
-    template.kind === 'anchor'
-      ? context.cap_table_id
-      : createArgument[
-          template.kind === 'state' ? 'security_id' : template.kind === 'epoch' ? 'stock_class_id' : 'prefix'
-        ];
+  const keyField = { lot: 'security_id', nonStock: 'security_id', classSplits: 'stock_class_id', shard: 'prefix' };
+  const key = template.kind === 'anchor' ? context.cap_table_id : createArgument[keyField[template.kind]];
   if (typeof key !== 'string') return;
   const view = checkRegisterContractView(
     views,

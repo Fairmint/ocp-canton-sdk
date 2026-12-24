@@ -28,7 +28,7 @@ createIntegrationTestSuite('Stakeholder operations', (getContext) => {
       name: { legal_name: 'John Doe', first_name: 'John', last_name: 'Doe' },
       stakeholder_type: 'INDIVIDUAL',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
 
     // Read back as OCF
     const ocfResult = await ctx.ocp.OpenCapTable.stakeholder.get({
@@ -55,7 +55,7 @@ createIntegrationTestSuite('Stakeholder operations', (getContext) => {
       name: { legal_name: 'Venture Capital Fund LP' },
       stakeholder_type: 'INSTITUTION',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: created.get(stakeholder.id)?.contractId ?? '',

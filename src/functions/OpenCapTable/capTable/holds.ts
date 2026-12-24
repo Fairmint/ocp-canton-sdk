@@ -37,7 +37,7 @@ const CANCEL_HOLDS_CHOICE = 'CapTable_CancelHolds';
 export interface PlaceHoldsParams extends CapTableAnchorRef {
   /** The transfer agent: the choice's controller */
   transferAgent: string;
-  /** The lots' states and their class's epoch, and the lots' origin issuances for settlement holds */
+  /** The lots, their class's splits and the lots' issuances (`register.resolvePlaceHoldsInputs`) */
   inputs: BookInputs;
   holdType: HoldType;
   /** The settlement ID, or the stop's case or order reference; not already open on any lot */
@@ -53,11 +53,11 @@ export interface PlaceHoldsParams extends CapTableAnchorRef {
 export interface CancelHoldsParams extends CapTableAnchorRef {
   /** The transfer agent: the choice's controller */
   transferAgent: string;
-  /** The holds' states and their classes' epochs */
+  /** The holds' lots and their classes' splits (`register.resolveCancelHoldsInputs`) */
   inputs: BookInputs;
   /** The cancellations' date: on or after each lot's last event (`YYYY-MM-DD`) */
   date: string;
-  /** 1 to 50 whole holds, current or voided, settlement or stop, each once */
+  /** 1 to 50 whole holds, current or void, settlement or stop, each once */
   holds: CancelHold[];
 }
 
@@ -75,7 +75,7 @@ function requireHoldType(value: unknown): HoldType {
 /**
  * Build `CapTable_PlaceHolds`, submitted as the transfer agent. Refused locally as the ledger refuses it before it
  * reads a lot: no lot or more than 50, a lot named twice, an empty reference, a settlement lot without its quantity
- * or origin issuance, a stop with a quantity.
+ * or issuance, a stop with a quantity.
  *
  * @throws OcpValidationError for an argument the ledger would refuse
  */
@@ -120,7 +120,8 @@ export function buildPlaceHoldsCommand(params: PlaceHoldsParams): CapTableComman
 }
 
 /**
- * Read the placed holds, one per lot in the lots' order, and what the write created from the submission's ledger-effects transaction.
+ * Read the placed holds, one per lot in the lots' order, and what the write created, from the submission's ledger-effects
+ * transaction.
  *
  * @throws OcpContractError (`RESULT_NOT_FOUND`) when the transaction carries no `CapTable_PlaceHolds` result
  * @throws OcpParseError when the result does not decode
@@ -170,7 +171,7 @@ export function buildCancelHoldsCommand(params: CancelHoldsParams): CapTableComm
 }
 
 /**
- * Read the canceled holds and the lots' new states from the submission's ledger-effects transaction.
+ * Read the canceled holds and the lots' new contracts from the submission's ledger-effects transaction.
  *
  * @throws OcpContractError (`RESULT_NOT_FOUND`) when the transaction carries no `CapTable_CancelHolds` result
  * @throws OcpParseError when the result does not decode

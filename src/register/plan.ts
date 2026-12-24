@@ -4,28 +4,18 @@
  * The ledger takes stock records in date order: a split applies to what is dated before it, and a lot's records follow
  * the record that created the lot. Other instruments have no such order, so their issuances go first, where a stock
  * event may name them, and their events last, where they may name stock. An event and the stock issuances it results in
- * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. A split is an
- * update of its own (freeze, split, unfreeze), because nothing of its class may come before the freeze in one update. As
- * the book is written in date order, there is nothing to settle for it: an event parted from an issuance it writes, or
- * from a later one it is on, by a split of the class is left out of the plan.
+ * are one operation; a conversion or a reissuance that shares a lot with an earlier one only names it. As a split comes
+ * first on its day, every lot reflects its class's splits when it is written and at each of its events. An event parted
+ * from an issuance it writes, or from a later one it is on, by a split of the class is left out of the plan: their
+ * quantities are in different units.
  *
  * The plan does not judge the book: check it with `validateOcfBook` first.
  */
 
 import { OcpErrorCodes, OcpValidationError } from '../errors';
 import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
-import type {
-  OcfIssuer,
-  OcfStockCancellation,
-  OcfStockClassSplit,
-  OcfStockConsolidation,
-  OcfStockConversion,
-  OcfStockIssuance,
-  OcfStockReissuance,
-  OcfStockRepurchase,
-  OcfStockTransfer,
-} from '../types/native';
-import type { CreateRecordOperation, UpdateOperation } from '../types/register';
+import type { OcfIssuer, OcfStockClassSplit, OcfStockIssuance, OcfStockTransfer } from '../types/native';
+import type { CreateOperation, UpdateOperation } from '../types/register';
 import { txWeight } from '../utils/cantonOcfExtractor';
 import { parseOcfEntityInput } from '../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../utils/planSecurityAliases';
@@ -36,10 +26,10 @@ import {
   ISSUANCE_TYPES,
   namedBalance,
   namesAnyInstrument,
-  NON_CONSUMING_TYPES,
   outputSecurities,
   referencesOf,
   resultingSecurities,
+  usesOf,
 } from './references';
 
 /**
@@ -96,6 +86,13 @@ const DEFINITIONS: readonly OcfEntityType[] = [
   'stockPlan',
 ];
 
+/** The records that only name the security they are on, and take their place from its instrument. */
+const VESTING_RECORDS: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
+  'vestingStart',
+  'vestingEvent',
+  'vestingAcceleration',
+]);
+
 /** The stock records with a place in the date order. Vesting records are among them when they are on stock. */
 const STOCK_RECORDS: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'stockIssuance',
@@ -113,13 +110,6 @@ const STOCK_RECORDS: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
 function field(data: object, name: string): string | null {
   const value = (data as Record<string, unknown>)[name];
   return typeof value === 'string' ? value : null;
-}
-
-/** The securities a stock or vesting record is on, which must be written before it. */
-function subjectSecurities({ entityType, data }: SourceRecord): string[] {
-  if (!NON_CONSUMING_TYPES.has(entityType)) return consumedSecurities(entityType, data);
-  const securityId = field(data, 'security_id');
-  return securityId === null ? [] : [securityId];
 }
 
 function keyOf(entityType: OcfEntityType, id: string): string {
@@ -206,8 +196,7 @@ function unitKey({ record }: Unit, stockSecurities: ReadonlySet<string>): UnitKe
   const securityId = field(data, 'security_id') ?? '';
   if (definition !== -1) return [0, '', definition, '', '', position];
   const weight = txWeight(data as Record<string, unknown>);
-  const isStock =
-    STOCK_RECORDS.has(entityType) || (NON_CONSUMING_TYPES.has(entityType) && stockSecurities.has(securityId));
+  const isStock = STOCK_RECORDS.has(entityType) || (VESTING_RECORDS.has(entityType) && stockSecurities.has(securityId));
   const phase = isStock ? 2 : ISSUANCE_TYPES.has(entityType) ? 1 : 3;
   return [phase, field(data, 'date') ?? '', weight, securityId, id, position];
 }
@@ -247,7 +236,9 @@ function buildUnits(records: readonly SourceRecord[]): Unit[] {
     .map((record) => {
       const unit = { record, ...outputsOf(record) };
       const refusal =
-        disputeOver(unit, issuances, claims) ?? unitsRefusal(unit, lotsAhead(record, issuances), splitDates);
+        disputeOver(unit, issuances, claims) ??
+        missingResult(unit) ??
+        unitsRefusal(unit, lotsAhead(record, issuances), splitDates);
       return refusal === undefined ? unit : { ...unit, refusal };
     });
 }
@@ -332,6 +323,14 @@ function disputeOver(
     : `Several events result in the lot of ${shared.id}, but the ledger lets a transfer write only lots that hold exactly its quantity: ${id} moves ${quantity}`;
 }
 
+/** Why an event that must write its results cannot be written; a conversion or a reissuance may only name them. */
+function missingResult({ record: { entityType, data }, resulting, balance }: Unit): string | undefined {
+  if (entityType !== 'stockTransfer' && entityType !== 'stockConsolidation') return undefined;
+  const written = new Set([...resulting, balance].map((output) => output && field(output.data, 'security_id')));
+  const missing = resultingSecurities(entityType, data).find((securityId) => !written.has(securityId));
+  return missing === undefined ? undefined : `The source has no stock issuance of its resulting security ${missing}`;
+}
+
 type SplitDates = ReadonlyMap<string, readonly string[]>;
 
 /** The date of a split that lies between an event and an issuance of the split's class, if one does. */
@@ -354,19 +353,13 @@ function splitDatesByClass(records: readonly SourceRecord[]): Map<string, string
   return dates;
 }
 
-/** The lots issued after the date of an event that takes or vests shares of them, by their issuances. */
-function lotsAhead(record: SourceRecord, issuances: ReadonlyMap<string, SourceRecord>): SourceRecord[] {
-  const { entityType, data } = record;
-  const isAcceleration = entityType === 'vestingAcceleration';
-  // A retraction, an acceptance and the other vesting records state no quantity
-  if (entityType === 'stockRetraction' || (NON_CONSUMING_TYPES.has(entityType) && !isAcceleration)) return [];
-  return subjectSecurities(record).flatMap((securityId) => {
+/** The lots issued after the date of an event that takes shares of them, by their issuances. */
+function lotsAhead({ entityType, data }: SourceRecord, issuances: ReadonlyMap<string, SourceRecord>): SourceRecord[] {
+  // A retraction and a reissuance state no quantity
+  if (entityType === 'stockRetraction' || entityType === 'stockReissuance') return [];
+  return consumedSecurities(entityType, data).flatMap((securityId) => {
     const lot = issuances.get(securityId);
-    if (lot === undefined) return [];
-    const { date, vestings, vesting_terms_id: termsId } = lot.data as OcfStockIssuance;
-    // An acceleration changes nothing on a lot that is vested already
-    const isVested = (vestings === undefined || vestings.length === 0) && termsId === undefined;
-    return (field(data, 'date') ?? '') < date && !(isAcceleration && isVested) ? [lot] : [];
+    return lot !== undefined && (field(data, 'date') ?? '') < (field(lot.data, 'date') ?? '') ? [lot] : [];
   });
 }
 
@@ -376,7 +369,8 @@ function unitsRefusal(
   lots: readonly SourceRecord[],
   splitDates: SplitDates
 ): string | undefined {
-  for (const lot of [...lots, ...resulting, ...(balance === null ? [] : [balance])]) {
+  const outputs = record.entityType === 'stockReissuance' ? [] : [...resulting, ...(balance === null ? [] : [balance])];
+  for (const lot of [...lots, ...outputs]) {
     const between = splitBetween(record, lot, splitDates);
     if (between !== undefined) {
       const [date, issued] = [record, lot].map(({ data }) => field(data, 'date') ?? '');
@@ -423,16 +417,32 @@ function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } 
 
   const waiting = sorted.map(() => 0);
   const dependents = sorted.map((): number[] => []);
+  const splitsOf = new Map<string, Array<{ date: string; place: number }>>();
+  sorted.forEach(({ record: { entityType, data } }, place) => {
+    if (entityType !== 'stockClassSplit') return;
+    const { stock_class_id: stockClassId, date } = data as OcfStockClassSplit;
+    const known = splitsOf.get(stockClassId);
+    if (known === undefined) splitsOf.set(stockClassId, [{ date, place }]);
+    else known.push({ date, place });
+  });
   const ready = new MinHeap();
   sorted.forEach((unit, place) => {
-    const needed = new Set<number | undefined>(subjectSecurities(unit.record).map((id) => creators.get(id)));
+    const needed = new Set<number | undefined>();
     for (const { entityType, data } of membersOf(unit)) {
-      const references = referencesOf(entityType, data);
-      for (const named of references.records) needed.add(writers.get(keyOf(named.entityType, named.objectId)));
-      for (const securityId of references.securities) needed.add(creators.get(securityId));
-      // What a conversion or a reissuance results in and does not write exists before it
-      const results = namesAnyInstrument(entityType) ? resultingSecurities(entityType, data) : [];
-      for (const securityId of results) needed.add(creators.get(securityId));
+      const { records, triggerOf } = referencesOf(entityType, data);
+      for (const { entityType: type, objectId } of records) needed.add(writers.get(keyOf(type, objectId)));
+      // What an event names and does not write exists before it
+      const named = [
+        ...usesOf(entityType, data).map(({ securityId }) => securityId),
+        ...consumedSecurities(entityType, data),
+        ...outputSecurities(entityType, data),
+        ...(triggerOf === null ? [] : [triggerOf]),
+      ];
+      for (const securityId of named) needed.add(creators.get(securityId));
+      // A lot dated after its event reflects the splits up to its own date
+      if (entityType !== 'stockIssuance') continue;
+      const { stock_class_id: stockClassId, date } = data as OcfStockIssuance;
+      for (const split of splitsOf.get(stockClassId) ?? []) if (split.date <= date) needed.add(split.place);
     }
     needed.delete(undefined);
     needed.delete(place);
@@ -457,55 +467,11 @@ function orderUnits(units: readonly Unit[]): { ordered: Unit[]; stuck: Unit[] } 
   return { ordered, stuck: sorted.filter((_unit, place) => (waiting[place] ?? 0) > 0) };
 }
 
-type EventOperation = (
-  event: never,
-  resulting: OcfStockIssuance[],
-  balance: OcfStockIssuance | null
-) => UpdateOperation | null;
-
-/** The stock events written with the issuances they result in. */
-const EVENT_OPERATIONS: ReadonlyMap<OcfEntityType, EventOperation> = new Map<OcfEntityType, EventOperation>([
-  [
-    'stockTransfer',
-    (transfer: OcfStockTransfer, resulting, balance) => ({ kind: 'stockTransfer', transfer, resulting, balance }),
-  ],
-  [
-    'stockCancellation',
-    (cancellation: OcfStockCancellation, _, balance) => ({ kind: 'stockCancellation', cancellation, balance }),
-  ],
-  [
-    'stockRepurchase',
-    (repurchase: OcfStockRepurchase, _, balance) => ({ kind: 'stockRepurchase', repurchase, balance }),
-  ],
-  [
-    'stockConversion',
-    (conversion: OcfStockConversion, resulting, balance) => ({
-      kind: 'stockConversion',
-      conversion,
-      resulting,
-      balance,
-    }),
-  ],
-  [
-    'stockReissuance',
-    (reissuance: OcfStockReissuance, resulting) => ({ kind: 'stockReissuance', reissuance, resulting }),
-  ],
-  [
-    'stockConsolidation',
-    (consolidation: OcfStockConsolidation, [resultingIssuance]) =>
-      resultingIssuance === undefined ? null : { kind: 'stockConsolidation', consolidation, resultingIssuance },
-  ],
-]);
-
-/** A unit's operation; `null` for a consolidation without its issuance, which cannot be stated. */
-function operationOf({ record: { entityType, data }, resulting, balance }: Unit): UpdateOperation | null {
-  const event = EVENT_OPERATIONS.get(entityType);
-  if (event === undefined) return { kind: 'record', type: entityType, data } as CreateRecordOperation;
-  return event(
-    data as never,
-    resulting.map((record) => record.data as OcfStockIssuance),
-    balance === null ? null : (balance.data as OcfStockIssuance)
-  );
+/** A unit's operation. */
+function operationOf({ record: { entityType, data }, resulting, balance }: Unit): CreateOperation {
+  const outputs = [...resulting, ...(balance === null ? [] : [balance])].map((output) => output.data);
+  // The entity kind and the data come from one record, which the union of operations cannot be correlated by
+  return { kind: 'create', type: entityType, data, ...(outputs.length > 0 ? { outputs } : {}) } as CreateOperation;
 }
 
 /**
@@ -564,19 +530,10 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
       continue;
     }
     const operation = operationOf(unit);
-    if (operation === null) {
-      leaveOut(unit.record, 'The source has no stock issuance of its resulting security');
-    } else if (unit.record.entityType === 'stockClassSplit') {
-      const { stock_class_id: stockClassId } = unit.record.data as OcfStockClassSplit;
-      flush();
-      current = [{ kind: 'freezeClass', stockClassId }, operation, { kind: 'unfreezeClass', stockClassId }];
-      flush();
-    } else {
-      const size = Buffer.byteLength(JSON.stringify(operation));
-      if (bytes + size > maxUpdateBytes) flush();
-      current.push(operation);
-      bytes += size;
-    }
+    const size = Buffer.byteLength(JSON.stringify(operation));
+    if (bytes + size > maxUpdateBytes) flush();
+    current.push(operation);
+    bytes += size;
   }
   flush();
   unplanned.sort((a, b) => a.position - b.position);

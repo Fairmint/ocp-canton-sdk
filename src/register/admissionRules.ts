@@ -275,7 +275,7 @@ export function checkOcfObjectView(
 }
 
 /**
- * Rule 2 for the anchor and the state templates: the `RegisterContract` view decodes and names the payload's cap
+ * Rule 2 for the anchor, the lots, the other securities, the class splits and the shards: the `RegisterContract` view decodes and names the payload's cap
  * table, the template's kind and the contract's key.
  */
 export function checkRegisterContractView(

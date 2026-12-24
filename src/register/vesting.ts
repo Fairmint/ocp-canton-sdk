@@ -1,6 +1,6 @@
 /**
- * What a stock state has vested, and draws from its earliest vested tranches (a port of
- * `Fairmint.OpenCapTable.VestingState` and the vesting queries of `Fairmint.OpenCapTable.State`).
+ * What a stock lot has vested, and draws from its earliest vested tranches (a port of
+ * `Fairmint.OpenCapTable.VestingState` and the vesting queries of `Fairmint.OpenCapTable.StockLot`).
  *
  * Quantities are computed exactly in units of 10^-10.
  *
@@ -8,7 +8,7 @@
  */
 
 import type { Vesting } from '../types/native';
-import type { StockSecurityState } from '../types/register';
+import type { StockLotState } from '../types/register';
 import { requireDate } from './dates';
 import { fromUnits, toUnits } from './numeric';
 
@@ -40,14 +40,14 @@ function sortUnitTranches(tranches: readonly UnitTranche[]): UnitTranche[] {
   return [...tranches].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-function vestedAtUnits(state: StockSecurityState, date: string): bigint {
-  switch (state.vesting.kind) {
+function vestedAtUnits(lot: StockLotState, date: string): bigint {
+  switch (lot.vesting.kind) {
     case 'none':
-      return toUnits(state.quantity, 'state.quantity');
+      return toUnits(lot.quantity, 'lot.quantity');
     case 'tranches':
-      return vestedByUnits(date, toUnitTranches(state.vesting.tranches, 'state.vesting.tranches'));
+      return vestedByUnits(date, toUnitTranches(lot.vesting.tranches, 'lot.vesting.tranches'));
     case 'on_terms':
-      return state.snapshot === null ? 0n : toUnits(state.snapshot.vested, 'state.snapshot.vested');
+      return lot.snapshot === null ? 0n : toUnits(lot.snapshot.vested, 'lot.snapshot.vested');
   }
 }
 
@@ -65,19 +65,18 @@ export function vestedBy(date: string, tranches: readonly Vesting[]): string {
  * Vested shares at a date: all of them with no vesting, the tranches dated on or before it, or the snapshot's vested
  * quantity on vesting terms (none without a snapshot).
  */
-export function vestedAt(state: StockSecurityState, date: string): string {
-  return fromUnits(vestedAtUnits(state, requireDate(date, 'date')));
+export function vestedAt(lot: StockLotState, date: string): string {
+  return fromUnits(vestedAtUnits(lot, requireDate(date, 'date')));
 }
 
 /**
- * Whether explicit tranches, if any, cover the whole quantity. A security whose tranches cover less takes no
- * settlement hold, draw or partial terminal event.
+ * Whether explicit tranches, if any, cover the whole quantity. A lot whose tranches cover less takes no
+ * settlement hold or draw.
  */
-export function fullyCovered(state: StockSecurityState): boolean {
-  if (state.vesting.kind !== 'tranches') return true;
+export function fullyCovered(lot: StockLotState): boolean {
+  if (lot.vesting.kind !== 'tranches') return true;
   return (
-    totalOf(toUnitTranches(state.vesting.tranches, 'state.vesting.tranches')) ===
-    toUnits(state.quantity, 'state.quantity')
+    totalOf(toUnitTranches(lot.vesting.tranches, 'lot.vesting.tranches')) === toUnits(lot.quantity, 'lot.quantity')
   );
 }
 

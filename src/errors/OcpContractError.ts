@@ -38,9 +38,9 @@ export interface OcpContractErrorOptions {
  *
  * @example
  * ```typescript
- * throw new OcpContractError('CapTable_Apply result not found in transaction', {
+ * throw new OcpContractError('CapTable_Update result not found in transaction', {
  *   contractId: capTableContractId,
- *   choice: 'CapTable_Apply',
+ *   choice: 'CapTable_Update',
  *   code: OcpErrorCodes.RESULT_NOT_FOUND,
  * });
  * ```

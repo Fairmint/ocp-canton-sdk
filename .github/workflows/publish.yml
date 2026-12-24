@@ -50,7 +50,7 @@ jobs:
 
       # prepare-release only moves up from npm's `latest`. When package.json names a version that is not on npm yet
       # and has no tag, publish it as written: that is how this line went back to 0.8.x (v34, the contracts on
-      # DevNet) after the 0.9.x v35 releases. Otherwise prepare-release picks the next patch as usual.
+      # DevNet) after the 0.9.x releases. Otherwise prepare-release picks the next patch as usual.
       - name: Prepare release
         run: |
           VERSION=$(node -p "require('./package.json').version")

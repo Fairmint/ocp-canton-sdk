@@ -15,6 +15,7 @@ import type {
 import { mapOcfObjectTypeToEntityType } from '../../../src/functions/OpenCapTable/capTable/entityTypes';
 import { submitObservedTransaction } from '../../../src/observability';
 import { catchUp, readLedgerEnd } from '../../../src/register/ledger';
+import { withLotCorrections } from '../../../src/register/lotCorrections';
 import { registerEventFormat } from '../../../src/register/reader';
 import type { RegisterIndex } from '../../../src/register/registerIndex';
 import type { ContractResult, SubmitAndWaitForTransactionResponse } from '../../../src/types/common';
@@ -161,22 +162,12 @@ export async function applyOperations(
   return recordsById(await updateBook(book, operations));
 }
 
-/**
- * Record a split at any date, in one update as the register asks: freeze the class, record the split, settle the
- * records and states written before it and dated on or after it, unfreeze. Nothing to settle in a class whose records
- * are all dated before the split.
- */
-export async function recordSplit(
-  book: TestBook,
-  split: OcfStockClassSplit,
-  settlements: readonly UpdateOperation[] = []
-): Promise<Map<string, CreatedRecord>> {
-  return applyOperations(book, [
-    { kind: 'freezeClass', stockClassId: split.stock_class_id },
-    { kind: 'record', type: 'stockClassSplit', data: split },
-    ...settlements,
-    { kind: 'unfreezeClass', stockClassId: split.stock_class_id },
-  ]);
+/** Record a split at any date, with the lots it lands behind stated again. */
+export async function recordSplit(book: TestBook, split: OcfStockClassSplit): Promise<Map<string, CreatedRecord>> {
+  return applyOperations(
+    book,
+    withLotCorrections(book.index, [{ kind: 'create', type: 'stockClassSplit', data: split }])
+  );
 }
 
 /**

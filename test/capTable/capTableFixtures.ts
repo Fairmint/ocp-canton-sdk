@@ -22,16 +22,18 @@ export const ANCHOR_TEMPLATE_ID = Fairmint.OpenCapTable.CapTable.CapTable.templa
 export const ANCHOR_TEMPLATE_NAME = Fairmint.OpenCapTable.CapTable.CapTable.templateId;
 
 export const INPUTS: BookInputs = {
-  states: ['state-S-A1'],
-  epochs: ['epoch-CLS-A'],
+  lots: ['lot-S-A1'],
+  nonStock: ['non-stock-S-W1'],
+  classSplits: ['splits-CLS-A'],
   shards: ['shard-00000000'],
   records: [{ entityType: 'stakeholder', contractId: 'cid-SH-B' }],
 };
 
 /** The inputs as the generated `BookInputs` encodes them. */
 export const DAML_INPUTS = {
-  states: ['state-S-A1'],
-  epochs: ['epoch-CLS-A'],
+  lots: ['lot-S-A1'],
+  non_stock: ['non-stock-S-W1'],
+  class_splits: ['splits-CLS-A'],
   shards: ['shard-00000000'],
   records: [{ tag: 'OcfRecordCidStakeholder', value: 'cid-SH-B' }],
 };
@@ -72,7 +74,7 @@ export const TRANSFER: OcfStockTransfer = {
 };
 
 /** An empty `BookResult`, as the Ledger API encodes it. */
-export const EMPTY_BOOK_RESULT = { records: [], states: [], epochs: [], shards: [] };
+export const EMPTY_BOOK_RESULT = { records: [], lots: [], non_stock: [], class_splits: [], shards: [] };
 
 /** A ledger client whose submissions are scripted per test. */
 export function mockLedger(): jest.Mocked<Pick<LedgerJsonApiClient, 'submitAndWaitForTransaction'>> {

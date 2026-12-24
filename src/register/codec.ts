@@ -1,6 +1,6 @@
 /**
  * Generated DAML ↔ native conversion for the register's own contracts: the `Context`, the `CapTable` anchor's status,
- * `StockSecurity`, `StockClassEpoch` and `OcfIdShard`, plus decoding of every register template's create argument
+ * `StockLot`, `NonStockSecurity`, `StockClassSplits` and `OcfIdShard`, plus decoding of every register template's create argument
  * through its generated codec.
  *
  * Internal: the generated types stay behind the package boundary, and these functions are not part of the `register`
@@ -16,13 +16,15 @@ import type { Vesting } from '../types/native';
 import type {
   CapTableStatus,
   Delivery,
+  LotVesting,
+  NonStockSecurityState,
   OcfIdShardState,
+  OcfObjectKey,
   OpenHold,
   RecordedSplit,
   RegisterContext,
-  StockClassEpochState,
-  StockSecurityState,
-  StockVesting,
+  StockClassSplitsState,
+  StockLotState,
   VestedSnapshot,
 } from '../types/register';
 import { ocfEnumValue } from '../utils/damlEnums';
@@ -37,9 +39,11 @@ import { canonicalDecimal } from './numeric';
 
 type GeneratedContext = Fairmint.OpenCapTable.Types.Core.Context;
 type GeneratedCapTable = Fairmint.OpenCapTable.CapTable.CapTable;
-type GeneratedStockSecurity = Fairmint.OpenCapTable.State.StockSecurity;
-type GeneratedStockClassEpoch = Fairmint.OpenCapTable.State.StockClassEpoch;
-type GeneratedOcfIdShard = Fairmint.OpenCapTable.State.OcfIdShard;
+type GeneratedStockLot = Fairmint.OpenCapTable.StockLot.StockLot;
+type GeneratedNonStockSecurity = Fairmint.OpenCapTable.NonStockSecurity.NonStockSecurity;
+type GeneratedStockClassSplits = Fairmint.OpenCapTable.StockClassSplits.StockClassSplits;
+type GeneratedOcfIdShard = Fairmint.OpenCapTable.OcfIdShard.OcfIdShard;
+type GeneratedObjectKey = Fairmint.OpenCapTable.Types.ObjectType.ObjectKey;
 
 /** A decoded OCF record payload: its `Context` and its generated `ocf_data`. */
 export interface DecodedRecordPayload<EntityType extends OcfEntityType> {
@@ -71,19 +75,24 @@ export function decodeCapTablePayload(createArgument: unknown, source: string): 
   return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.CapTable.CapTable), source);
 }
 
-/** Decode a `StockSecurity` create argument through its generated codec. */
-export function decodeStockSecurityPayload(createArgument: unknown, source: string): GeneratedStockSecurity {
-  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.State.StockSecurity), source);
+/** Decode a `StockLot` create argument through its generated codec. */
+export function decodeStockLotPayload(createArgument: unknown, source: string): GeneratedStockLot {
+  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.StockLot.StockLot), source);
 }
 
-/** Decode a `StockClassEpoch` create argument through its generated codec. */
-export function decodeStockClassEpochPayload(createArgument: unknown, source: string): GeneratedStockClassEpoch {
-  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.State.StockClassEpoch), source);
+/** Decode a `NonStockSecurity` create argument through its generated codec. */
+export function decodeNonStockSecurityPayload(createArgument: unknown, source: string): GeneratedNonStockSecurity {
+  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.NonStockSecurity.NonStockSecurity), source);
+}
+
+/** Decode a `StockClassSplits` create argument through its generated codec. */
+export function decodeStockClassSplitsPayload(createArgument: unknown, source: string): GeneratedStockClassSplits {
+  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.StockClassSplits.StockClassSplits), source);
 }
 
 /** Decode an `OcfIdShard` create argument through its generated codec. */
 export function decodeOcfIdShardPayload(createArgument: unknown, source: string): GeneratedOcfIdShard {
-  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.State.OcfIdShard), source);
+  return decodeGeneratedDaml(createArgument, codecOf(Fairmint.OpenCapTable.OcfIdShard.OcfIdShard), source);
 }
 
 /** Decode an `OcfObject` interface view through its generated codec. */
@@ -165,29 +174,37 @@ function vestingTranchesToNative(
   }));
 }
 
-function stockVestingToNative(vesting: Fairmint.OpenCapTable.State.StockVesting, source: string): StockVesting {
+function lotVestingToNative(vesting: Fairmint.OpenCapTable.StockLot.LotVesting, source: string): LotVesting {
   switch (vesting.tag) {
-    case 'StockVestingNone':
+    case 'LotVestingNone':
       return { kind: 'none' };
-    case 'StockVestingTranches':
+    case 'LotVestingTranches':
       return { kind: 'tranches', tranches: vestingTranchesToNative(vesting.value, `${source}.tranches`) };
-    case 'StockVestingOnTerms':
+    case 'LotVestingOnTerms':
       return { kind: 'on_terms', vesting_terms_id: vesting.value };
   }
 }
 
-function openHoldToNative(hold: Fairmint.OpenCapTable.State.OpenHold, source: string): OpenHold {
+/** A generated `ObjectKey` as the native {@link OcfObjectKey}. */
+export function objectKeyToNative(key: GeneratedObjectKey, source: string): OcfObjectKey {
+  return {
+    objectType: ocfEnumValue('OcfObjectType', key.object_type, `${source}.object_type`),
+    objectId: key.object_id,
+  };
+}
+
+function openHoldToNative(hold: Fairmint.OpenCapTable.StockLot.OpenHold, source: string): OpenHold {
   return {
     hold_id: hold.hold_id,
     hold_type: ocfEnumValue('OcfHoldType', hold.hold_type, `${source}.hold_type`),
     reference: hold.reference,
     date: damlDateToDateString(hold.date, `${source}.date`),
-    split_epoch: damlIntToNumber(hold.split_epoch, `${source}.split_epoch`),
     quantity: hold.quantity === null ? null : canonicalDecimal(hold.quantity, `${source}.quantity`),
+    void: hold.void,
   };
 }
 
-function deliveryToNative(delivery: Fairmint.OpenCapTable.State.Delivery): Delivery {
+function deliveryToNative(delivery: Fairmint.OpenCapTable.StockLot.Delivery): Delivery {
   return {
     reference: delivery.reference,
     seller_stakeholder_id: delivery.seller_stakeholder_id,
@@ -195,66 +212,89 @@ function deliveryToNative(delivery: Fairmint.OpenCapTable.State.Delivery): Deliv
   };
 }
 
-function snapshotToNative(snapshot: Fairmint.OpenCapTable.State.VestedSnapshot, source: string): VestedSnapshot {
+function snapshotToNative(snapshot: Fairmint.OpenCapTable.StockLot.VestedSnapshot, source: string): VestedSnapshot {
   return {
     as_of: damlDateToDateString(snapshot.as_of, `${source}.as_of`),
     vested: canonicalDecimal(snapshot.vested, `${source}.vested`),
   };
 }
 
-/** A `StockSecurity` as the native {@link StockSecurityState}. */
-export function stockSecurityToNative(state: GeneratedStockSecurity, source: string): StockSecurityState {
-  return {
-    context: contextToNative(state.context),
-    security_id: state.security_id,
-    issue_date: damlDateToDateString(state.issue_date, `${source}.issue_date`),
-    last_event_date: damlDateToDateString(state.last_event_date, `${source}.last_event_date`),
-    origin_transaction_id: state.origin_transaction_id,
-    quantity: canonicalDecimal(state.quantity, `${source}.quantity`),
-    seq: damlIntToNumber(state.seq, `${source}.seq`),
-    split_epoch: damlIntToNumber(state.split_epoch, `${source}.split_epoch`),
-    stakeholder_id: state.stakeholder_id,
-    stock_class_id: state.stock_class_id,
-    vesting: stockVestingToNative(state.vesting, `${source}.vesting`),
-    holds: state.holds.map((hold, index) => openHoldToNative(hold, `${source}.holds[${index}]`)),
-    delivery: state.delivery === null ? null : deliveryToNative(state.delivery),
-    snapshot: state.snapshot === null ? null : snapshotToNative(state.snapshot, `${source}.snapshot`),
-    accelerated_since_snapshot:
-      state.accelerated_since_snapshot === null
-        ? null
-        : canonicalDecimal(state.accelerated_since_snapshot, `${source}.accelerated_since_snapshot`),
-    derived_ids: state.derived_ids,
-    hold_events_through:
-      state.hold_events_through === null
-        ? null
-        : damlDateToDateString(state.hold_events_through, `${source}.hold_events_through`),
-    settlement_history: state.settlement_history,
-  };
-}
-
-function recordedSplitToNative(split: Fairmint.OpenCapTable.State.RecordedSplit, source: string): RecordedSplit {
-  return {
+function recordedSplitsToNative(
+  splits: readonly Fairmint.OpenCapTable.StockClassSplits.RecordedSplit[],
+  source: string
+): RecordedSplit[] {
+  return splits.map((split, index) => ({
     split_id: split.split_id,
-    date: damlDateToDateString(split.date, `${source}.date`),
+    date: damlDateToDateString(split.date, `${source}[${index}].date`),
     ratio: {
-      numerator: canonicalDecimal(split.ratio.numerator, `${source}.ratio.numerator`),
-      denominator: canonicalDecimal(split.ratio.denominator, `${source}.ratio.denominator`),
+      numerator: canonicalDecimal(split.ratio.numerator, `${source}[${index}].ratio.numerator`),
+      denominator: canonicalDecimal(split.ratio.denominator, `${source}[${index}].ratio.denominator`),
     },
-    recorded: damlIntToNumber(split.recorded, `${source}.recorded`),
+  }));
+}
+
+/** A `StockLot` as the native {@link StockLotState}. */
+export function stockLotToNative(lot: GeneratedStockLot, source: string): StockLotState {
+  return {
+    context: contextToNative(lot.context),
+    security_id: lot.security_id,
+    issuance_id: lot.issuance_id,
+    written_by: lot.written_by === null ? null : objectKeyToNative(lot.written_by, `${source}.written_by`),
+    stakeholder_id: lot.stakeholder_id,
+    stock_class_id: lot.stock_class_id,
+    quantity: canonicalDecimal(lot.quantity, `${source}.quantity`),
+    vesting: lotVestingToNative(lot.vesting, `${source}.vesting`),
+    snapshot: lot.snapshot === null ? null : snapshotToNative(lot.snapshot, `${source}.snapshot`),
+    last_event_date: damlDateToDateString(lot.last_event_date, `${source}.last_event_date`),
+    splits_applied: recordedSplitsToNative(lot.splits_applied, `${source}.splits_applied`),
+    holds: lot.holds.map((hold, index) => openHoldToNative(hold, `${source}.holds[${index}]`)),
+    hold_events_through:
+      lot.hold_events_through === null
+        ? null
+        : damlDateToDateString(lot.hold_events_through, `${source}.hold_events_through`),
+    settlement_history: lot.settlement_history,
+    delivery: lot.delivery === null ? null : deliveryToNative(lot.delivery),
+    seq: damlIntToNumber(lot.seq, `${source}.seq`),
+    references: damlIntToNumber(lot.references, `${source}.references`),
+    ended:
+      lot.ended === null
+        ? null
+        : {
+            ended_by: objectKeyToNative(lot.ended.ended_by, `${source}.ended.ended_by`),
+            wrote: [...lot.ended.wrote],
+            accelerated_since: lot.ended.accelerated_since,
+          },
   };
 }
 
-/** A `StockClassEpoch` as the native {@link StockClassEpochState}. */
-export function stockClassEpochToNative(epoch: GeneratedStockClassEpoch, source: string): StockClassEpochState {
+/** A `NonStockSecurity` as the native {@link NonStockSecurityState}. */
+export function nonStockSecurityToNative(security: GeneratedNonStockSecurity, source: string): NonStockSecurityState {
   return {
-    context: contextToNative(epoch.context),
-    stock_class_id: epoch.stock_class_id,
-    frozen: epoch.frozen,
-    splits: epoch.splits.map((split, index) => recordedSplitToNative(split, `${source}.splits[${index}]`)),
-    split_window:
-      epoch.split_window === null
+    context: contextToNative(security.context),
+    security_id: security.security_id,
+    issuance: objectKeyToNative(security.issuance, `${source}.issuance`),
+    stakeholder_id: security.stakeholder_id,
+    written_by: security.written_by === null ? null : objectKeyToNative(security.written_by, `${source}.written_by`),
+    ended:
+      security.ended === null
         ? null
-        : { split_id: epoch.split_window.split_id, converted: epoch.split_window.converted },
+        : {
+            ended_by: objectKeyToNative(security.ended.ended_by, `${source}.ended.ended_by`),
+            date: damlDateToDateString(security.ended.date, `${source}.ended.date`),
+          },
+    references: damlIntToNumber(security.references, `${source}.references`),
+  };
+}
+
+/** A `StockClassSplits` as the native {@link StockClassSplitsState}. */
+export function stockClassSplitsToNative(
+  classSplits: GeneratedStockClassSplits,
+  source: string
+): StockClassSplitsState {
+  return {
+    context: contextToNative(classSplits.context),
+    stock_class_id: classSplits.stock_class_id,
+    splits: recordedSplitsToNative(classSplits.splits, `${source}.splits`),
   };
 }
 

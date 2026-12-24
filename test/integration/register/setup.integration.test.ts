@@ -81,7 +81,7 @@ createIntegrationTestSuite('Cap table setup', (getContext) => {
     });
     expect(index.anchor?.contractId).toBe(created.capTableContractId);
     expect(index.anchor?.status).toBe('ACTIVE');
-    expect(index.counts()).toEqual({ anchors: 1, records: 1, states: 0, epochs: 0, shards: 256 });
+    expect(index.counts()).toEqual({ anchors: 1, records: 1, lots: 0, nonStock: 0, classSplits: 0, shards: 256 });
     expect(index.flags()).toEqual([]);
 
     // The issuer record reads back as OCF, with its ID claimed by the creation

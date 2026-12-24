@@ -19,14 +19,13 @@ npm install @open-captable-protocol/canton \
 ```
 
 Peer dependencies: `@fairmint/canton-node-sdk` `>=0.0.275 <0.1.0` and
-`@fairmint/open-captable-protocol-daml-js` `>=0.5.15 <0.6.0`.
+`@fairmint/open-captable-protocol-daml-js` `>=0.6.0 <0.7.0`.
 
-**The bindings must be published first.** The contract that this SDK writes identifies an object by
-its type and ID. `@fairmint/open-captable-protocol-daml-js` 0.5.13 and 0.5.14 are built from an
-earlier OpenCapTable-v36, where an ID alone does, and do not type-check or decode here. Until 0.5.15
-is on npm, `npm install` in this repository fails. Build the package in a checkout of
-[open-captable-protocol-daml](https://github.com/Fairmint/open-captable-protocol-daml) that has "IDs
-per object type", then install the tarball and the other dependencies with it:
+**The bindings must be published first.** `@fairmint/open-captable-protocol-daml-js` 0.5.x is not
+built from this OpenCapTable-v36. Until 0.6.0 is on npm, `npm install` in this repository fails.
+Build the package in a checkout of
+[open-captable-protocol-daml](https://github.com/Fairmint/open-captable-protocol-daml) that has the
+`StockLot` template, then install the tarball and the other dependencies with it:
 
 ```bash
 npm install --no-save ../fairmint-open-captable-protocol-daml-js-<version>.tgz
@@ -81,8 +80,9 @@ const [index] = snapshot.books;
 if (index === undefined) throw new Error('The cap table is not on the ledger');
 
 index.record('stakeholder', 'stakeholder-1')?.data; // as OCF
-index.stateOf('security-1')?.state; // what the register keeps of an outstanding stock security
-index.currentQuantity('security-1', '2026-01-31'); // with the splits up to that day
+index.lotOf('security-1')?.lot; // a stock security: its shares, vesting, holds and what ended it
+index.nonStockOf('security-2')?.security; // a convertible, warrant or grant: its holder and what ended it
+index.currentQuantity('security-1', '2026-01-31'); // of a lot, with the splits up to that day
 ```
 
 The reader admits only genuine v36 contracts, signed by exactly the three parties of the book. It
@@ -96,15 +96,17 @@ The transfer agent writes through one writer per book:
 ```ts
 const writer = register.writer({ index });
 await writer.update([
-  { kind: 'record', type: 'stakeholder', data: stakeholder },
+  { kind: 'create', type: 'stakeholder', data: stakeholder },
+  { kind: 'create', type: 'stockTransfer', data: transfer, outputs: [buyerIssuance, balance] },
   { kind: 'edit', type: 'stockClass', data: correctedClass },
   { kind: 'delete', type: 'document', objectId: 'document-1' },
 ]);
 ```
 
 One update is one `CapTable_Update`: all of it is written or none. `UpdateOperation` lists what it
-can do. An event that ends a stock security, such as a transfer, is one operation with the issuances
-that it results in.
+can do. An event that ends a stock security takes the issuances that it writes as `outputs`: its
+resulting ones, and its balance if shares remain. A transfer and a consolidation write each of
+theirs. A conversion or a reissuance may name a lot that another event wrote.
 
 - **Checks.** The writer refuses an update that adds an error to the book, by the rules of
   [`validateOcfBook`](#validate-a-whole-book): the contract keeps the register consistent, but does
@@ -137,79 +139,51 @@ await writer.session(async (session) => {
 An update of a batch that is refused does not end the batch: correct it and go on, or delete what
 the batch wrote, and then end it.
 
-**A split** takes one update that freezes its class, records the split and unfreezes the class.
-Stock records dated before the split need nothing else. Those dated on or after it that the book
-already has are settled in the same update by the `splitUnits*` operations, which say whether each
-primary issuance was `scaled` (stated in the units from before the split) or `stated` (already in
-the new ones). A valuation effective on or after the split is settled by an edit of its price if
-need be, and by its place in the `valuations` of the `unfreezeClass` operation. Write such an update
-with `checks: false`.
+**A split** is a record like any other. A lot keeps its quantity until its next event, which applies
+the split first. A split that is recorded late has two more effects:
 
-`register.planSettlement(index, split, { scaled })` works out those operations, except the prices of
-valuations. Name in `scaled` the issuances whose figures are in the units from before the split. It
-also lists every problem that would stop the settlement, or leave a wrong quantity, which is step 2
-of the procedure in the contracts' README. An ID in `scaled` that scales nothing is one too. Look at
-them before you record the split: once anything is settled, it can no longer be withdrawn.
+- **Records dated on or after it** may state shares or prices from before it, and only you know
+  which ones do. `register.recordsToReviewForSplit(index, stockClassId, date)` lists them. Correct
+  those in the same update: the lots follow their issuances.
+- **Lots whose last event is dated on or after it** are stated again. The ledger refuses their next
+  event until then.
+
+`register.withLotCorrections` adds what those lots need to any update:
 
 ```ts
 import { register as rules } from '@open-captable-protocol/canton';
 
-const { operations, problems } = rules.planSettlement(index, split, { scaled: ['issuance-7'] });
-if (problems.length > 0) throw new Error(JSON.stringify(problems));
-const update = [
-  { kind: 'freezeClass', stockClassId: split.stock_class_id },
-  { kind: 'record', type: 'stockClassSplit', data: split },
-  ...operations,
-  { kind: 'unfreezeClass', stockClassId: split.stock_class_id },
-];
-rules.estimateRequestSize(index, update); // in bytes, good to about a fifth
+const update = rules.withLotCorrections(index, [
+  { kind: 'create', type: 'stockClassSplit', data: split },
+  { kind: 'edit', type: 'stockIssuance', data: { ...issuance, quantity: '3000' } },
+]);
 ```
 
-An update above the request size of the synchronizer (10 MiB by default) writes nothing: divide the
-settlement over the updates of a batch, in the order given. One event cannot be divided. One that
-names thousands of lots, such as a large consolidation, may be too large to be written, corrected or
-settled at all, and `planSettlement` lists it as `event_too_wide`.
+**A correction** is one update that leaves the book whole, in any order. Delete a stock event with
+the issuances that it wrote: the lots that it ended are outstanding again. The ledger refuses a
+correction that does not hold together.
 
-An update that would unfreeze the class while anything is left unsettled is refused, with or without
-`checks`: such a record would stay in the wrong units for good, and such a lot would refuse its next
-event. `register.findUnsettled(index, operations)` lists what is left. The SDK does not settle it by
-itself, as only you know the units of the source. While the split of a class is open,
-`index.flags()` shows its unsettled lots as `stale_split_epoch`. On a book with contracts that the
-SDK cannot read (`unreadable_contract` in `index.flags()`), it neither plans a settlement nor
-unfreezes a class that a split left open, as anything there may be unsettled.
-
-**A correction** is one update that leaves the book whole. With a stock event, delete the issuances
-it wrote and end their states, and recreate the state of each lot it ended (`setState`, with a `seq`
-above every one the security used), or delete that lot's issuance too. A correction that does not
-hold together is refused before it is submitted (`register.findCorrectionProblems`). Say in
-`derived_ids` whether the register ever chose an ID from the security's: if you do not know, `true`.
-
-- **A chain of events** is taken back from its end, or collapsed from its start, one event an
-  update.
 - **A lot that several conversions or reissuances share** stays when one of them is deleted. Correct
-  its quantity in the same update.
-- **An acceleration or a vesting schedule** that is corrected does not change its lot by itself, and
-  the ledger does not compare the two. End the update with a `setState` of
-  `register.restateLotAfter(index, securityId, operations)`, the lot as its records give it after
-  the operations before.
-- **An event entered late**, dated before a split its lot has taken, follows a `setState` with
-  `register.restateLotAt(index, securityId, date)` in the same update. A lot whose snapshot is as of
-  a later date needs one as of that date or before it, or `null`, in the options.
-- **An acceleration** is written with the operations of
-  `register.accelerationOperations(index, acceleration)`. The ledger applies accelerations as they
-  are written; when one comes late, these also correct the tranches to what date order gives. Give
-  all the accelerations of an update in one call.
+  the quantity of its issuance in the same update.
+- **An acceleration or a vesting schedule** that is corrected, or an acceleration that is written
+  after a later one, needs its lot stated again. `withLotCorrections` does it, from the records as
+  the update leaves them. A lot on vesting terms may need a new vesting snapshot: give it in the
+  third argument.
+- **An event entered late**, dated before a split that its lot has taken, follows
+  `register.correctLotAfter(index, securityId, [], { date })` in the same update, with the date of
+  the event.
 
 After a correction, compare the shares outstanding with the corrected records:
 `register.compareClassTotals(index, ocfObjects)`.
 
-**Warnings.** What the ledger accepts and OCF allows, but is worth another look, goes to the
-`logger` of the writer and stops nothing: a class total that a correction changes, a lot shared
-across classes that keeps the part of a deleted conversion, an issuance moved across a split with
-the quantity it had, a late acceleration, a lot whose vesting is not what its corrected records
-give, a split recorded after one of its day that comes later by ID, an update above the request size
+**Warnings.** What is worth another look goes to the `logger` of the writer and stops nothing: a lot
+that needs to be stated again, a split recorded behind records that the update leaves as they are, a
+shared lot that keeps the part of a deleted event, an issuance moved across a split with the
+quantity it had, an acceleration dated past a split still to come, an update above the request size
 (`maxRequestSize`), and the warnings of `validateOcfBook` about what is written.
 `register.findUpdateWarnings(index, operations)` returns the register's own.
+`register.estimateRequestSize(index, operations)` gives the size in bytes, good to about a fifth. A
+consolidation of thousands of lots may be too large for the synchronizer, and cannot be divided.
 
 `ocp.OpenCapTable.capTable` builds single commands and reads their results, for callers that submit
 on their own.
@@ -217,11 +191,11 @@ on their own.
 ## Load a whole book
 
 `register.planBook` turns the OCF objects of a company, in any order, into the updates that write
-them to a new cap table, in date order, so that no split has anything to settle. `plan.unplanned`
-lists what it cannot place, with the reason: for example an event with a split between its own date
-and that of an issuance it results in, or a later one of the lot it is on; transfers that result in
-the same security; and what needs any of these. It does not check quantities: run `validateOcfBook`
-on the objects first.
+them to a new cap table, in date order, so that no split lands behind a lot. `plan.unplanned` lists
+what it cannot place, with the reason: for example an event with a split between its own date and
+that of an issuance it results in, or a later one of the lot it is on; transfers that result in the
+same security; and what needs any of these. It does not check quantities: run `validateOcfBook` on
+the objects first.
 
 ```ts
 import {
@@ -288,8 +262,8 @@ const terms = readSettleResult(response);
 const settlements = findSettleResults(transaction);
 ```
 
-`register.planDraw` computes the same terms from the state of a lot. A split dated after a
-settlement hold voids it: the hold can then only be released.
+`register.planDraw` computes the same terms from a lot. A split dated after a settlement hold voids
+it: the hold can then only be released.
 
 ## Validate a whole book
 
@@ -384,7 +358,7 @@ lack a stock split.
 | `issuer.buildCreate`, `buildCreateIssuerCommand`      | `setup.authorizeIssuer`, `setup.acceptAuthorization`, `setup.buildCreateCapTable` |
 | `issuerAuthorization.authorize` and `.withdraw`       | `setup.authorizeIssuer` and `setup.withdrawAuthorization`                         |
 | `capTable.classify`, `capTable.getState`              | `register.findCapTables` and `register.read`                                      |
-| `capTable.archive`                                    | `capTable.buildBeginTeardown`, `.buildPurge` and `.buildClose`                    |
+| `capTable.archive`                                    | `capTable.buildBeginTeardown`, `.buildPurge`, `.buildClose`, `.buildRemove`       |
 | `extractCantonOcfManifest(client, state)`             | `extractCantonOcfManifest(client, { readAs, capTableId })`                        |
 | `planCapTableCreateBatches`, `assessCapTableCapacity` | `register.planBook`; a book has no size limit                                     |
 | `factory: { contractId, templateId }`                 | `factory: { factoryId, systemOperator }`                                          |
@@ -423,4 +397,4 @@ then `OpenCapTable-v36`. It takes them from the installed daml-js package or a s
 
 Vendored copies of the register's source files must be refreshed from
 [Fairmint/open-captable-protocol-daml](https://github.com/Fairmint/open-captable-protocol-daml),
-never edited here: `test/fixtures/register/v35-test-vectors.json` and `schemas/ocf-extension/`.
+never edited here: `test/fixtures/register/v36-test-vectors.json` and `schemas/ocf-extension/`.

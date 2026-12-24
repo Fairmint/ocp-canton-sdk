@@ -8,7 +8,7 @@
 
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
-import { contextToNative, damlIntToNumber } from '../../../register/codec';
+import { contextToNative } from '../../../register/codec';
 import { canonicalDecimal } from '../../../register/numeric';
 import type { Monetary, SecurityExemption } from '../../../types/native';
 import type {
@@ -76,13 +76,14 @@ function bookWriteResultToNative(result: Fairmint.OpenCapTable.Book.BookResult, 
       ...recordRefToNative(cid, `${source}.records[${index}]`),
       objectId: key.object_id,
     })),
-    states: mapToNative(result.states, (cid) => cid),
-    epochs: mapToNative(result.epochs, (cid) => cid),
+    lots: mapToNative(result.lots, (cid) => cid),
+    nonStock: mapToNative(result.non_stock, (cid) => cid),
+    classSplits: mapToNative(result.class_splits, (cid) => cid),
     shards: mapToNative(result.shards, (cid) => cid),
   };
 }
 
-const RESULT_MAP_FIELDS: ReadonlySet<string> = new Set(['records', 'states', 'epochs', 'shards']);
+const RESULT_MAP_FIELDS: ReadonlySet<string> = new Set(['records', 'lots', 'non_stock', 'class_splits', 'shards']);
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -129,27 +130,23 @@ export function decodeUpdateResult(value: unknown, source: string): BookWriteRes
 /** Decode a `CapTable_PlaceHolds` result: one placed hold per lot, in the lots' order, and what the write created. */
 export function decodePlaceHoldsResult(value: unknown, source: string): PlaceHoldsResult {
   const decoded = decodeResult(value, generatedCodec(Fairmint.OpenCapTable.Holds.PlaceHoldsResult), source);
-  const lots = decoded.lots.map((result, index): PlaceHoldResult => {
-    const itemSource = `${source}.lots[${index}]`;
-    return {
-      hold_id: result.hold_id,
-      security_id: result.security_id,
-      stakeholder_id: result.stakeholder_id,
-      stock_class_id: result.stock_class_id,
-      split_epoch: damlIntToNumber(result.split_epoch, `${itemSource}.split_epoch`),
-      stock_legend_ids: [...result.stock_legend_ids],
-      security_law_exemptions: exemptionsToNative(result.security_law_exemptions),
-      canceled_settlement_hold:
-        result.canceled_settlement_hold === null
-          ? null
-          : {
-              hold_id: result.canceled_settlement_hold.hold_id,
-              reference: result.canceled_settlement_hold.reference,
-              hold_cancellation_id: result.canceled_settlement_hold.hold_cancellation_id,
-            },
-      state: result.state,
-    };
-  });
+  const lots = decoded.lots.map((result): PlaceHoldResult => ({
+    hold_id: result.hold_id,
+    security_id: result.security_id,
+    stakeholder_id: result.stakeholder_id,
+    stock_class_id: result.stock_class_id,
+    stock_legend_ids: [...result.stock_legend_ids],
+    security_law_exemptions: exemptionsToNative(result.security_law_exemptions),
+    canceled_settlement_hold:
+      result.canceled_settlement_hold === null
+        ? null
+        : {
+            hold_id: result.canceled_settlement_hold.hold_id,
+            reference: result.canceled_settlement_hold.reference,
+            hold_cancellation_id: result.canceled_settlement_hold.hold_cancellation_id,
+          },
+    lot: result.lot,
+  }));
   return { lots, created: bookWriteResultToNative(decoded.created, `${source}.created`) };
 }
 
@@ -162,7 +159,6 @@ export function decodeCancelHoldsResult(value: unknown, source: string): CancelH
       hold_id: canceled.hold_id,
       hold_cancellation_id: canceled.hold_cancellation_id,
     })),
-    states: mapToNative(result.states, (cid) => cid),
     created: bookWriteResultToNative(result.created, `${source}.created`),
   };
 }
@@ -180,10 +176,10 @@ function deliveredLotToNative(lot: Fairmint.OpenCapTable.Holds.SettleLotResult, 
         transfer_id: draw.transfer_id,
         buyer_issuance_id: draw.buyer_issuance_id,
         buyer_security_id: draw.buyer_security_id,
-        buyer_state: draw.buyer_state,
+        buyer_lot: draw.buyer_lot,
         balance_issuance_id: draw.balance_issuance_id,
         balance_security_id: draw.balance_security_id,
-        balance_state: draw.balance_state,
+        balance_lot: draw.balance_lot,
         stock_legend_ids: [...draw.stock_legend_ids],
         security_law_exemptions: exemptionsToNative(draw.security_law_exemptions),
       };
@@ -195,7 +191,7 @@ function deliveredLotToNative(lot: Fairmint.OpenCapTable.Holds.SettleLotResult, 
         security_id: cancel.security_id,
         hold_id: cancel.hold_id,
         hold_cancellation_id: cancel.hold_cancellation_id,
-        state: cancel.state,
+        lot: cancel.lot,
       };
     }
   }

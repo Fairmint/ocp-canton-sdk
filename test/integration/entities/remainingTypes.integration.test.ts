@@ -1,5 +1,5 @@
 /**
- * Integration tests for remaining OCF type operations via `CapTable_Apply`.
+ * Integration tests for remaining OCF type operations via `CapTable_Update`.
  *
  * Tests stakeholder change events.
  *
@@ -21,7 +21,7 @@ import {
   setupTestBook,
 } from '../utils';
 
-createIntegrationTestSuite('Remaining OCF Types via CapTable_Apply', (getContext) => {
+createIntegrationTestSuite('Remaining OCF Types via CapTable_Update', (getContext) => {
   /**
    * Test: Create stakeholder status change event.
    *
@@ -32,7 +32,7 @@ createIntegrationTestSuite('Remaining OCF Types via CapTable_Apply', (getContext
     const book = await setupTestBook(ctx);
 
     const stakeholder = createTestStakeholderData({ id: generateTestId('stakeholder') });
-    await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
 
     const statusChangeData = createTestStakeholderStatusChangeData({
       id: generateTestId('status-change'),
@@ -41,7 +41,7 @@ createIntegrationTestSuite('Remaining OCF Types via CapTable_Apply', (getContext
       comments: ['Medical leave starting'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholderStatusChangeEvent', data: statusChangeData },
+      { kind: 'create', type: 'stakeholderStatusChangeEvent', data: statusChangeData },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.stakeholderStatusChangeEvent.get({
@@ -59,7 +59,7 @@ createIntegrationTestSuite('Remaining OCF Types via CapTable_Apply', (getContext
     const book = await setupTestBook(ctx);
 
     const stakeholder = createTestStakeholderData({ id: generateTestId('stakeholder') });
-    await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
 
     const relationshipChange = createTestStakeholderRelationshipChangeData({
       id: generateTestId('relationship-change'),
@@ -67,7 +67,7 @@ createIntegrationTestSuite('Remaining OCF Types via CapTable_Apply', (getContext
       relationship_started: 'ADVISOR',
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholderRelationshipChangeEvent', data: relationshipChange },
+      { kind: 'create', type: 'stakeholderRelationshipChangeEvent', data: relationshipChange },
     ]);
 
     const readBack = await ctx.ocp.OpenCapTable.stakeholderRelationshipChangeEvent.get({

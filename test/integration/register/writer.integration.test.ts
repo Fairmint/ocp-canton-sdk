@@ -160,7 +160,7 @@ createIntegrationTestSuite('Register writer', (getContext) => {
     expect(written.record('stockIssuance', nothing.id)?.data).toMatchObject({ quantity: '0' });
   });
 
-  test('flags nothing on a lot recreated after acceptances were written on its ended state', async () => {
+  test('flags nothing on a lot whose cancellation is deleted after acceptances were written on it', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
     const holder = createTestStakeholderData();
@@ -173,14 +173,15 @@ createIntegrationTestSuite('Register writer', (getContext) => {
     });
     const cancellationId = `${lot.id}-cancellation`;
     await updateBook(book, [
-      { kind: 'record', type: 'stakeholder', data: holder },
-      { kind: 'record', type: 'stockClass', data: stockClass },
-      { kind: 'record', type: 'stockIssuance', data: lot },
+      { kind: 'create', type: 'stakeholder', data: holder },
+      { kind: 'create', type: 'stockClass', data: stockClass },
+      { kind: 'create', type: 'stockIssuance', data: lot },
     ]);
     await updateBook(book, [
       {
-        kind: 'stockCancellation',
-        cancellation: {
+        kind: 'create',
+        type: 'stockCancellation',
+        data: {
           object_type: 'TX_STOCK_CANCELLATION',
           id: cancellationId,
           date: '2023-02-01',
@@ -193,7 +194,7 @@ createIntegrationTestSuite('Register writer', (getContext) => {
     await updateBook(
       book,
       [1, 2, 3].map((place) => ({
-        kind: 'record' as const,
+        kind: 'create' as const,
         type: 'stockAcceptance' as const,
         data: {
           object_type: 'TX_STOCK_ACCEPTANCE' as const,
@@ -203,29 +204,10 @@ createIntegrationTestSuite('Register writer', (getContext) => {
         },
       }))
     );
-    await updateBook(book, [
-      { kind: 'delete', type: 'stockCancellation', objectId: cancellationId },
-      {
-        kind: 'setState',
-        state: {
-          security_id: lot.security_id,
-          issue_date: lot.date,
-          last_event_date: lot.date,
-          origin_transaction_id: lot.id,
-          quantity: '1000',
-          stakeholder_id: holder.id,
-          stock_class_id: stockClass.id,
-          vesting: { kind: 'none' },
-          snapshot: null,
-          accelerated_since_snapshot: null,
-          derived_ids: false,
-          seq: 1,
-        },
-      },
-    ]);
+    await updateBook(book, [{ kind: 'delete', type: 'stockCancellation', objectId: cancellationId }]);
 
     const written = await readTestBook(book);
-    expect(written.stateOf(lot.security_id)?.state.seq).toBe(1);
+    expect(written.lotOf(lot.security_id)?.lot).toMatchObject({ quantity: '1000', references: 3, ended: null });
     expect(written.flags()).toEqual([]);
   });
 
@@ -234,19 +216,19 @@ createIntegrationTestSuite('Register writer', (getContext) => {
     const book = await setupTestBook(ctx);
     const writer = ctx.ocp.OpenCapTable.register.writer({ index: book.index, userId: ctx.userId });
     const stakeholder = createTestStakeholderData();
-    await writer.update([{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+    await writer.update([{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
 
     const orphan = createTestWarrantIssuanceData({ stakeholder_id: 'nobody' });
-    const operation = { kind: 'record', type: 'warrantIssuance', data: orphan } as const;
+    const operation = { kind: 'create', type: 'warrantIssuance', data: orphan } as const;
     await expect(writer.update([operation])).rejects.toThrow(OcpBookUpdateError);
 
     // A batch that is not open is the ledger's to refuse
     const second = createTestStakeholderData();
     await expect(
-      writer.update([{ kind: 'record', type: 'stakeholder', data: second }], { batchId: 'not-open' })
+      writer.update([{ kind: 'create', type: 'stakeholder', data: second }], { batchId: 'not-open' })
     ).rejects.toMatchObject({ classification: 'definite_rejection' });
     expect(writer.unresolved()).toBeNull();
-    await writer.update([{ kind: 'record', type: 'stakeholder', data: second }]);
+    await writer.update([{ kind: 'create', type: 'stakeholder', data: second }]);
     expect((await readTestBook(book)).recordsOf('stakeholder')).toHaveLength(2);
   });
 
@@ -261,7 +243,7 @@ createIntegrationTestSuite('Register writer', (getContext) => {
     const stakeholders = [1, 2, 3, 4].map(() => createTestStakeholderData());
     await Promise.all(
       stakeholders.map(async (data, place) =>
-        writers[place % 2]?.update([{ kind: 'record', type: 'stakeholder', data }])
+        writers[place % 2]?.update([{ kind: 'create', type: 'stakeholder', data }])
       )
     );
     expect((await readTestBook(book)).recordsOf('stakeholder')).toHaveLength(4);

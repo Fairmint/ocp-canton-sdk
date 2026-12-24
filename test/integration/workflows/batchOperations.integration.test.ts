@@ -99,7 +99,7 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       name: { legal_name: 'Batch Stakeholder' },
     });
     const stakeholderCreated = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: stakeholderData },
+      { kind: 'create', type: 'stakeholder', data: stakeholderData },
     ]);
 
     const legendData = createTestStockLegendTemplateData({
@@ -107,7 +107,7 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       name: 'Batch Legend Template',
     });
     const legendCreated = await applyOperations(book, [
-      { kind: 'record', type: 'stockLegendTemplate', data: legendData },
+      { kind: 'create', type: 'stockLegendTemplate', data: legendData },
     ]);
 
     // Verify both entities
@@ -159,7 +159,7 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       }),
     ];
     for (const stakeholder of stakeholders) {
-      await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+      await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
     }
 
     // Verify all three stakeholders exist and are readable, and valid OCF
@@ -182,7 +182,7 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     const { capTable } = ctx.ocp.OpenCapTable;
     const book = await setupTestBook(ctx);
     const [batchId, otherBatchId] = [generateTestId('batch'), generateTestId('other-batch')];
-    const stakeholder = () => ({ kind: 'record', type: 'stakeholder', data: createTestStakeholderData() }) as const;
+    const stakeholder = () => ({ kind: 'create', type: 'stakeholder', data: createTestStakeholderData() }) as const;
 
     await submitToBook(book, capTable.buildBeginBatch({ ...anchorOf(book), batchId }));
     expect(book.index.anchor).toMatchObject({ status: 'BATCHING', batchId });
@@ -216,8 +216,8 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     });
     const toDelete = createTestStakeholderData({ id: generateTestId('restate-delete') });
     await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: toEdit },
-      { kind: 'record', type: 'stakeholder', data: toDelete },
+      { kind: 'create', type: 'stakeholder', data: toEdit },
+      { kind: 'create', type: 'stakeholder', data: toDelete },
     ]);
 
     const built = ctx.ocp.OpenCapTable.capTable
