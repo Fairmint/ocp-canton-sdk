@@ -10,40 +10,40 @@ import {
 import { normalizeZeroUuidSentinels } from '../../src/utils/zeroUuidNormalization';
 
 const normalizedNumericString: string = deepNormalizeNumericStrings('1.00' as const);
-void normalizedNumericString;
+normalizedNumericString;
 
 // @ts-expect-error numeric normalization can change a string literal's value
 const staleNumericLiteral: '1.00' = deepNormalizeNumericStrings('1.00' as const);
-void staleNumericLiteral;
+staleNumericLiteral;
 
 const normalizedEntity = normalizeEntityType('planSecurityIssuance');
 const exactEntity: 'equityCompensationIssuance' = normalizedEntity;
-void exactEntity;
+exactEntity;
 
 const unchangedEntity = normalizeEntityType('stockIssuance');
 const exactUnchangedEntity: 'stockIssuance' = unchangedEntity;
-void exactUnchangedEntity;
+exactUnchangedEntity;
 
 const normalizedPlanSecurity = normalizeObjectType('TX_PLAN_SECURITY_ISSUANCE');
 const exactPlanSecurity: 'TX_EQUITY_COMPENSATION_ISSUANCE' = normalizedPlanSecurity;
-void exactPlanSecurity;
+exactPlanSecurity;
 
 const unchangedObjectType = normalizeObjectType('TX_STOCK_ISSUANCE');
 const exactUnchangedObjectType: 'TX_STOCK_ISSUANCE' = unchangedObjectType;
-void exactUnchangedObjectType;
+exactUnchangedObjectType;
 
 declare const planSecurityIssuance: OcfPlanSecurityIssuance;
 const normalizedData: Record<string, unknown> = normalizeOcfData(planSecurityIssuance);
-void normalizedData;
+normalizedData;
 
 const normalizedZeroUuidObject: Record<string, unknown> = normalizeZeroUuidSentinels({
   vesting_terms_id: '00000000-0000-0000-0000-000000000000',
 });
-void normalizedZeroUuidObject;
+normalizedZeroUuidObject;
 
 const maybeNormalizedUuid: string | undefined = normalizeZeroUuidSentinels('00000000-0000-0000-0000-000000000000');
-void maybeNormalizedUuid;
+maybeNormalizedUuid;
 
 // @ts-expect-error normalization may rename the discriminator and fields, so the result cannot retain the input type
 const unsoundPlanSecurityClaim: OcfPlanSecurityIssuance = normalizeOcfData(planSecurityIssuance);
-void unsoundPlanSecurityClaim;
+unsoundPlanSecurityClaim;

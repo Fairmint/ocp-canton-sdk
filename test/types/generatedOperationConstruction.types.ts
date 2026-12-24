@@ -41,19 +41,19 @@ function verifyGeneratedOperationBuilders(
   const financingEditTag: 'OcfEditFinancing' = financingEdit.tag;
   const financingDeleteTag: 'OcfDeleteFinancing' = financingDelete.tag;
   const financingCreateValue: Fairmint.OpenCapTable.OCF.Financing.FinancingOcfData = financingCreate.value;
-  void create;
-  void edit;
-  void deletion;
-  void exactCreateTag;
-  void exactEditTag;
-  void exactDeleteTag;
-  void exactCreateValue;
-  void exactEditValue;
-  void exactDeleteValue;
-  void financingCreateTag;
-  void financingEditTag;
-  void financingDeleteTag;
-  void financingCreateValue;
+  create;
+  edit;
+  deletion;
+  exactCreateTag;
+  exactEditTag;
+  exactDeleteTag;
+  exactCreateValue;
+  exactEditValue;
+  exactDeleteValue;
+  financingCreateTag;
+  financingEditTag;
+  financingDeleteTag;
+  financingCreateValue;
 
   // @ts-expect-error create builders preserve entity-kind/payload correlation
   buildOcfCreateData('stockClass', stakeholder);
@@ -65,4 +65,4 @@ function verifyGeneratedOperationBuilders(
   buildOcfDeleteData('issuer', 'issuer-id');
 }
 
-void verifyGeneratedOperationBuilders;
+verifyGeneratedOperationBuilders;

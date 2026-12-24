@@ -45,7 +45,7 @@ function invalidGeneratedJson(
  * proxy-like instances from running inside decoders.
  */
 export function assertSafeGeneratedDamlJson(value: unknown, source: string, ancestors = new WeakSet<object>()): void {
-  void ancestors;
+  ancestors;
   const issue = findUnsafeJsonIssue(value, source);
   if (issue === undefined) return;
   return invalidGeneratedJson(
