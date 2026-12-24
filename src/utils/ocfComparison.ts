@@ -138,7 +138,13 @@ const DATE_FIELDS: ReadonlySet<string> = new Set([
 
 /** The field a dotted comparison path ends in; an array element belongs to the array's field. */
 function fieldOfPath(path: string): string {
-  return path.slice(path.lastIndexOf('.') + 1).replace(/(?:\[\d+])+$/, '');
+  let end = path.length;
+  while (path[end - 1] === ']') {
+    const open = path.lastIndexOf('[', end - 1);
+    if (open === -1 || !/^\d+$/.test(path.slice(open + 1, end - 1))) break;
+    end = open;
+  }
+  return path.slice(path.lastIndexOf('.', end - 1) + 1, end);
 }
 
 /** The canonical form of an OCF Numeric or Percentage string, whose leading `0` is optional, if it has one. */
