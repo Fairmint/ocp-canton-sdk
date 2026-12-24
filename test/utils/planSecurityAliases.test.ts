@@ -305,7 +305,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(JSON.stringify(dbResult)).toBe(JSON.stringify(cantonResult));
     });
 
-    it('keeps explicit stakeholder current_relationships authoritative over legacy field', async () => {
+    it('keeps the legacy current_relationship beside an empty current_relationships', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -318,11 +318,27 @@ describe('PlanSecurity alias utilities', () => {
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result).toBe(input);
-      expect(result.current_relationships).toEqual([]);
+      expect(result.current_relationships).toEqual(['INVESTOR']);
+      expect(result).not.toHaveProperty('current_relationship');
     });
 
-    it('normalizes stakeholder current_relationships ordering and duplicates', async () => {
+    it('appends a legacy current_relationship that the array lacks', async () => {
+      const stakeholder = {
+        object_type: 'STAKEHOLDER',
+        id: 'sh-1',
+        name: { legal_name: 'Alice Doe' },
+        stakeholder_type: 'INDIVIDUAL',
+        current_relationships: ['INVESTOR', 'ADVISOR'],
+      };
+
+      const appended = normalizeOcfData({ ...stakeholder, current_relationship: 'FOUNDER' });
+      await validateOcfObject(appended);
+      expect(appended).toEqual({ ...stakeholder, current_relationships: ['INVESTOR', 'ADVISOR', 'FOUNDER'] });
+
+      expect(normalizeOcfData({ ...stakeholder, current_relationship: 'ADVISOR' })).toEqual(stakeholder);
+    });
+
+    it('leaves the order and the repeats of stakeholder current_relationships as given', async () => {
       const input = {
         object_type: 'STAKEHOLDER',
         id: 'sh-1',
@@ -334,7 +350,7 @@ describe('PlanSecurity alias utilities', () => {
       const result = normalizeOcfData(input);
       await validateOcfObject(result);
 
-      expect(result.current_relationships).toEqual(['FOUNDER', 'INVESTOR']);
+      expect(result.current_relationships).toEqual(['INVESTOR', 'FOUNDER', 'INVESTOR']);
     });
 
     it('does not map legacy current_relationship for non-stakeholder objects', () => {
@@ -510,10 +526,22 @@ describe('PlanSecurity alias utilities', () => {
         id: 'sp-1',
         plan_name: 'Stock Option Plan',
         initial_shares_reserved: '1000000',
-        stock_class_id: '   ',
+        stock_class_id: '',
       };
 
       expect(() => normalizeOcfData(input)).toThrow('Invalid stock plan stock_class_id: empty string');
+    });
+
+    it.each([' class-1 ', '   '])('keeps the spaces of the deprecated stock plan stock_class_id %p', (stockClassId) => {
+      const input = {
+        object_type: 'STOCK_PLAN',
+        id: 'sp-1',
+        plan_name: 'Stock Option Plan',
+        initial_shares_reserved: '1000000',
+        stock_class_id: stockClassId,
+      };
+
+      expect(normalizeOcfData(input)).toMatchObject({ stock_class_ids: [stockClassId] });
     });
 
     it('canonicalizes deprecated option_grant_type to compensation_type', async () => {
@@ -711,81 +739,7 @@ describe('PlanSecurity alias utilities', () => {
       expect(result).not.toHaveProperty('split_transaction_id');
     });
 
-    describe('normalizeOcfData - numeric string normalization', () => {
-      describe('trailing zero stripping', () => {
-        it('strips trailing zeros from nested monetary amount', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            investment_amount: { amount: '100000.00', currency: 'USD' },
-          });
-          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000');
-        });
-
-        it('normalizes "0.00" to "0"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            some_rate: '0.00',
-          });
-          expect(result.some_rate).toBe('0');
-        });
-
-        it('normalizes "0.10" to "0.1"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            some_rate: '0.10',
-          });
-          expect(result.some_rate).toBe('0.1');
-        });
-
-        it('normalizes "1.00" to "1"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '1.00',
-          });
-          expect(result.value).toBe('1');
-        });
-
-        it('normalizes "123.4500" to "123.45"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '123.4500',
-          });
-          expect(result.value).toBe('123.45');
-        });
-
-        it('normalizes negative decimal "-100.00" to "-100"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '-100.00',
-          });
-          expect(result.value).toBe('-100');
-        });
-
-        it('normalizes negative decimal "-0.10" to "-0.1"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '-0.10',
-          });
-          expect(result.value).toBe('-0.1');
-        });
-
-        it('normalizes "0.0" to "0"', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            value: '0.0',
-          });
-          expect(result.value).toBe('0');
-        });
-      });
-
+    describe('numeric-looking strings', () => {
       describe('already-normalized values unchanged', () => {
         it('leaves integer string "100000" unchanged', () => {
           const result = normalizeOcfData({
@@ -825,6 +779,17 @@ describe('PlanSecurity alias utilities', () => {
       });
 
       describe('non-numeric strings not touched', () => {
+        it('does not touch an id or a comment that reads as a decimal', () => {
+          const input = {
+            object_type: 'TX_STOCK_ISSUANCE',
+            id: '10.10',
+            security_id: '2.50',
+            custom_id: '1.10',
+            comments: ['1.0'],
+          };
+          expect(normalizeOcfData(input)).toEqual(input);
+        });
+
         it('does not touch IDs or names', () => {
           const result = normalizeOcfData({
             object_type: 'STAKEHOLDER',
@@ -865,56 +830,8 @@ describe('PlanSecurity alias utilities', () => {
         });
       });
 
-      describe('nested object and array normalization', () => {
-        it('normalizes nested monetary amount but leaves currency', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            investment_amount: { amount: '100000.00', currency: 'USD' },
-          });
-          const investmentAmount = result.investment_amount as Record<string, unknown>;
-          expect(investmentAmount.amount).toBe('100000');
-          expect(investmentAmount.currency).toBe('USD');
-        });
-
-        it('normalizes values inside arrays of objects', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            items: [{ rate: '0.10' }, { rate: '5.00' }],
-          });
-          const items = result.items as Array<Record<string, unknown>>;
-          expect(requireDefined(items[0], 'first normalized item').rate).toBe('0.1');
-          expect(requireDefined(items[1], 'second normalized item').rate).toBe('5');
-        });
-
-        it('normalizes values three levels deep', () => {
-          const result = normalizeOcfData({
-            object_type: 'TX_CONVERTIBLE_ISSUANCE',
-            id: 'x',
-            conversion_triggers: [
-              {
-                conversion_right: {
-                  conversion_mechanism: {
-                    interest_rates: [{ rate: '0.10' }],
-                  },
-                },
-              },
-            ],
-          });
-          const triggers = result.conversion_triggers as Array<Record<string, unknown>>;
-          const right = requireFirst(triggers, 'normalized conversion trigger').conversion_right as Record<
-            string,
-            unknown
-          >;
-          const mechanism = right.conversion_mechanism as Record<string, unknown>;
-          const rates = mechanism.interest_rates as Array<Record<string, unknown>>;
-          expect(requireFirst(rates, 'normalized interest rate').rate).toBe('0.1');
-        });
-      });
-
       describe('real-world OCF object scenarios', () => {
-        it('normalizes a convertible issuance with nested interest rates', () => {
+        it('leaves numerics at every depth as the source gave them', () => {
           const input = {
             object_type: 'TX_CONVERTIBLE_ISSUANCE',
             id: 'ci-001',
@@ -940,7 +857,7 @@ describe('PlanSecurity alias utilities', () => {
 
           const result = normalizeOcfData(input);
 
-          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000');
+          expect((result.investment_amount as Record<string, unknown>).amount).toBe('100000.00');
           const triggers = result.conversion_triggers as Array<Record<string, unknown>>;
           const right = requireFirst(triggers, 'normalized conversion trigger').conversion_right as Record<
             string,
@@ -950,9 +867,9 @@ describe('PlanSecurity alias utilities', () => {
           const rates = mechanism.interest_rates as Array<Record<string, unknown>>;
           const firstRate = requireDefined(rates[0], 'first normalized interest rate');
           const secondRate = requireDefined(rates[1], 'second normalized interest rate');
-          expect(firstRate.rate).toBe('0');
+          expect(firstRate.rate).toBe('0.00');
           expect(firstRate.accrual_start_date).toBe('2024-01-15');
-          expect(secondRate.rate).toBe('0.1');
+          expect(secondRate.rate).toBe('0.10');
           expect(secondRate.accrual_start_date).toBe('2024-06-15');
           expect(result.date).toBe('2024-01-15');
           expect(result.id).toBe('ci-001');

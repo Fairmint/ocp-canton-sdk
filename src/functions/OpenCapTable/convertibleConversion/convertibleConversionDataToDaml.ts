@@ -34,7 +34,9 @@ export function convertibleConversionDataToDaml(d: OcfConvertibleConversion): Re
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
     capitalization_definition: d.capitalization_definition ?? null,
-    quantity_converted: d.quantity_converted ? normalizeNumericString(d.quantity_converted) : null,
+    quantity_converted: d.quantity_converted
+      ? normalizeNumericString(d.quantity_converted, 'convertibleConversion.quantity_converted')
+      : null,
     comments: cleanComments(d.comments),
   };
 }

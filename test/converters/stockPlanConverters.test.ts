@@ -19,9 +19,11 @@ describe('StockPlan Converters', () => {
     [
       'CapTableBatch.create',
       (input: OcfStockPlan) =>
-        new CapTableBatch({ capTableContractId: 'cap-table-1', actAs: ['issuer::party'] }).create('stockPlan', input),
+        new CapTableBatch({ capTableContractId: 'cap-table-1', actAs: ['issuer::party'] })
+          .create('stockPlan', input)
+          .build(),
     ],
-  ] as const)('%s rejects the deprecated singular stock_class_id key', (_case, write) => {
+  ] as const)('%s writes the deprecated singular stock_class_id key as stock_class_ids', (_case, write) => {
     const legacyStockPlan = {
       object_type: 'STOCK_PLAN',
       id: 'legacy-stock-plan',
@@ -30,12 +32,7 @@ describe('StockPlan Converters', () => {
       stock_class_id: 'stock-class-1',
     } as unknown as OcfStockPlan;
 
-    expect(() => write(legacyStockPlan)).toThrow(
-      expect.objectContaining({
-        fieldPath: 'stock_class_id',
-        code: 'INVALID_FORMAT',
-      })
-    );
+    expect(JSON.stringify(write(legacyStockPlan))).toContain('"stock_class_ids":["stock-class-1"]');
   });
 
   describe('OCF → DAML (stockPlanDataToDaml)', () => {

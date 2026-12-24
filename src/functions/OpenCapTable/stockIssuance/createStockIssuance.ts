@@ -9,6 +9,7 @@ import {
   optionalDateStringToDAMLTime,
   optionalString,
 } from '../../../utils/typeConversions';
+import { shareNumberRangesToDaml } from '../shared/shareNumberRanges';
 import { filterAndMapVestingsToDaml } from '../shared/vesting';
 
 /**
@@ -64,17 +65,12 @@ export function stockIssuanceDataToDaml(d: OcfStockIssuance): PkgStockIssuanceOc
       jurisdiction: e.jurisdiction,
     })),
     stock_plan_id: optionalString(d.stock_plan_id),
-    share_numbers_issued: (d.share_numbers_issued ?? [])
-      .filter((range) => !(range.starting_share_number === '0' && range.ending_share_number === '0'))
-      .map((r) => ({
-        starting_share_number: r.starting_share_number,
-        ending_share_number: r.ending_share_number,
-      })),
-    share_price: monetaryToDaml(d.share_price),
-    quantity: normalizeNumericString(d.quantity),
+    share_numbers_issued: shareNumberRangesToDaml(d.share_numbers_issued, 'stockIssuance.share_numbers_issued'),
+    share_price: monetaryToDaml(d.share_price, 'stockIssuance.share_price'),
+    quantity: normalizeNumericString(d.quantity, 'stockIssuance.quantity'),
     vesting_terms_id: optionalString(d.vesting_terms_id),
     vestings: filterAndMapVestingsToDaml(d.vestings, 'stockIssuance.vestings'),
-    cost_basis: d.cost_basis ? monetaryToDaml(d.cost_basis) : null,
+    cost_basis: d.cost_basis ? monetaryToDaml(d.cost_basis, 'stockIssuance.cost_basis') : null,
     stock_legend_ids: d.stock_legend_ids,
     issuance_type: getIssuanceType(d.issuance_type),
     comments: cleanComments(d.comments),

@@ -7,6 +7,7 @@
  * @module ocfComparison
  */
 
+import { isImpliedConversionRightTypePair } from './conversionRightType';
 import { tryIsoDateToDateString } from './typeConversions';
 
 /**
@@ -200,6 +201,17 @@ function isUndefinedLike(value: unknown): boolean {
 }
 
 /**
+ * Pair up two arrays for comparison. When one is longer only by undefined-like elements (an empty comment, a 0-0 share
+ * number range), which the writer drops, those are left out wherever they stand so the remaining elements line up.
+ */
+function alignArrays(a: readonly unknown[], b: readonly unknown[]): [readonly unknown[], readonly unknown[]] {
+  if (a.length === b.length) return [a, b];
+  const presentA = a.filter((item) => !isUndefinedLike(item));
+  const presentB = b.filter((item) => !isUndefinedLike(item));
+  return presentA.length === presentB.length ? [presentA, presentB] : [a, b];
+}
+
+/**
  * Schema-default equivalence rules.
  *
  * OCF data reaches this SDK from differently-shaped producers: the database may store
@@ -257,6 +269,23 @@ export const SCHEMA_DEFAULT_EQUIVALENCE_RULES: readonly SchemaDefaultEquivalence
       (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
   },
   {
+    id: 'pps-mechanism-discount-false-default',
+    description:
+      'OCF SharePriceBasedConversionMechanism.discount is optional, and the schema admits its absence only when no ' +
+      'discount is given. The DAML field is required, so an omitted discount is stored and read back as false.',
+    match: { kind: 'suffix', path: 'conversion_mechanism.discount' },
+    isEquivalent: (valA, valB) =>
+      (valA === false && isUndefinedLike(valB)) || (valB === false && isUndefinedLike(valA)),
+  },
+  {
+    id: 'stakeholder-relationships-unordered',
+    description:
+      'OCF gives the order and the repeats of a stakeholder current_relationships array no meaning, so two arrays ' +
+      'with the same members are equivalent.',
+    match: { kind: 'suffix', path: 'current_relationships' },
+    isEquivalent: (valA, valB) => haveSameMembers(valA, valB),
+  },
+  {
     id: 'conversion-rights-single-1to1-ratio',
     description:
       'A stock class (or warrant) conversion_rights array holding exactly one complete 1:1 RATIO_CONVERSION right ' +
@@ -277,6 +306,14 @@ for (const rule of SCHEMA_DEFAULT_EQUIVALENCE_RULES) {
   Object.freeze(rule.match);
 }
 Object.freeze(SCHEMA_DEFAULT_EQUIVALENCE_RULES);
+
+/** Whether both values are arrays with the same members, whatever their order and repeats. */
+function haveSameMembers(valA: unknown, valB: unknown): boolean {
+  if (!Array.isArray(valA) || !Array.isArray(valB)) return false;
+  const membersA = new Set<unknown>(valA);
+  const membersB = new Set<unknown>(valB);
+  return membersA.size === membersB.size && [...membersA].every((member) => membersB.has(member));
+}
 
 /**
  * Match a dotted comparison path against a rule's matcher.
@@ -366,9 +403,7 @@ function allKeysAllowed(obj: Record<string, unknown>, allowed: ReadonlySet<strin
 
 /**
  * A right counts as 1:1 RATIO_CONVERSION iff:
- * - `type` is exactly `STOCK_CLASS_CONVERSION_RIGHT` (required by the OCF contract —
- *   src/types/native.ts and the write boundary; an untyped right is schema-invalid and
- *   must surface as drift rather than be masked by this rule),
+ * - `type` is `STOCK_CLASS_CONVERSION_RIGHT` or absent (OCF makes it an optional const),
  * - `conversion_mechanism.type` is `RATIO_CONVERSION`,
  * - the ratio numerator and denominator are both exactly 1 as OCF Numeric(10) strings
  *   (numeric components are schema-invalid and surface as drift — see isNumericOne).
@@ -384,10 +419,7 @@ function isOneToOneRatioConversionRight(right: unknown): boolean {
   // unknown keys anywhere in the right must surface as drift, not be masked.
   if (!allKeysAllowed(obj, OCF_RIGHT_ALLOWED_KEYS)) return false;
 
-  // `type` is required by the OCF contract (src/types/native.ts; the write boundary
-  // rejects a missing type) — an untyped right is schema-invalid and must surface as
-  // drift rather than be masked by this rule (see Copilot review).
-  if (obj['type'] !== 'STOCK_CLASS_CONVERSION_RIGHT') return false;
+  if (obj['type'] !== undefined && obj['type'] !== 'STOCK_CLASS_CONVERSION_RIGHT') return false;
 
   const mechanism = obj['conversion_mechanism'];
   if (!mechanism || typeof mechanism !== 'object' || Array.isArray(mechanism)) return false;
@@ -596,20 +628,15 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
 
       // Handle arrays
       if (Array.isArray(valA) && Array.isArray(valB)) {
-        if (valA.length !== valB.length) {
-          // Check if difference is just undefined-like elements
-          const filteredA = valA.filter((v) => !isUndefinedLike(v));
-          const filteredB = valB.filter((v) => !isUndefinedLike(v));
-          if (filteredA.length !== filteredB.length) {
-            differences.push(`${path}: array length mismatch (${valA.length} vs ${valB.length})`);
-            return false;
-          }
+        const [itemsA, itemsB] = alignArrays(valA, valB);
+        if (itemsA.length !== itemsB.length) {
+          differences.push(`${path}: array length mismatch (${valA.length} vs ${valB.length})`);
+          return false;
         }
 
         let allMatch = true;
-        const maxLen = Math.max(valA.length, valB.length);
-        for (let i = 0; i < maxLen; i++) {
-          if (!compare(valA[i], valB[i], `${path}[${i}]`)) {
+        for (let i = 0; i < itemsA.length; i++) {
+          if (!compare(itemsA[i], itemsB[i], `${path}[${i}]`)) {
             allMatch = false;
           }
         }
@@ -630,6 +657,7 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
         const childPath = path ? `${path}.${key}` : key;
 
         if (isSchemaDefaultEquivalentWithContext(childPath, childValA, childValB, cmpContext)) continue;
+        if (key === 'type' && isImpliedConversionRightTypePair(objA, objB)) continue;
 
         // conversion_rights uses the strict schema-specific absence check so malformed
         // empty shapes ('', {}, [undefined]) are reported as drift instead of being
@@ -744,19 +772,17 @@ export function diffOcfObjects(
   if (typeof a === 'object' && a && b && typeof b === 'object') {
     // Handle arrays with proper [index] path format
     if (Array.isArray(a) && Array.isArray(b)) {
-      // Check for length mismatch (filtering undefined-like elements)
-      const filteredA = a.filter((v) => !isUndefinedLike(v));
-      const filteredB = b.filter((v) => !isUndefinedLike(v));
-      if (filteredA.length !== filteredB.length) {
+      const [itemsA, itemsB] = alignArrays(a, b);
+      if (itemsA.length !== itemsB.length) {
         diffs.push(`${path || '(root)'}: array length mismatch (${a.length} vs ${b.length})`);
       }
 
       // Compare array elements
-      const maxLen = Math.max(a.length, b.length);
+      const maxLen = Math.max(itemsA.length, itemsB.length);
       for (let i = 0; i < maxLen; i++) {
         const subPath = path ? `${path}[${i}]` : `[${i}]`;
-        const av = a[i];
-        const bv = b[i];
+        const av = itemsA[i];
+        const bv = itemsB[i];
 
         if (isUndefinedLike(av) && isUndefinedLike(bv)) continue;
         if (!isUndefinedLike(av) && isUndefinedLike(bv)) {
@@ -787,6 +813,7 @@ export function diffOcfObjects(
       const bv = objB[key];
 
       if (isSchemaDefaultEquivalentWithContext(subPath, av, bv, cmpContext)) continue;
+      if (key === 'type' && isImpliedConversionRightTypePair(objA, objB)) continue;
 
       // conversion_rights uses the strict schema-specific absence check so malformed
       // empty shapes ('', {}, [undefined]) are reported as drift instead of being

@@ -297,11 +297,17 @@ describe('StockClass Converters', () => {
       (data.conversion_rights?.[0]?.conversion_mechanism as unknown as Record<string, unknown>).rounding_type =
         undefined;
 
-      expect(() => convertToDaml('stockClass', data)).toThrow(
+      expect(() => stockClassDataToDaml(data)).toThrow(
         expect.objectContaining({
           name: 'OcpValidationError',
           code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
           fieldPath: 'stockClass.conversion_rights[0].conversion_mechanism.rounding_type',
+        })
+      );
+      expect(() => convertToDaml('stockClass', data)).toThrow(
+        expect.objectContaining({
+          name: 'OcpValidationError',
+          fieldPath: expect.stringMatching(/^conversion_rights\.0\.conversion_mechanism/) as unknown,
         })
       );
     });
@@ -454,13 +460,12 @@ describe('StockClass Converters', () => {
       );
     });
 
-    test('rejects a runtime stock-class right without the exact OCF discriminator', () => {
+    test('rejects a runtime stock-class right with another OCF discriminator', () => {
       const data = stockClassWithRatioRight();
-      const right = { ...data.conversion_rights?.[0] } as Record<string, unknown>;
-      delete right.type;
-      const missingType = { ...data, conversion_rights: [right] } as unknown as OcfStockClass;
+      const right = { ...data.conversion_rights?.[0], type: 'WARRANT_CONVERSION_RIGHT' };
+      const wrongType = { ...data, conversion_rights: [right] } as unknown as OcfStockClass;
 
-      expect(() => convertToDaml('stockClass', missingType)).toThrow(
+      expect(() => stockClassDataToDaml(wrongType)).toThrow(
         expect.objectContaining({
           name: 'OcpValidationError',
           code: OcpErrorCodes.SCHEMA_MISMATCH,

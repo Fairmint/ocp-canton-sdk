@@ -96,9 +96,11 @@ export function equityCompensationIssuanceDataToDaml(
     stock_class_id: optionalString(d.stock_class_id),
     vesting_terms_id: optionalString(d.vesting_terms_id),
     compensation_type: compensationTypeToDaml(d.compensation_type),
-    quantity: normalizeNumericString(d.quantity),
-    exercise_price: d.exercise_price ? monetaryToDaml(d.exercise_price) : null,
-    base_price: d.base_price ? monetaryToDaml(d.base_price) : null,
+    quantity: normalizeNumericString(d.quantity, 'equityCompensationIssuance.quantity'),
+    exercise_price: d.exercise_price
+      ? monetaryToDaml(d.exercise_price, 'equityCompensationIssuance.exercise_price')
+      : null,
+    base_price: d.base_price ? monetaryToDaml(d.base_price, 'equityCompensationIssuance.base_price') : null,
     early_exercisable: d.early_exercisable ?? null,
     vestings: filterAndMapVestingsToDaml(d.vestings, 'equityCompensationIssuance.vestings'),
     expiration_date: nullableDateStringToDAMLTime(d.expiration_date, 'equityCompensationIssuance.expiration_date'),

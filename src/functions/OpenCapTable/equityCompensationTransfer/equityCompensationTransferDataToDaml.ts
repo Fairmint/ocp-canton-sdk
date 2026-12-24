@@ -26,7 +26,7 @@ export function equityCompensationTransferDataToDaml(d: OcfEquityCompensationTra
     id: d.id,
     date: dateStringToDAMLTime(d.date, 'equityCompensationTransfer.date'),
     security_id: d.security_id,
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'equityCompensationTransfer.quantity'),
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
     consideration_text: optionalString(d.consideration_text),

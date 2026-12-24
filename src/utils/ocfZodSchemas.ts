@@ -10,9 +10,11 @@ import {
   type OcfDataTypeFor,
   type OcfEntityType,
 } from '../functions/OpenCapTable/capTable/entityTypes';
+import { withStatedConversionDefaults } from './conversionRightType';
 import { assertSafeOcfJson } from './ocfJsonValidation';
-import { normalizeOcfData } from './planSecurityAliases';
-import { normalizeZeroUuidSentinels } from './zeroUuidNormalization';
+import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
+import { omitUndefinedProperties } from './safeJson';
+import { normalizeZeroUuidReferences, ZERO_UUID } from './zeroUuidNormalization';
 
 const ENTITY_OBJECT_TYPE_MAP = Object.fromEntries(
   Object.entries(OCF_OBJECT_TYPE_TO_ENTITY_TYPE).map(([objectType, entityType]) => [entityType, objectType])
@@ -359,12 +361,86 @@ function parseWithOcfSchema(input: Record<string, unknown>, objectType: string):
   }
 }
 
+/** Top-level fields that identify an object or point at a required one. */
+const REQUIRED_REFERENCE_FIELDS = [
+  'id',
+  'issuer_id',
+  'security_id',
+  'stakeholder_id',
+  'stock_class_id',
+  'stock_plan_id',
+  'trigger_id',
+  'vesting_condition_id',
+  'resulting_security_id',
+  'issuance_ids',
+  'resulting_security_ids',
+  'security_ids',
+  'stock_class_ids',
+  'stock_legend_ids',
+] as const;
+
+const CAPITALIZATION_REFERENCE_FIELDS = [
+  'include_stock_class_ids',
+  'include_stock_plans_ids',
+  'include_security_ids',
+  'exclude_security_ids',
+] as const;
+
+/** Lists of objects that have ids and required references of their own. */
+const NESTED_REFERENCE_FIELDS: ReadonlyArray<[list: string, fields: readonly string[]]> = [
+  ['related_objects', ['object_id']],
+  ['conversion_triggers', ['trigger_id']],
+  ['exercise_triggers', ['trigger_id']],
+  ['vesting_conditions', ['id', 'next_condition_ids']],
+];
+
+/** Path of the first of the given fields that holds the all-zero UUID, alone or in a list. */
+function findPlaceholderIn(value: unknown, fields: readonly string[]): string | undefined {
+  if (!isRecord(value)) return undefined;
+  for (const field of fields) {
+    const reference = value[field];
+    if (reference === ZERO_UUID) return field;
+    if (Array.isArray(reference)) {
+      const index = reference.indexOf(ZERO_UUID);
+      if (index >= 0) return `${field}.${index}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Path of the first required id or reference that holds the all-zero UUID, or `undefined`. Such a value is a
+ * database placeholder for data the source never filled in. Call it after {@link normalizeZeroUuidReferences}, which
+ * clears the optional references.
+ */
+function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefined {
+  const topLevelPath = findPlaceholderIn(data, REQUIRED_REFERENCE_FIELDS);
+  if (topLevelPath !== undefined) return topLevelPath;
+
+  const capitalizationPath = findPlaceholderIn(data.capitalization_definition, CAPITALIZATION_REFERENCE_FIELDS);
+  if (capitalizationPath !== undefined) return `capitalization_definition.${capitalizationPath}`;
+
+  for (const [list, fields] of NESTED_REFERENCE_FIELDS) {
+    const items: unknown = data[list];
+    if (!Array.isArray(items)) continue;
+    for (const [index, item] of items.entries()) {
+      const itemPath = findPlaceholderIn(item, fields);
+      if (itemPath !== undefined) return `${list}.${index}.${itemPath}`;
+      const triggerPath = isRecord(item) ? findPlaceholderIn(item.trigger, ['relative_to_condition_id']) : undefined;
+      if (triggerPath !== undefined) return `${list}.${index}.trigger.${triggerPath}`;
+    }
+  }
+  return undefined;
+}
+
 /**
  * Parse and validate an arbitrary OCF JSON object.
  *
- * Exact all-zero UUID database sentinels are normalized to absence before
- * validation. The declared source shape is then validated before other
- * schema-supported aliases are normalized to the SDK's canonical forms.
+ * The all-zero UUID some databases write for an absent optional reference is
+ * dropped before validation (see {@link normalizeZeroUuidReferences}); in an id
+ * or a required reference it is refused. The declared source shape is then validated before other
+ * schema-supported aliases are normalized to the SDK's canonical forms. An
+ * object property set to `undefined` is treated as absent, as it serializes.
  */
 export function parseOcfObject(input: unknown): Record<string, unknown> {
   assertSafeOcfJson(input, 'ocfObject');
@@ -376,7 +452,7 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
     });
   }
 
-  const normalizedInput = normalizeZeroUuidSentinels(input);
+  const normalizedInput = normalizeZeroUuidReferences(omitUndefinedProperties(input));
   const declaredObjectType = normalizedInput.object_type;
   if (typeof declaredObjectType !== 'string' || declaredObjectType.length === 0) {
     throw new OcpValidationError('object_type', 'Required field is missing or invalid', {
@@ -384,6 +460,15 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
       expectedType: 'string',
       receivedValue: declaredObjectType,
     });
+  }
+
+  const placeholderPath = findZeroUuidPlaceholder(normalizedInput);
+  if (placeholderPath !== undefined) {
+    throw new OcpValidationError(
+      placeholderPath,
+      'The all-zero UUID is a placeholder, not an identifier; give the real one',
+      { code: OcpErrorCodes.INVALID_FORMAT, expectedType: 'identifier', receivedValue: ZERO_UUID }
+    );
   }
 
   const source = parseWithOcfSchema(normalizedInput, declaredObjectType);
@@ -413,11 +498,19 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
   return parseWithOcfSchema(normalized, objectType);
 }
 
+/** The types that hold conversion rights. */
+const CONVERSION_RIGHT_HOLDERS: ReadonlySet<OcfEntityType> = new Set([
+  'convertibleIssuance',
+  'stockClass',
+  'warrantIssuance',
+]);
+
 /**
  * Parse and validate OCF input for a specific SDK entity type.
  *
- * Typed SDK inputs must provide the exact canonical object_type for the entity.
- * Schema-supported aliases remain available only through the raw {@link parseOcfObject} ingestion boundary.
+ * The input may use the spellings the OCF schema keeps for older data: a `TX_PLAN_SECURITY_*` object_type for an
+ * equity compensation transaction, or a stock plan's `stock_class_id`. It may also leave out the `type` of a conversion
+ * right, and `discount` where there is none. The result always has the canonical form.
  */
 export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, input: unknown): OcfDataTypeFor<T> {
   assertSafeOcfJson(input, entityType);
@@ -426,14 +519,6 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
       code: OcpErrorCodes.INVALID_TYPE,
       expectedType: 'Record<string, unknown>',
       receivedValue: input,
-    });
-  }
-
-  if (entityType === 'stockPlan' && Object.prototype.hasOwnProperty.call(input, 'stock_class_id')) {
-    throw new OcpValidationError('stock_class_id', 'Typed stock plan input requires canonical stock_class_ids', {
-      code: OcpErrorCodes.INVALID_FORMAT,
-      expectedType: 'stock_class_ids: [string, ...string[]]',
-      receivedValue: input.stock_class_id,
     });
   }
 
@@ -447,7 +532,7 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
       receivedValue: receivedObjectType,
     });
   }
-  if (receivedObjectType !== expectedObjectType) {
+  if (normalizeObjectType(receivedObjectType) !== expectedObjectType) {
     throw new OcpValidationError(
       'object_type',
       `Entity type "${entityType}" expects object_type "${expectedObjectType}", received "${receivedObjectType}"`,
@@ -475,7 +560,7 @@ export function parseOcfEntityInput<T extends OcfEntityType>(entityType: T, inpu
     );
   }
 
-  return parsed;
+  return CONVERSION_RIGHT_HOLDERS.has(entityType) ? withStatedConversionDefaults(parsed) : parsed;
 }
 
 /**

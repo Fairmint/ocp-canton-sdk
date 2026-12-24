@@ -25,7 +25,7 @@ export function stockPlanReturnToPoolDataToDaml(d: OcfStockPlanReturnToPool): Re
     date: dateStringToDAMLTime(d.date, 'stockPlanReturnToPool.date'),
     security_id: d.security_id,
     stock_plan_id: d.stock_plan_id,
-    quantity: normalizeNumericString(d.quantity),
+    quantity: normalizeNumericString(d.quantity, 'stockPlanReturnToPool.quantity'),
     reason_text: d.reason_text,
     comments: cleanComments(d.comments),
   };

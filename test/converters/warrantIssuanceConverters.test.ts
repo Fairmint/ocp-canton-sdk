@@ -702,7 +702,7 @@ describe('WarrantIssuance round-trip equivalence', () => {
       expect.objectContaining({
         name: 'OcpValidationError',
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
-        fieldPath: 'conversion_right.conversion_mechanism.rounding_type',
+        fieldPath: 'warrantIssuance.exercise_triggers[0].conversion_right.conversion_mechanism.rounding_type',
       })
     );
   });

@@ -13,7 +13,10 @@ export function stockClassAuthorizedSharesAdjustmentDataToDaml(
     id: d.id,
     stock_class_id: d.stock_class_id,
     date: dateStringToDAMLTime(d.date, 'stockClassAuthorizedSharesAdjustment.date'),
-    new_shares_authorized: normalizeNumericString(d.new_shares_authorized),
+    new_shares_authorized: normalizeNumericString(
+      d.new_shares_authorized,
+      'stockClassAuthorizedSharesAdjustment.new_shares_authorized'
+    ),
     board_approval_date: optionalDateStringToDAMLTime(
       d.board_approval_date,
       'stockClassAuthorizedSharesAdjustment.board_approval_date'

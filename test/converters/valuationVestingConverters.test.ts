@@ -45,6 +45,7 @@ import type {
 } from '../../src/types';
 import { requireDefined, requireFirst } from '../../src/utils/requireDefined';
 import { expectInvalidDate } from '../utils/dateValidationAssertions';
+import { expectConvergentRoundTrip } from '../utils/ledgerRoundTrip';
 
 function makeBranchingOcfVestingTerms(): OcfVestingTerms {
   return {
@@ -408,7 +409,7 @@ describe('VestingTerms Converters', () => {
       ]);
     });
 
-    test('validates a long relative chain without retaining every transitive ancestor prefix', () => {
+    test('validates a long relative chain without a recursion limit', () => {
       const conditionCount = 10_000;
       const conditions = Array.from({ length: conditionCount }, (_, index): VestingCondition => ({
         id: `condition-${index}`,
@@ -469,38 +470,15 @@ describe('VestingTerms Converters', () => {
         { conditionId: 'service' },
       ],
       [
-        'descendant relative-trigger reference',
+        'relative trigger that waits on its own descendant',
         (input: OcfVestingTerms) => {
           const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
           if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
           trigger.relative_to_condition_id = 'finish';
         },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
+        'vestingTerms.vesting_conditions[2].next_condition_ids[0]',
         'finish',
-        { conditionId: 'service', targetConditionId: 'finish', referenceRelation: 'descendant' },
-      ],
-      [
-        'sibling relative-trigger reference',
-        (input: OcfVestingTerms) => {
-          const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
-          if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
-          trigger.relative_to_condition_id = 'milestone';
-        },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-        'milestone',
-        { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'sibling' },
-      ],
-      [
-        'unreachable relative-trigger reference',
-        (input: OcfVestingTerms) => {
-          input.vesting_conditions[0].next_condition_ids = ['service'];
-          const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
-          if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
-          trigger.relative_to_condition_id = 'milestone';
-        },
-        'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-        'milestone',
-        { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'unreachable' },
+        { conditionId: 'service', targetConditionId: 'finish' },
       ],
       [
         'cycle',
@@ -525,6 +503,21 @@ describe('VestingTerms Converters', () => {
           context: expect.objectContaining(context),
         })
       );
+    });
+
+    test.each([
+      ['a sibling branch', ['milestone', 'service']],
+      ['a condition no other one leads to', ['service']],
+    ])('accepts a relative trigger that runs from %s', (_case, startNextIds) => {
+      const input = makeBranchingOcfVestingTerms();
+      input.vesting_conditions[0].next_condition_ids = startNextIds;
+      const { trigger } = requireDefined(input.vesting_conditions[2], 'vesting condition 2');
+      if (trigger.type !== 'VESTING_SCHEDULE_RELATIVE') throw new Error('Expected relative trigger fixture');
+      trigger.relative_to_condition_id = 'milestone';
+
+      expect(expectConvergentRoundTrip('vestingTerms', { ...input })).toMatchObject({
+        vesting_conditions: input.vesting_conditions,
+      });
     });
 
     test('defaults portion.remainder to false when omitted', () => {
@@ -599,6 +592,7 @@ describe('VestingTerms Converters', () => {
     test.each([
       ['explicit plus, leading zeros, and trailing fractional zeros', '+000250.5000000000', '250.5'],
       ['leading zeros on an integer', '00000042', '42'],
+      ['hundreds of leading zeros', `${'0'.repeat(300)}42`, '42'],
       ['negative integer zero', '-0', '0'],
       ['negative decimal zero', '-0.0000000000', '0'],
       ['the full DAML Numeric 10 boundary', maximumDamlNumeric10, maximumDamlNumeric10],
@@ -1210,41 +1204,16 @@ describe('VestingTerms drift regression', () => {
       { conditionId: 'service' },
     ],
     [
-      'descendant relative-trigger reference',
+      'relative trigger that waits on its own descendant',
       (conditions: Array<Record<string, unknown>>) => {
         const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
           value: { relative_to_condition_id: string };
         };
         trigger.value.relative_to_condition_id = 'finish';
       },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
+      'vestingTerms.vesting_conditions[2].next_condition_ids[0]',
       'finish',
-      { conditionId: 'service', targetConditionId: 'finish', referenceRelation: 'descendant' },
-    ],
-    [
-      'sibling relative-trigger reference',
-      (conditions: Array<Record<string, unknown>>) => {
-        const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
-          value: { relative_to_condition_id: string };
-        };
-        trigger.value.relative_to_condition_id = 'milestone';
-      },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-      'milestone',
-      { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'sibling' },
-    ],
-    [
-      'unreachable relative-trigger reference',
-      (conditions: Array<Record<string, unknown>>) => {
-        requireDefined(conditions[0], 'condition 0').next_condition_ids = ['service'];
-        const trigger = requireDefined(conditions[2], 'condition 2').trigger as {
-          value: { relative_to_condition_id: string };
-        };
-        trigger.value.relative_to_condition_id = 'milestone';
-      },
-      'vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id',
-      'milestone',
-      { conditionId: 'service', targetConditionId: 'milestone', referenceRelation: 'unreachable' },
+      { conditionId: 'service', targetConditionId: 'finish' },
     ],
     [
       'cycle',

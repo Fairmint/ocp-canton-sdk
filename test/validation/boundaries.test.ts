@@ -12,6 +12,7 @@ import {
   damlStakeholderRelationshipToNative,
   type DamlStakeholderRelationshipType,
 } from '../../src/utils/enumConversions';
+import { parseOcfEntityInput } from '../../src/utils/ocfZodSchemas';
 import { requireFirst } from '../../src/utils/requireDefined';
 import { normalizeNumericString, optionalString } from '../../src/utils/typeConversions';
 
@@ -148,7 +149,7 @@ describe('Boundary Condition Tests', () => {
       expect(result.current_relationships).toEqual(['OcfRelFounder']);
     });
 
-    test('uses current_relationships when both relationship fields are present', () => {
+    test('appends the legacy current_relationship that current_relationships lacks', () => {
       const bothFieldsData: OcfStakeholder = {
         id: 'sh-both-relationship-fields',
         object_type: 'STAKEHOLDER',
@@ -159,10 +160,10 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(bothFieldsData);
-      expect(result.current_relationships).toEqual(['OcfRelAdvisor']);
+      expect(result.current_relationships).toEqual(['OcfRelAdvisor', 'OcfRelFounder']);
     });
 
-    test('preserves explicit empty current_relationships when both fields are present', () => {
+    test('keeps the legacy current_relationship beside an empty current_relationships', () => {
       const bothFieldsWithExplicitEmptyArray: OcfStakeholder = {
         id: 'sh-both-empty-relationships',
         object_type: 'STAKEHOLDER',
@@ -173,7 +174,7 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(bothFieldsWithExplicitEmptyArray);
-      expect(result.current_relationships).toEqual([]);
+      expect(result.current_relationships).toEqual(['OcfRelFounder']);
     });
 
     test('comments array filters out empty strings', () => {
@@ -186,14 +187,12 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(dataWithComments);
-      // Empty strings and null should be filtered, but whitespace-only preserved if trimmed
-      expect(result.comments).toContain('Valid comment');
-      expect(result.comments).toContain('Another comment');
+      expect(result.comments).toEqual(['Valid comment', 'Another comment', '  ']);
     });
   });
 
   describe('Null vs Undefined Handling', () => {
-    test('OCF inputs reject explicit undefined while omitted DAML optionals use null', () => {
+    test('OCF inputs treat an explicit undefined property like an omitted one', () => {
       const explicitUndefined: OcfStakeholder = {
         id: 'sh-null-test',
         object_type: 'STAKEHOLDER',
@@ -201,13 +200,6 @@ describe('Boundary Condition Tests', () => {
         stakeholder_type: 'INDIVIDUAL',
         issuer_assigned_id: undefined,
       };
-      expect(() => stakeholderDataToDaml(explicitUndefined)).toThrow(
-        expect.objectContaining({
-          name: OcpValidationError.name,
-          fieldPath: 'stakeholder.issuer_assigned_id',
-        })
-      );
-
       const omitted: OcfStakeholder = {
         id: 'sh-null-test',
         object_type: 'STAKEHOLDER',
@@ -216,6 +208,22 @@ describe('Boundary Condition Tests', () => {
       };
       const result = stakeholderDataToDaml(omitted);
       expect(result.issuer_assigned_id).toBeNull();
+      expect(stakeholderDataToDaml(explicitUndefined)).toEqual(result);
+    });
+
+    test('OCF inputs still reject an undefined array member and an undefined required property', () => {
+      const stakeholder = {
+        id: 'sh-null-test',
+        object_type: 'STAKEHOLDER',
+        name: { legal_name: 'Test' },
+        stakeholder_type: 'INDIVIDUAL',
+      };
+      expect(() =>
+        stakeholderDataToDaml({ ...stakeholder, comments: ['a', undefined] } as unknown as OcfStakeholder)
+      ).toThrow(expect.objectContaining({ name: OcpValidationError.name, fieldPath: 'stakeholder.comments[1]' }));
+      expect(() => parseOcfEntityInput('stakeholder', { ...stakeholder, stakeholder_type: undefined })).toThrow(
+        expect.objectContaining({ name: OcpValidationError.name, fieldPath: 'stakeholder_type' })
+      );
     });
 
     test('optionalString returns null for undefined', () => {

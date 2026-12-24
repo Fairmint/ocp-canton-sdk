@@ -19,7 +19,7 @@ export function stockPlanPoolAdjustmentDataToDaml(d: OcfStockPlanPoolAdjustment)
       d.stockholder_approval_date,
       'stockPlanPoolAdjustment.stockholder_approval_date'
     ),
-    shares_reserved: normalizeNumericString(d.shares_reserved),
+    shares_reserved: normalizeNumericString(d.shares_reserved, 'stockPlanPoolAdjustment.shares_reserved'),
     comments: cleanComments(d.comments),
   };
 }

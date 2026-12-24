@@ -1,53 +1,65 @@
-import { normalizeZeroUuidSentinels, ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
+import { normalizeZeroUuidReferences, ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
 
-describe('normalizeZeroUuidSentinels', () => {
-  it('omits exact sentinel properties recursively without mutating input', () => {
-    const input = {
-      vesting_terms_id: ZERO_UUID,
-      nested: {
-        optional_reference_id: ZERO_UUID,
-        retained_reference_id: 'd877fc0f-d875-418f-b7e5-599bf9c6c86c',
-      },
-    };
+describe('normalizeZeroUuidReferences', () => {
+  it.each([
+    ['TX_STOCK_ISSUANCE', ['stock_plan_id', 'vesting_terms_id']],
+    ['TX_EQUITY_COMPENSATION_ISSUANCE', ['stock_class_id', 'stock_plan_id', 'vesting_terms_id']],
+    ['TX_PLAN_SECURITY_ISSUANCE', ['stock_class_id', 'stock_plan_id', 'vesting_terms_id']],
+    ['TX_WARRANT_ISSUANCE', ['vesting_terms_id']],
+    ['TX_STOCK_REISSUANCE', ['split_transaction_id']],
+    ['TX_STOCK_TRANSFER', ['balance_security_id']],
+  ])('clears the optional references of %s', (objectType, fields) => {
+    const placeholders = Object.fromEntries(fields.map((field) => [field, ZERO_UUID]));
 
-    expect(normalizeZeroUuidSentinels(input)).toEqual({
-      nested: {
-        retained_reference_id: 'd877fc0f-d875-418f-b7e5-599bf9c6c86c',
-      },
+    expect(normalizeZeroUuidReferences({ object_type: objectType, id: 'tx-1', ...placeholders })).toEqual({
+      object_type: objectType,
+      id: 'tx-1',
     });
-    expect(input.vesting_terms_id).toBe(ZERO_UUID);
-    expect(input.nested.optional_reference_id).toBe(ZERO_UUID);
   });
 
-  it('preserves array positions so sentinel entries remain schema-invalid', () => {
-    const input = [
-      ZERO_UUID,
-      {
-        optional_reference_id: ZERO_UUID,
-        retained_reference_id: '847db196-2b14-451e-89e7-7e71ba099f67',
-      },
-    ];
-    const normalized = normalizeZeroUuidSentinels(input);
-
-    expect(normalized).toHaveLength(2);
-    expect(normalized).toEqual([
-      undefined,
-      {
-        retained_reference_id: '847db196-2b14-451e-89e7-7e71ba099f67',
-      },
-    ]);
-  });
-
-  it('leaves every nonzero UUID and unrelated string unchanged', () => {
+  it.each([
+    ['STOCK_CLASS', 'conversion_rights', (right: object) => right],
+    [
+      'TX_CONVERTIBLE_ISSUANCE',
+      'conversion_triggers',
+      (right: object) => ({ trigger_id: 't', conversion_right: right }),
+    ],
+    ['TX_WARRANT_ISSUANCE', 'exercise_triggers', (right: object) => ({ trigger_id: 't', conversion_right: right })],
+  ])('clears the target class of a conversion right on %s', (objectType, field, wrap) => {
+    const other = wrap({ converts_to_stock_class_id: 'class-1' });
     const input = {
-      id: '18de005e-6683-4aa6-9d28-b7f87c408365',
-      description: `prefix-${ZERO_UUID}`,
-      references: ['847db196-2b14-451e-89e7-7e71ba099f67'],
+      object_type: objectType,
+      id: 'object-1',
+      [field]: [other, wrap({ converts_to_future_round: true, converts_to_stock_class_id: ZERO_UUID }), null],
+    };
+    const before = structuredClone(input);
+
+    expect(normalizeZeroUuidReferences(input)).toEqual({
+      object_type: objectType,
+      id: 'object-1',
+      [field]: [other, wrap({ converts_to_future_round: true }), null],
+    });
+    expect(input).toEqual(before);
+  });
+
+  it('keeps the value everywhere else', () => {
+    const input = {
+      object_type: 'TX_STOCK_PLAN_POOL_ADJUSTMENT',
+      id: ZERO_UUID,
+      stock_plan_id: ZERO_UUID,
+      comments: [ZERO_UUID],
+      nested: { balance_security_id: ZERO_UUID },
     };
 
-    const normalized = normalizeZeroUuidSentinels(input);
+    expect(normalizeZeroUuidReferences(input)).toBe(input);
+  });
 
-    expect(normalized).toBe(input);
-    expect((normalized as typeof input).references).toBe(input.references);
+  it('keeps the value in the other fields of a trigger', () => {
+    const input = {
+      object_type: 'TX_WARRANT_ISSUANCE',
+      exercise_triggers: [{ trigger_id: ZERO_UUID, conversion_right: { converts_to_stock_class_id: 'class-1' } }],
+    };
+
+    expect(normalizeZeroUuidReferences(input)).toEqual(input);
   });
 });
