@@ -27,7 +27,7 @@ interface VestingGraphEdge {
  * target. The OCF explainer adds that a relative target "has already been met", but neither the schema nor the contract
  * says so, and a schedule may run from a condition on another branch, so such a target is accepted.
  */
-function findVestingGraphIssues(conditions: readonly VestingCondition[]): VestingGraphIssue[] {
+export function findVestingGraphIssues(conditions: readonly VestingCondition[]): VestingGraphIssue[] {
   const issues: VestingGraphIssue[] = [];
   const firstIndexById = new Map<string, number>();
 

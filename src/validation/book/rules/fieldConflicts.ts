@@ -1,0 +1,41 @@
+import type { Book } from '../book';
+import { textOf, textsOf } from '../records';
+import type { Reporter } from '../report';
+
+/** Pairs of fields that say the same thing twice, but not alike. */
+export function checkFieldConflicts(book: Book, report: Reporter): void {
+  for (const record of book.ofType('TX_EQUITY_COMPENSATION_ISSUANCE')) {
+    const granted = textOf(record.data, 'option_grant_type');
+    const compensation = textOf(record.data, 'compensation_type');
+    // No compensation type stands for an international option, so INTL never agrees.
+    if (granted === undefined || compensation === undefined || compensation === `OPTION_${granted}`) continue;
+    const securityId = textOf(record.data, 'security_id');
+    report.add('option_grant_type_conflict', {
+      record,
+      message: `${record.subject} has the option_grant_type ${granted}, but the compensation_type ${compensation}${
+        granted !== 'INTL'
+          ? compensation === 'OPTION'
+            ? `; the ledger keeps OPTION_${granted}`
+            : ''
+          : compensation === 'OPTION'
+            ? '; the ledger keeps only OPTION, so that the option is international is lost'
+            : '; the SDK takes INTL only with OPTION, and the ledger does not keep it'
+      }`,
+      securityIds: securityId === undefined ? [] : [securityId],
+      details: { optionGrantType: granted, compensationType: compensation },
+    });
+  }
+
+  for (const record of book.ofType('STAKEHOLDER')) {
+    const current = textOf(record.data, 'current_relationship');
+    if (current === undefined || !Array.isArray(record.data.current_relationships)) continue;
+    const relationships = textsOf(record.data, 'current_relationships');
+    if (relationships.includes(current)) continue;
+    const kept = relationships.length === 0 ? current : 'both';
+    report.add('relationship_conflict', {
+      record,
+      message: `${record.subject} has the current_relationship ${current}, which its current_relationships do not list; the ledger keeps ${kept}`,
+      details: { currentRelationship: current, currentRelationships: relationships },
+    });
+  }
+}

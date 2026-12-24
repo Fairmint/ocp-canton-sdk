@@ -33,7 +33,10 @@ import {
 import { getVestingStartAsOcf } from '../../src/functions/OpenCapTable/vestingStart/getVestingStartAsOcf';
 import { vestingTermsDataToDaml } from '../../src/functions/OpenCapTable/vestingTerms/createVestingTerms';
 import { damlVestingTermsDataToNative } from '../../src/functions/OpenCapTable/vestingTerms/getVestingTermsAsOcf';
-import { findVestingGraphIssue } from '../../src/functions/OpenCapTable/vestingTerms/vestingGraphValidation';
+import {
+  findVestingGraphIssue,
+  findVestingGraphIssues,
+} from '../../src/functions/OpenCapTable/vestingTerms/vestingGraphValidation';
 import type {
   OcfValuation,
   OcfVestingAcceleration,
@@ -518,6 +521,40 @@ describe('VestingTerms Converters', () => {
       expect(expectConvergentRoundTrip('vestingTerms', { ...input })).toMatchObject({
         vesting_conditions: input.vesting_conditions,
       });
+    });
+
+    test('lists every defect of a vesting graph, and stays stable about which one comes first', () => {
+      const condition = (id: string, next_condition_ids: string[], relativeTo?: string): VestingCondition => ({
+        id,
+        quantity: '1',
+        trigger:
+          relativeTo === undefined
+            ? { type: 'VESTING_EVENT' }
+            : {
+                type: 'VESTING_SCHEDULE_RELATIVE',
+                relative_to_condition_id: relativeTo,
+                period: { type: 'DAYS', length: 1, occurrences: 1 },
+              },
+        next_condition_ids,
+      });
+      const conditions = [
+        condition('a', ['missing-1', 'b']),
+        condition('b', ['a'], 'b'),
+        condition('c', ['c'], 'missing-2'),
+        condition('a', []),
+      ];
+
+      const issues = findVestingGraphIssues(conditions);
+
+      expect(issues.map(({ fieldPath, receivedValue }) => [fieldPath, receivedValue])).toEqual([
+        ['vestingTerms.vesting_conditions[3].id', 'a'],
+        ['vestingTerms.vesting_conditions[0].next_condition_ids[0]', 'missing-1'],
+        ['vestingTerms.vesting_conditions[1].trigger.relative_to_condition_id', 'b'],
+        ['vestingTerms.vesting_conditions[2].trigger.relative_to_condition_id', 'missing-2'],
+        ['vestingTerms.vesting_conditions[1].next_condition_ids[0]', 'a'],
+        ['vestingTerms.vesting_conditions[2].next_condition_ids[0]', 'c'],
+      ]);
+      expect(findVestingGraphIssue(conditions)).toEqual(issues[0]);
     });
 
     test('defaults portion.remainder to false when omitted', () => {
