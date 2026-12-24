@@ -6,7 +6,6 @@
 import { damlConvertibleConversionToNative } from '../../src/functions/OpenCapTable/convertibleConversion/damlToOcf';
 import { damlConvertibleIssuanceDataToNative } from '../../src/functions/OpenCapTable/convertibleIssuance/getConvertibleIssuanceAsOcf';
 import { damlStockClassDataToNative } from '../../src/functions/OpenCapTable/stockClass/getStockClassAsOcf';
-import { damlStockIssuanceDataToNative } from '../../src/functions/OpenCapTable/stockIssuance/getStockIssuanceAsOcf';
 import { damlVestingTermsDataToNative } from '../../src/functions/OpenCapTable/vestingTerms/getVestingTermsAsOcf';
 import { requireFirst } from '../../src/utils/requireDefined';
 
@@ -176,50 +175,6 @@ describe('falsy field preservation in DAML-to-OCF converters', () => {
         daml as unknown as Parameters<typeof damlConvertibleConversionToNative>[0]
       );
       expect(result.quantity_converted).toBe('0');
-    });
-  });
-
-  describe('null optional fields (DAML Optional None)', () => {
-    test('issuance_type: null is handled in stock issuance', () => {
-      const daml = {
-        id: 'si-1',
-        date: '2024-01-15T00:00:00Z',
-        security_id: 'sec-1',
-        custom_id: 'CS-1',
-        stakeholder_id: 'sh-1',
-        stock_class_id: 'sc-1',
-        share_price: { amount: '1.00', currency: 'USD' },
-        quantity: '100',
-        security_law_exemptions: [],
-        stock_legend_ids: [],
-        comments: [],
-        issuance_type: null,
-      };
-      const result = damlStockIssuanceDataToNative(
-        daml as unknown as Parameters<typeof damlStockIssuanceDataToNative>[0]
-      );
-      expect(result.issuance_type).toBeUndefined();
-    });
-
-    test('issuance_type: undefined (absent) is handled in stock issuance', () => {
-      const daml = {
-        id: 'si-2',
-        date: '2024-01-15T00:00:00Z',
-        security_id: 'sec-1',
-        custom_id: 'CS-1',
-        stakeholder_id: 'sh-1',
-        stock_class_id: 'sc-1',
-        share_price: { amount: '1.00', currency: 'USD' },
-        quantity: '100',
-        security_law_exemptions: [],
-        stock_legend_ids: [],
-        comments: [],
-      };
-      delete (daml as Record<string, unknown>).issuance_type;
-      const result = damlStockIssuanceDataToNative(
-        daml as unknown as Parameters<typeof damlStockIssuanceDataToNative>[0]
-      );
-      expect(result.issuance_type).toBeUndefined();
     });
   });
 });

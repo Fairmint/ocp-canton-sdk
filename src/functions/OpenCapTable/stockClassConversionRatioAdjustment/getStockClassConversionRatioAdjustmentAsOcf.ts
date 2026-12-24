@@ -25,7 +25,6 @@ export interface GetStockClassConversionRatioAdjustmentAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockClassConversionRatioAdjustment contract createArgument */
 type StockClassConversionRatioAdjustmentCreateArgument =
   Fairmint.OpenCapTable.OCF.StockClassConversionRatioAdjustment.StockClassConversionRatioAdjustment;
 

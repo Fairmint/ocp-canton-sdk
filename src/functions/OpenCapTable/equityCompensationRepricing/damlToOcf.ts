@@ -1,16 +1,8 @@
-/**
- * DAML to OCF converters for EquityCompensationRepricing entities.
- */
-
 import type { OcfEquityCompensationRepricing } from '../../../types';
 import { damlMonetaryToNative, damlTimeToDateString } from '../../../utils/typeConversions';
 
 type DamlMonetary = Parameters<typeof damlMonetaryToNative>[0];
 
-/**
- * DAML EquityCompensationRepricing data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlEquityCompensationRepricingData {
   id: string;
   date: string;
@@ -19,12 +11,6 @@ export interface DamlEquityCompensationRepricingData {
   comments: string[];
 }
 
-/**
- * Convert DAML EquityCompensationRepricing data to native OCF format.
- *
- * @param d - The DAML equity compensation repricing data object
- * @returns The native OCF EquityCompensationRepricing object
- */
 export function damlEquityCompensationRepricingToNative(
   d: DamlEquityCompensationRepricingData
 ): OcfEquityCompensationRepricing {

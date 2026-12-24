@@ -600,7 +600,7 @@ describe('trap-free direct OCF writers', () => {
     };
     Object.defineProperty(nonEnumerable, 'comments', { value: [], enumerable: false });
 
-    expect(() => documentDataToDaml(extra as never)).toThrow(OcpValidationError);
+    expect(() => documentDataToDaml(extra)).toThrow(OcpValidationError);
     expect(() => documentDataToDaml(nonEnumerable as never)).toThrow(
       expect.objectContaining({ fieldPath: 'document.comments' })
     );

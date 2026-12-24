@@ -41,12 +41,11 @@ function invalidGeneratedJson(
 /**
  * Ensure a purported ledger payload is ordinary JSON before any property is read.
  *
- * This rejects accessors, custom prototypes, sparse arrays, symbols, cycles, and
- * non-JSON primitive values. Besides making the conversion boundary predictable,
- * it prevents getters or proxy-like class instances from running inside decoders.
+ * Rejecting accessors, custom prototypes, sparse arrays, symbols, cycles, and non-JSON primitives keeps getters and
+ * proxy-like instances from running inside decoders.
  */
 export function assertSafeGeneratedDamlJson(value: unknown, source: string, ancestors = new WeakSet<object>()): void {
-  void ancestors;
+  ancestors;
   const issue = findUnsafeJsonIssue(value, source);
   if (issue === undefined) return;
   return invalidGeneratedJson(
@@ -219,11 +218,9 @@ function generatedWrapperMismatch(source: string, message: string, context?: Rec
 }
 
 /**
- * Validate an exact generated template create-argument wrapper and return its data record.
+ * Validate a generated `{ context, *_data }` create argument and return its data record.
  *
- * Generated OCP templates share the canonical `{ context, *_data }` shape. The
- * context and data wrappers are validated before any field is read, and the
- * one data field emitted by the pinned generated template must be present.
+ * The wrappers are validated before any field is read, and the data field must be present.
  */
 export function extractGeneratedCreateArgumentData(
   createArgument: unknown,

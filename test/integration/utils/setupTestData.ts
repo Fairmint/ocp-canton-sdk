@@ -1,10 +1,3 @@
-/**
- * Test data setup utilities for integration tests.
- *
- * These utilities help create consistent test fixtures for testing the batch cap table API against a running Canton
- * LocalNet environment.
- */
-
 import type { DisclosedContract, SubmitAndWaitForTransactionResponse } from '@fairmint/canton-node-sdk';
 import { getFeaturedAppRightContractDetails } from '@fairmint/canton-node-sdk';
 import type { OcpClient } from '../../../src/OcpClient';
@@ -50,47 +43,38 @@ import { createValidatorApiClient } from '../../utils/cantonNodeSdkCompat';
 import { authorizeIssuerWithFactory } from '../setup/contractDeployment';
 import { requireCreatedEventBlob } from './transactionHelpers';
 
-/** Result from setting up a test issuer. */
 export interface TestIssuerSetup {
-  /** The contract ID of the created CapTable contract (for exercising choices) */
   issuerContractId: string;
-  /** The contract ID of the actual Issuer contract (for getIssuerAsOcf) */
+  /** Contract ID of the Issuer contract itself, as opposed to its CapTable */
   issuerOcfContractId: string;
-  /** The issuer data used to create it */
   issuerData: OcfIssuer;
-  /** The issuer authorization contract details (needed for subsequent operations) */
   issuerAuthorizationContractDetails: DisclosedContract;
-  /** The featured app right contract details */
-  /** The CapTable contract details (needed for disclosed contracts when exercising choices) */
+  /** Disclosed contract for exercising CapTable choices */
   capTableContractDetails: DisclosedContract;
 }
 
-/** Result from setting up a test stakeholder. */
 export interface TestStakeholderSetup {
-  /** The contract ID of the created stakeholder */
   stakeholderContractId: string;
-  /** The stakeholder data used to create it */
   stakeholderData: OcfStakeholder;
-  /** The new CapTable contract ID (after this operation consumed the old one) */
+  /** The operation consumes the previous CapTable contract */
   newCapTableContractId: string;
-  /** The new CapTable contract details (for subsequent operations) */
   newCapTableContractDetails: DisclosedContract;
 }
 
-/** Default issuance quantity large enough for production/synthetic fixture lifecycle events. */
+/** Large enough for the lifecycle events in the production and synthetic fixtures. */
 export const TEST_SECURITY_ISSUANCE_QUANTITY = '10000000';
 
-/** Past issuance date so lifecycle events and production fixtures are not rejected as predating issuance. */
+/** In the past, so lifecycle events in the fixtures do not predate the issuance. */
 export const TEST_SECURITY_ISSUANCE_DATE = '2020-01-01';
 
 export const DEFAULT_TEST_WARRANT_TRIGGER_ID = 'test-warrant-trigger-default';
 
 export const DEFAULT_TEST_CONVERTIBLE_TRIGGER_ID = 'test-convertible-trigger-default';
 
-/** Condition id in the default test VestingTerms whose trigger is VESTING_START_DATE (valid VestingStart target). */
+/** Condition in the default VestingTerms triggered by VESTING_START_DATE; a valid VestingStart target. */
 export const TEST_VESTING_START_CONDITION_ID = 'vesting-start';
 
-/** Condition id in the default test VestingTerms whose trigger is VESTING_EVENT (valid VestingEvent target). */
+/** Condition in the default VestingTerms triggered by VESTING_EVENT; a valid VestingEvent target. */
 export const TEST_VESTING_EVENT_CONDITION_ID = 'milestone-event';
 
 export function createDefaultWarrantExerciseTrigger(
@@ -109,14 +93,12 @@ export function createDefaultWarrantExerciseTrigger(
   };
 }
 
-/** Generate a unique test ID with the given prefix. Uses timestamp + random string for uniqueness. */
 export function generateTestId(prefix: string): string {
   const timestamp = Date.now().toString(36);
   const random = Math.random().toString(36).substring(2, 8);
   return `${prefix}-${timestamp}-${random}`;
 }
 
-/** Get updated CapTable contract details after a batch operation. */
 export async function getCapTableDetails(
   ocp: OcpClient,
   capTableContractId: string,
@@ -137,11 +119,6 @@ export async function getCapTableDetails(
   };
 }
 
-/**
- * Generate a date string in ISO format (YYYY-MM-DD).
- *
- * @param daysFromNow - Number of days from today (can be negative)
- */
 export function generateDateString(daysFromNow = 0): string {
   const date = new Date();
   date.setDate(date.getDate() + daysFromNow);
@@ -162,7 +139,6 @@ type TestIssuerOverrides = Omit<
 > &
   IssuerSubdivisionOverrides;
 
-/** Create test issuer data with optional canonical overrides. */
 export function createTestIssuerData(overrides: TestIssuerOverrides = {}): OcfIssuer {
   const id = overrides.id ?? generateTestId('issuer');
   const {
@@ -186,7 +162,6 @@ export function createTestIssuerData(overrides: TestIssuerOverrides = {}): OcfIs
   };
 }
 
-/** Create test stakeholder data with optional overrides. */
 export function createTestStakeholderData(
   overrides: Omit<Partial<OcfStakeholder>, 'object_type'> = {}
 ): OcfStakeholder {
@@ -270,7 +245,6 @@ export async function setupPreferredStockClassWithRatioConversionRight(
   };
 }
 
-/** Create test stock class data with optional overrides. */
 export function createTestStockClassData(overrides: Omit<Partial<OcfStockClass>, 'object_type'> = {}): OcfStockClass {
   const id = overrides.id ?? generateTestId('stock-class');
   return {
@@ -287,7 +261,6 @@ export function createTestStockClassData(overrides: Omit<Partial<OcfStockClass>,
   };
 }
 
-/** Create test stock legend template data with optional overrides. */
 export function createTestStockLegendTemplateData(
   overrides: Omit<Partial<OcfStockLegendTemplate>, 'object_type'> = {}
 ): OcfStockLegendTemplate {
@@ -304,21 +277,19 @@ export function createTestStockLegendTemplateData(
 type TestDocumentOverrides = Omit<Partial<OcfDocument>, 'object_type' | 'path' | 'uri'> &
   AtMostOne<{ path: string; uri: string }, 'path' | 'uri'>;
 
-/** Create test document data with optional canonical overrides. */
 export function createTestDocumentData(overrides: TestDocumentOverrides = {}): OcfDocument {
   const id = overrides.id ?? generateTestId('document');
   const { path, uri, ...rest } = overrides;
   const location = uri !== undefined ? { uri } : { path: path ?? `/documents/${id}.pdf` };
   return {
     id,
-    md5: '00000000000000000000000000000000', // Placeholder MD5 hash
+    md5: '00000000000000000000000000000000',
     ...rest,
     ...location,
     object_type: 'DOCUMENT',
   };
 }
 
-/** Create test valuation data with optional overrides. */
 export function createTestValuationData(
   overrides: Omit<Partial<OcfValuation>, 'object_type'> & { stock_class_id: string }
 ): OcfValuation {
@@ -337,7 +308,6 @@ export function createTestValuationData(
   };
 }
 
-/** Create test vesting start data with optional overrides. */
 export function createTestVestingStartData(
   overrides: Omit<Partial<OcfVestingStart>, 'object_type'> & { security_id: string; vesting_condition_id: string }
 ): OcfVestingStart {
@@ -353,7 +323,6 @@ export function createTestVestingStartData(
   };
 }
 
-/** Create test vesting event data with optional overrides. */
 export function createTestVestingEventData(
   overrides: Omit<Partial<OcfVestingEvent>, 'object_type'> & { security_id: string; vesting_condition_id: string }
 ): OcfVestingEvent {
@@ -369,7 +338,6 @@ export function createTestVestingEventData(
   };
 }
 
-/** Create test vesting acceleration data with optional overrides. */
 export function createTestVestingAccelerationData(
   overrides: Omit<Partial<OcfVestingAcceleration>, 'object_type'> & { security_id: string }
 ): OcfVestingAcceleration {
@@ -386,7 +354,6 @@ export function createTestVestingAccelerationData(
   };
 }
 
-/** Create test vesting terms data with optional overrides. */
 export function createTestVestingTermsData(
   overrides: Omit<Partial<OcfVestingTerms>, 'object_type'> = {}
 ): OcfVestingTerms {
@@ -451,7 +418,6 @@ export function createTestVestingTermsData(
   };
 }
 
-/** Create test stock plan data with optional overrides. */
 export function createTestStockPlanData(
   overrides: Omit<Partial<OcfStockPlan>, 'object_type'> & { stock_class_ids: string[] }
 ): OcfStockPlan {
@@ -469,7 +435,6 @@ export function createTestStockPlanData(
   };
 }
 
-/** Create test stock issuance data with optional overrides. */
 export function createTestStockIssuanceData(
   overrides: Omit<Partial<OcfStockIssuance>, 'object_type'> & {
     stakeholder_id: string;
@@ -495,7 +460,6 @@ export function createTestStockIssuanceData(
   };
 }
 
-/** Create test equity compensation issuance data with optional overrides. */
 export function createTestEquityCompensationIssuanceData(
   overrides: Omit<Partial<OcfEquityCompensationIssuance>, 'object_type'> & {
     stakeholder_id: string;
@@ -517,7 +481,7 @@ export function createTestEquityCompensationIssuanceData(
     compensation_type: 'OPTION_ISO',
     quantity: '50000',
     exercise_price: { amount: '0.50', currency: 'USD' },
-    expiration_date: generateDateString(365 * 10), // 10 years
+    expiration_date: generateDateString(365 * 10),
     security_law_exemptions: [],
     termination_exercise_windows: [],
     ...rest,
@@ -525,9 +489,6 @@ export function createTestEquityCompensationIssuanceData(
   };
 }
 
-// ===== Exercise & Conversion Type Test Data Factories =====
-
-/** Create test warrant exercise data with optional overrides. */
 export function createTestWarrantExerciseData(
   overrides: Omit<Partial<OcfWarrantExercise>, 'object_type'> & {
     security_id: string;
@@ -547,7 +508,6 @@ export function createTestWarrantExerciseData(
   };
 }
 
-/** Create test convertible conversion data with optional overrides. */
 export function createTestConvertibleConversionData(
   overrides: Omit<Partial<OcfConvertibleConversion>, 'object_type'> & {
     security_id: string;
@@ -568,7 +528,6 @@ export function createTestConvertibleConversionData(
   };
 }
 
-/** Create test stock conversion data with optional overrides. */
 export function createTestStockConversionData(
   overrides: Omit<Partial<OcfStockConversion>, 'object_type'> & {
     security_id: string;
@@ -588,9 +547,6 @@ export function createTestStockConversionData(
   };
 }
 
-// ===== Remaining OCF Type Test Data Factories =====
-
-/** Create test stock retraction data with optional overrides. */
 export function createTestStockRetractionData(
   overrides: Omit<Partial<OcfStockRetraction>, 'object_type'> & { security_id: string }
 ): OcfStockRetraction {
@@ -606,7 +562,6 @@ export function createTestStockRetractionData(
   };
 }
 
-/** Create test warrant retraction data with optional overrides. */
 export function createTestWarrantRetractionData(
   overrides: Omit<Partial<OcfWarrantRetraction>, 'object_type'> & { security_id: string }
 ): OcfWarrantRetraction {
@@ -622,7 +577,6 @@ export function createTestWarrantRetractionData(
   };
 }
 
-/** Create test convertible retraction data with optional overrides. */
 export function createTestConvertibleRetractionData(
   overrides: Omit<Partial<OcfConvertibleRetraction>, 'object_type'> & { security_id: string }
 ): OcfConvertibleRetraction {
@@ -638,7 +592,6 @@ export function createTestConvertibleRetractionData(
   };
 }
 
-/** Create test equity compensation retraction data with optional overrides. */
 export function createTestEquityCompensationRetractionData(
   overrides: Omit<Partial<OcfEquityCompensationRetraction>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRetraction {
@@ -654,7 +607,6 @@ export function createTestEquityCompensationRetractionData(
   };
 }
 
-/** Create test equity compensation release data with optional overrides. */
 export function createTestEquityCompensationReleaseData(
   overrides: Omit<Partial<OcfEquityCompensationRelease>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRelease {
@@ -673,7 +625,6 @@ export function createTestEquityCompensationReleaseData(
   };
 }
 
-/** Create test equity compensation repricing data with optional overrides. */
 export function createTestEquityCompensationRepricingData(
   overrides: Omit<Partial<OcfEquityCompensationRepricing>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationRepricing {
@@ -689,7 +640,6 @@ export function createTestEquityCompensationRepricingData(
   };
 }
 
-/** Create test stock plan return to pool data with optional overrides. */
 export function createTestStockPlanReturnToPoolData(
   overrides: Omit<Partial<OcfStockPlanReturnToPool>, 'object_type'> & { stock_plan_id: string; security_id: string }
 ): OcfStockPlanReturnToPool {
@@ -707,7 +657,6 @@ export function createTestStockPlanReturnToPoolData(
   };
 }
 
-/** Create test stakeholder relationship change event data with optional overrides. */
 export function createTestStakeholderRelationshipChangeData(
   overrides: Omit<Partial<OcfStakeholderRelationshipChangeEvent>, 'object_type'> & { stakeholder_id: string }
 ): OcfStakeholderRelationshipChangeEvent {
@@ -723,7 +672,6 @@ export function createTestStakeholderRelationshipChangeData(
   };
 }
 
-/** Create test stakeholder status change event data with optional overrides. */
 export function createTestStakeholderStatusChangeData(
   overrides: Omit<Partial<OcfStakeholderStatusChangeEvent>, 'object_type'> & { stakeholder_id: string }
 ): OcfStakeholderStatusChangeEvent {
@@ -739,10 +687,6 @@ export function createTestStakeholderStatusChangeData(
   };
 }
 
-/**
- * Get the FeaturedAppRight contract details from the Validator API. This is required for many OCP operations on the
- * Canton Network.
- */
 export async function getFeaturedAppRightDetails(): Promise<DisclosedContract> {
   const validatorClient = createValidatorApiClient({ network: 'localnet' });
   try {
@@ -763,7 +707,6 @@ export async function getFeaturedAppRightDetails(): Promise<DisclosedContract> {
   }
 }
 
-/** Extract a contract ID from a transaction response. */
 function extractContractIdFromResponse(
   response: SubmitAndWaitForTransactionResponse,
   templateIdContains: string
@@ -780,7 +723,6 @@ function extractContractIdFromResponse(
   return '';
 }
 
-/** Extract the new CapTable contract details from a transaction result. */
 async function extractNewCapTableDetails(
   ocp: OcpClient,
   result: SubmitAndWaitForTransactionResponse
@@ -805,7 +747,6 @@ async function extractNewCapTableDetails(
   return { contractId, contractDetails };
 }
 
-/** Get or create issuer authorization. */
 async function getOrCreateIssuerAuthorization(
   ocp: OcpClient,
   options: {
@@ -845,7 +786,7 @@ async function getOrCreateIssuerAuthorization(
   };
 }
 
-/** Setup a test issuer with all required dependencies. Uses the OcpFactory to authorize and create the issuer. */
+/** Authorize an issuer through the OcpFactory and create it with its CapTable. */
 export async function setupTestIssuer(
   ocp: OcpClient,
   options: {
@@ -909,7 +850,7 @@ export async function setupTestIssuer(
   };
 }
 
-/** Setup a test stakeholder under an existing issuer using the batch API. */
+/** Create a stakeholder under an existing issuer using the batch API. */
 export async function setupTestStakeholder(
   ocp: OcpClient,
   options: {
@@ -954,9 +895,6 @@ export async function setupTestStakeholder(
   };
 }
 
-// ===== Transfer Type Test Data Factories =====
-
-/** Create test stock transfer data with optional overrides. */
 export function createTestStockTransferData(
   overrides: Omit<Partial<OcfStockTransfer>, 'object_type'> & { security_id: string }
 ): OcfStockTransfer {
@@ -973,7 +911,6 @@ export function createTestStockTransferData(
   };
 }
 
-/** Create test convertible transfer data with optional overrides. */
 export function createTestConvertibleTransferData(
   overrides: Omit<Partial<OcfConvertibleTransfer>, 'object_type'> & { security_id: string }
 ): OcfConvertibleTransfer {
@@ -990,7 +927,6 @@ export function createTestConvertibleTransferData(
   };
 }
 
-/** Create test equity compensation transfer data with optional overrides. */
 export function createTestEquityCompensationTransferData(
   overrides: Omit<Partial<OcfEquityCompensationTransfer>, 'object_type'> & { security_id: string }
 ): OcfEquityCompensationTransfer {
@@ -1007,7 +943,6 @@ export function createTestEquityCompensationTransferData(
   };
 }
 
-/** Create test warrant transfer data with optional overrides. */
 export function createTestWarrantTransferData(
   overrides: Omit<Partial<OcfWarrantTransfer>, 'object_type'> & { security_id: string }
 ): OcfWarrantTransfer {
@@ -1024,69 +959,47 @@ export function createTestWarrantTransferData(
   };
 }
 
-// ===== Security Setup Helpers =====
-// These helpers create the full prerequisite chain needed before creating transactions
-// that reference a security_id (e.g., StockCancellation needs a StockIssuance to exist first)
+// The setup*Security helpers create the prerequisite chain (stakeholder, stock class, issuance) that transactions
+// referencing a security_id need.
 
-/** Result from setting up a stock security. */
 export interface StockSecuritySetup {
-  /** The security_id that can be used in subsequent stock transactions */
   securityId: string;
-  /** The contract ID of the created StockIssuance */
   stockIssuanceContractId: string;
-  /** The stakeholder_id used for the issuance */
   stakeholderId: string;
-  /** The stock_class_id used for the issuance */
   stockClassId: string;
-  /** The vesting_terms_id attached to the issuance, when `withVestingTerms` was requested */
+  /** Set when `withVestingTerms` was requested */
   vestingTermsId?: string;
-  /** The updated CapTable contract ID (for subsequent batch operations) */
+  /** Current CapTable contract ID, for subsequent batch operations */
   capTableContractId: string;
 }
 
-/** Result from setting up a warrant security. */
 export interface WarrantSecuritySetup {
-  /** The security_id that can be used in subsequent warrant transactions */
   securityId: string;
-  /** The contract ID of the created WarrantIssuance */
   warrantIssuanceContractId: string;
-  /** The stakeholder_id used for the issuance */
   stakeholderId: string;
-  /** Trigger id from the warrant issuance exercise_triggers */
   exerciseTriggerId: string;
-  /** The updated CapTable contract ID (for subsequent batch operations) */
+  /** Current CapTable contract ID, for subsequent batch operations */
   capTableContractId: string;
 }
 
-/** Result from setting up an equity compensation security. */
 export interface EquityCompensationSecuritySetup {
-  /** The security_id that can be used in subsequent equity compensation transactions */
   securityId: string;
-  /** The contract ID of the created EquityCompensationIssuance */
   equityCompensationIssuanceContractId: string;
-  /** The stakeholder_id used for the issuance */
   stakeholderId: string;
-  /** The stock_class_id used (equity comp can reference a stock class directly) */
   stockClassId: string;
-  /** The updated CapTable contract ID (for subsequent batch operations) */
+  /** Current CapTable contract ID, for subsequent batch operations */
   capTableContractId: string;
 }
 
-/** Result from setting up a convertible security. */
 export interface ConvertibleSecuritySetup {
-  /** The security_id that can be used in subsequent convertible transactions */
   securityId: string;
-  /** The contract ID of the created ConvertibleIssuance */
   convertibleIssuanceContractId: string;
-  /** The stakeholder_id used for the issuance */
   stakeholderId: string;
-  /** Trigger id from the convertible issuance conversion_triggers */
   conversionTriggerId: string;
-  /** The updated CapTable contract ID (for subsequent batch operations) */
+  /** Current CapTable contract ID, for subsequent batch operations */
   capTableContractId: string;
 }
 
-/** Create test warrant issuance data with optional overrides. */
 export function createTestWarrantIssuanceData(
   overrides: Omit<Partial<OcfWarrantIssuance>, 'object_type'> & { stakeholder_id: string }
 ): OcfWarrantIssuance {
@@ -1101,7 +1014,7 @@ export function createTestWarrantIssuanceData(
     stakeholder_id,
     quantity: TEST_SECURITY_ISSUANCE_QUANTITY,
     purchase_price: { amount: '1000', currency: 'USD' },
-    warrant_expiration_date: generateDateString(365 * 5), // 5 years from now
+    warrant_expiration_date: generateDateString(365 * 5),
     exercise_triggers: exercise_triggers ?? [createDefaultWarrantExerciseTrigger()],
     security_law_exemptions: [],
     ...rest,
@@ -1109,7 +1022,6 @@ export function createTestWarrantIssuanceData(
   };
 }
 
-/** Create test convertible issuance data with optional overrides. */
 export function createTestConvertibleIssuanceData(
   overrides: Omit<Partial<OcfConvertibleIssuance>, 'object_type'> & { stakeholder_id: string }
 ): OcfConvertibleIssuance {
@@ -1125,7 +1037,7 @@ export function createTestConvertibleIssuanceData(
     investment_amount: { amount: '100000', currency: 'USD' },
     convertible_type: 'NOTE',
     security_law_exemptions: [],
-    // V30 DAML requires at least one conversion trigger (not null d.conversion_triggers)
+    // DAML requires at least one conversion trigger.
     conversion_triggers: conversion_triggers ?? [
       {
         type: 'ELECTIVE_AT_WILL',
@@ -1146,7 +1058,6 @@ export function createTestConvertibleIssuanceData(
   };
 }
 
-/** Helper to extract a contract ID from a createdCids array by type tag. */
 function extractCreatedCid(createdCids: ReadonlyArray<Record<string, unknown>>, tagPrefix: string): string {
   for (const cid of createdCids) {
     const { tag, value: taggedValue } = cid;
@@ -1163,28 +1074,21 @@ function extractCreatedCid(createdCids: ReadonlyArray<Record<string, unknown>>, 
   return '';
 }
 
-/**
- * Set up a complete stock security chain (stakeholder, stock class, issuance).
- * Required before creating stock transactions (StockCancellation, StockTransfer, etc.)
- * that reference a security_id.
- */
+/** Create a stakeholder, stock class, and stock issuance. */
 export async function setupStockSecurity(
   ocp: OcpClient,
   options: {
     issuerContractId: string;
     issuerParty: string;
     capTableContractDetails?: DisclosedContract;
-    /** Optional: provide specific security_id to use */
     securityId?: string;
-    /** Optional: reuse existing stakeholder_id */
     stakeholderId?: string;
-    /** Optional: reuse existing stock_class_id */
     stockClassId?: string;
-    /** Optional: full stock class payload (e.g. preferred with conversion_rights) */
+    /** Full stock class payload, e.g. preferred with conversion_rights */
     stockClassData?: OcfStockClass;
     /**
-     * Optional: also create default VestingTerms and attach them to the issuance. Required before VestingStart /
-     * VestingEvent transactions, which DAML validates against the security's VestingTerms conditions.
+     * Also create default VestingTerms and attach them to the issuance: DAML validates VestingStart and VestingEvent
+     * against them.
      */
     withVestingTerms?: boolean;
   }
@@ -1193,7 +1097,6 @@ export async function setupStockSecurity(
   let capTableContractId = options.issuerContractId;
   let { capTableContractDetails } = options;
 
-  // Step 1: Create stakeholder if not provided
   let { stakeholderId } = options;
   if (!stakeholderId) {
     const stakeholderData = createTestStakeholderData();
@@ -1207,7 +1110,6 @@ export async function setupStockSecurity(
     const result1 = await batch1.create('stakeholder', stakeholderData).execute();
     capTableContractId = result1.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events1 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events1.created?.createdEvent) {
       capTableContractDetails = {
@@ -1219,7 +1121,6 @@ export async function setupStockSecurity(
     }
   }
 
-  // Step 2: Create stock class if not provided
   let { stockClassId } = options;
   if (!stockClassId) {
     const stockClassData = options.stockClassData ?? createTestStockClassData();
@@ -1233,7 +1134,6 @@ export async function setupStockSecurity(
     const result2 = await batch2.create('stockClass', stockClassData).execute();
     capTableContractId = result2.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events2 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events2.created?.createdEvent) {
       capTableContractDetails = {
@@ -1245,8 +1145,7 @@ export async function setupStockSecurity(
     }
   }
 
-  // Step 3: Create stock issuance with the security_id (plus VestingTerms in the same batch when requested;
-  // tier ordering creates the VestingTerms before the issuance that references them)
+  // Tier ordering creates the VestingTerms before the issuance that references them.
   const vestingTermsData = options.withVestingTerms ? createTestVestingTermsData() : undefined;
   const stockIssuanceData = createTestStockIssuanceData({
     stakeholder_id: stakeholderId,
@@ -1265,7 +1164,6 @@ export async function setupStockSecurity(
   }
   const result3 = await batch3.create('stockIssuance', stockIssuanceData).execute();
 
-  // Extract the stock issuance contract ID from the result
   const stockIssuanceContractId = extractCreatedCid(result3.createdCids, 'CidStockIssuance');
 
   return {
@@ -1278,21 +1176,15 @@ export async function setupStockSecurity(
   };
 }
 
-/**
- * Set up a complete warrant security chain (stakeholder, warrant issuance).
- * Required before creating warrant transactions (WarrantCancellation, WarrantTransfer, etc.)
- */
+/** Create a stakeholder and a warrant issuance. */
 export async function setupWarrantSecurity(
   ocp: OcpClient,
   options: {
     issuerContractId: string;
     issuerParty: string;
     capTableContractDetails?: DisclosedContract;
-    /** Optional: provide specific security_id to use */
     securityId?: string;
-    /** Optional: reuse existing stakeholder_id */
     stakeholderId?: string;
-    /** Optional: override warrant issuance fields (e.g. exercise_triggers) */
     warrantIssuanceOverrides?: Partial<OcfWarrantIssuance>;
   }
 ): Promise<WarrantSecuritySetup> {
@@ -1300,7 +1192,6 @@ export async function setupWarrantSecurity(
   let capTableContractId = options.issuerContractId;
   let { capTableContractDetails } = options;
 
-  // Step 1: Create stakeholder if not provided
   let { stakeholderId } = options;
   if (!stakeholderId) {
     const stakeholderData = createTestStakeholderData();
@@ -1314,7 +1205,6 @@ export async function setupWarrantSecurity(
     const result1 = await batch1.create('stakeholder', stakeholderData).execute();
     capTableContractId = result1.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events1 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events1.created?.createdEvent) {
       capTableContractDetails = {
@@ -1326,7 +1216,6 @@ export async function setupWarrantSecurity(
     }
   }
 
-  // Step 2: Create warrant issuance with the security_id
   const warrantIssuanceData = createTestWarrantIssuanceData({
     stakeholder_id: stakeholderId,
     security_id: securityId,
@@ -1341,7 +1230,6 @@ export async function setupWarrantSecurity(
   });
   const result2 = await batch2.create('warrantIssuance', warrantIssuanceData).execute();
 
-  // Extract the warrant issuance contract ID from the result
   const warrantIssuanceContractId = extractCreatedCid(result2.createdCids, 'CidWarrantIssuance');
 
   return {
@@ -1353,21 +1241,15 @@ export async function setupWarrantSecurity(
   };
 }
 
-/**
- * Set up a complete equity compensation security chain (stakeholder, stock class, equity compensation issuance).
- * Required before creating equity compensation transactions.
- */
+/** Create a stakeholder, stock class, and equity compensation issuance. */
 export async function setupEquityCompensationSecurity(
   ocp: OcpClient,
   options: {
     issuerContractId: string;
     issuerParty: string;
     capTableContractDetails?: DisclosedContract;
-    /** Optional: provide specific security_id to use */
     securityId?: string;
-    /** Optional: reuse existing stakeholder_id */
     stakeholderId?: string;
-    /** Optional: reuse existing stock_class_id */
     stockClassId?: string;
   }
 ): Promise<EquityCompensationSecuritySetup> {
@@ -1375,7 +1257,6 @@ export async function setupEquityCompensationSecurity(
   let capTableContractId = options.issuerContractId;
   let { capTableContractDetails } = options;
 
-  // Step 1: Create stakeholder if not provided
   let { stakeholderId } = options;
   if (!stakeholderId) {
     const stakeholderData = createTestStakeholderData();
@@ -1389,7 +1270,6 @@ export async function setupEquityCompensationSecurity(
     const result1 = await batch1.create('stakeholder', stakeholderData).execute();
     capTableContractId = result1.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events1 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events1.created?.createdEvent) {
       capTableContractDetails = {
@@ -1401,7 +1281,6 @@ export async function setupEquityCompensationSecurity(
     }
   }
 
-  // Step 2: Create stock class if not provided (equity compensation needs a stock class)
   let { stockClassId } = options;
   if (!stockClassId) {
     const stockClassData = createTestStockClassData();
@@ -1415,7 +1294,6 @@ export async function setupEquityCompensationSecurity(
     const result2 = await batch2.create('stockClass', stockClassData).execute();
     capTableContractId = result2.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events2 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events2.created?.createdEvent) {
       capTableContractDetails = {
@@ -1427,7 +1305,6 @@ export async function setupEquityCompensationSecurity(
     }
   }
 
-  // Step 3: Create equity compensation issuance with the security_id
   const eqCompIssuanceData = createTestEquityCompensationIssuanceData({
     stakeholder_id: stakeholderId,
     stock_class_id: stockClassId,
@@ -1441,7 +1318,6 @@ export async function setupEquityCompensationSecurity(
   });
   const result3 = await batch3.create('equityCompensationIssuance', eqCompIssuanceData).execute();
 
-  // Extract the equity compensation issuance contract ID from the result
   const equityCompensationIssuanceContractId = extractCreatedCid(result3.createdCids, 'CidEquityCompensationIssuance');
 
   return {
@@ -1453,24 +1329,15 @@ export async function setupEquityCompensationSecurity(
   };
 }
 
-/**
- * Set up a complete convertible security chain (stakeholder, convertible issuance).
- * Required before creating convertible transactions.
- *
- * Note: ConvertibleIssuance has nested Numeric fields which may cause issues with
- * the DAML JSON API v2. Use with caution.
- */
+/** Create a stakeholder and a convertible issuance. */
 export async function setupConvertibleSecurity(
   ocp: OcpClient,
   options: {
     issuerContractId: string;
     issuerParty: string;
     capTableContractDetails?: DisclosedContract;
-    /** Optional: provide specific security_id to use */
     securityId?: string;
-    /** Optional: reuse existing stakeholder_id */
     stakeholderId?: string;
-    /** Optional: override convertible issuance fields (e.g. conversion_triggers) */
     convertibleIssuanceOverrides?: Partial<OcfConvertibleIssuance>;
   }
 ): Promise<ConvertibleSecuritySetup> {
@@ -1478,7 +1345,6 @@ export async function setupConvertibleSecurity(
   let capTableContractId = options.issuerContractId;
   let { capTableContractDetails } = options;
 
-  // Step 1: Create stakeholder if not provided
   let { stakeholderId } = options;
   if (!stakeholderId) {
     const stakeholderData = createTestStakeholderData();
@@ -1492,7 +1358,6 @@ export async function setupConvertibleSecurity(
     const result1 = await batch1.create('stakeholder', stakeholderData).execute();
     capTableContractId = result1.updatedCapTableCid;
 
-    // Get updated cap table contract details
     const events1 = await ocp.ledger.getEventsByContractId({ contractId: capTableContractId });
     if (events1.created?.createdEvent) {
       capTableContractDetails = {
@@ -1504,7 +1369,6 @@ export async function setupConvertibleSecurity(
     }
   }
 
-  // Step 2: Create convertible issuance with the security_id
   const convertibleIssuanceData = createTestConvertibleIssuanceData({
     stakeholder_id: stakeholderId,
     security_id: securityId,
@@ -1520,7 +1384,6 @@ export async function setupConvertibleSecurity(
   });
   const result2 = await batch2.create('convertibleIssuance', convertibleIssuanceData).execute();
 
-  // Extract the convertible issuance contract ID from the result
   const convertibleIssuanceContractId = extractCreatedCid(result2.createdCids, 'CidConvertibleIssuance');
 
   return {
@@ -1532,14 +1395,10 @@ export async function setupConvertibleSecurity(
   };
 }
 
-// ===== Prerequisite Batch Helpers =====
-// DAML v34 0.0.3 validates every cross-object reference against the cap table's final state:
-// balance/resulting security ids must resolve to issuances of the right family, stock plans must
-// reference existing stock classes, stock issuances must reference existing legends, and so on.
-// These helpers create such prerequisites in their own batch so a test's final batch still
-// creates exactly the transaction under test.
+// DAML v34 0.0.3 validates every cross-object reference against the cap table's final state (balance and resulting
+// securities, stock classes, legends, and so on). The helpers below create such prerequisites in their own batch, so a
+// test's final batch creates exactly the transaction under test.
 
-/** CapTable handle returned by prerequisite helpers for the next batch operation. */
 export interface CapTableHandle {
   capTableContractId: string;
   capTableContractDetails: DisclosedContract;
@@ -1552,15 +1411,14 @@ interface PrerequisiteBatchOptions {
 }
 
 /**
- * Companion (resulting/balance) issuances should share the parent lifecycle transaction's date: the extractor
- * sorts by day before applying its re-papered-issuance ordering, so an earlier-dated companion would be
- * processed as an ordinary mint.
+ * Give companion (resulting/balance) issuances the parent transaction's date: the extractor sorts by day before applying
+ * its re-papered-issuance ordering, so an earlier-dated companion is processed as an ordinary mint.
  */
 interface CompanionIssuanceOptions {
   issuanceDate?: string;
 }
 
-/** Execute a batch of prerequisite creates and return the refreshed CapTable handle. */
+/** Create prerequisites in one batch and return the refreshed CapTable handle. */
 export async function createPrerequisiteEntities(
   ocp: OcpClient,
   options: PrerequisiteBatchOptions,
@@ -1592,9 +1450,8 @@ function resolveStockClass(stockClassId?: string): { stockClassId: string; stock
 }
 
 /**
- * Issue stock securities with the given security_ids so stock lifecycle transactions (transfer, conversion,
- * reissuance, consolidation, exercises, releases) can reference them as balance/resulting securities.
- * Creates a stock class in the same batch when `stockClassId` is not provided.
+ * Issue stock for the given security_ids so lifecycle transactions can reference them as balance/resulting securities.
+ * Creates a stock class in the same batch when `stockClassId` is omitted.
  */
 export async function issueStockSecurities(
   ocp: OcpClient,
@@ -1625,7 +1482,6 @@ export async function issueStockSecurities(
   return { ...handle, stockClassId };
 }
 
-/** Issue warrant securities with the given security_ids (balance/resulting securities for warrant transfers). */
 export async function issueWarrantSecurities(
   ocp: OcpClient,
   options: PrerequisiteBatchOptions & CompanionIssuanceOptions & { stakeholderId: string; securityIds: string[] }
@@ -1644,7 +1500,6 @@ export async function issueWarrantSecurities(
   });
 }
 
-/** Issue convertible securities with the given security_ids (balance/resulting securities for convertible transfers). */
 export async function issueConvertibleSecurities(
   ocp: OcpClient,
   options: PrerequisiteBatchOptions & CompanionIssuanceOptions & { stakeholderId: string; securityIds: string[] }
@@ -1663,10 +1518,6 @@ export async function issueConvertibleSecurities(
   });
 }
 
-/**
- * Issue equity compensation securities with the given security_ids (balance/resulting securities for equity
- * compensation transfers).
- */
 export async function issueEquityCompensationSecurities(
   ocp: OcpClient,
   options: PrerequisiteBatchOptions &

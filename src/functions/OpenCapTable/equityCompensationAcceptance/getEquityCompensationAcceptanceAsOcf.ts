@@ -5,9 +5,6 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Equity Compensation Acceptance event with object_type discriminator.
- */
 export interface OcfEquityCompensationAcceptanceEvent extends OcfEquityCompensationAcceptance {
   object_type: 'TX_EQUITY_COMPENSATION_ACCEPTANCE';
 }
@@ -19,9 +16,6 @@ export interface GetEquityCompensationAcceptanceAsOcfResult {
   contractId: string;
 }
 
-/**
- * DAML EquityCompensationAcceptance contract createArgument structure.
- */
 interface EquityCompensationAcceptanceCreateArgument {
   acceptance_data: {
     id: string;
@@ -36,13 +30,6 @@ function hasEquityCompensationAcceptanceData(arg: unknown): arg is EquityCompens
   return typeof record.acceptance_data === 'object' && record.acceptance_data !== null;
 }
 
-/**
- * Retrieve an Equity Compensation Acceptance contract and convert to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contractId
- * @returns The OCF-formatted equity compensation acceptance event
- */
 export async function getEquityCompensationAcceptanceAsOcf(
   client: LedgerJsonApiClient,
   params: GetEquityCompensationAcceptanceAsOcfParams

@@ -18,18 +18,13 @@ export interface GetStockClassAuthorizedSharesAdjustmentAsOcfResult {
   contractId: string;
 }
 
-/** Type alias for DAML StockClassAuthorizedSharesAdjustment contract createArgument */
 type StockClassAuthorizedSharesAdjustmentCreateArgument =
   Fairmint.OpenCapTable.OCF.StockClassAuthorizedSharesAdjustment.StockClassAuthorizedSharesAdjustment;
 
-/**
- * Converts DAML StockClassAuthorizedSharesAdjustment data to native OCF format.
- * Used by both getStockClassAuthorizedSharesAdjustmentAsOcf and the damlToOcf dispatcher.
- */
 export function damlStockClassAuthorizedSharesAdjustmentDataToNative(
   data: PkgStockClassAuthorizedSharesAdjustmentOcfData
 ): OcfStockClassAuthorizedSharesAdjustment {
-  // Convert new_shares_authorized to string for normalization (DAML Numeric may come as number at runtime)
+  // DAML Numeric may arrive as a number at runtime.
   const newSharesAuthorized = data.new_shares_authorized as string | number;
   const newSharesAuthorizedStr =
     typeof newSharesAuthorized === 'number' ? newSharesAuthorized.toString() : newSharesAuthorized;

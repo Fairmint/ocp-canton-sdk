@@ -1,12 +1,5 @@
 /**
- * Centralized DAML to OCF converter dispatcher.
- *
- * This module provides a unified interface for converting DAML contract data to native OCF format.
- * It mirrors the `ocfToDaml.ts` dispatcher for writes, providing a symmetric API for reads.
- *
- * IMPORTANT: This file is a DISPATCHER ONLY. All converter implementations should be in their
- * respective entity folders (e.g., stockRetraction/damlToOcf.ts).
- * See CLAUDE.md "Entity Folder Organization (CRITICAL)" for details.
+ * DAML to OCF dispatcher, the read counterpart of `ocfToDaml.ts`. Converters live in their entity folders.
  */
 
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
@@ -28,7 +21,6 @@ import {
   type OcfEntityType,
 } from './batchTypes';
 
-// Import converters from entity folders
 import { damlConvertibleAcceptanceToNative } from '../convertibleAcceptance/convertibleAcceptanceDataToDaml';
 import { damlConvertibleCancellationToNative } from '../convertibleCancellation/damlToOcf';
 import { damlConvertibleConversionToNative } from '../convertibleConversion/damlToOcf';
@@ -85,34 +77,12 @@ import { damlWarrantTransferToNative } from '../warrantTransfer/damlToOcf';
 
 export { ENTITY_DATA_FIELD_MAP, ENTITY_TEMPLATE_ID_MAP };
 
-// Note: DAML input type definitions and converter implementations have been moved to their
-// respective entity folders (e.g., stockTransfer/damlToOcf.ts) following the Entity Folder
-// Organization pattern. This dispatcher now imports and delegates to those implementations.
-
-/**
- * Supported entity types for the convertToOcf dispatcher.
- *
- * This dispatcher supports all core OCF entity types. Each converter is imported from its
- * respective entity folder following the Entity Folder Organization pattern.
- */
 export type SupportedOcfReadType = OcfEntityType;
 
 /**
- * Convert DAML entity data to native OCF format based on entity type.
+ * Convert decoded DAML entity data to native OCF.
  *
- * This is the inverse of `convertToDaml()` - it transforms DAML contract data
- * back into native OCF format for reads.
- *
- * @param type - The OCF entity type
- * @param damlData - The DAML contract data (from createArgument)
- * @returns The native OCF data object
  * @throws OcpParseError if the entity type is not supported
- *
- * @example
- * ```typescript
- * const damlData = contract.createArgument.acceptance_data;
- * const native = convertToOcf('stockAcceptance', damlData);
- * ```
  */
 export function convertToOcf<const EntityType extends SupportedOcfReadType>(
   type: EntityType,
@@ -123,7 +93,6 @@ export function convertToOcf(
   data: DamlDataTypeFor<SupportedOcfReadType>
 ): OcfDataTypeFor<SupportedOcfReadType> {
   switch (type) {
-    // ===== Core objects =====
     case 'document':
       return damlDocumentDataToNative(data as Parameters<typeof damlDocumentDataToNative>[0]);
     case 'financing':
@@ -141,7 +110,6 @@ export function convertToOcf(
     case 'vestingTerms':
       return damlVestingTermsDataToNative(data as Parameters<typeof damlVestingTermsDataToNative>[0]);
 
-    // ===== Issuance types =====
     case 'convertibleIssuance':
       return damlConvertibleIssuanceDataToNative(data);
     case 'equityCompensationIssuance':
@@ -151,7 +119,6 @@ export function convertToOcf(
     case 'warrantIssuance':
       return damlWarrantIssuanceDataToNative(data);
 
-    // ===== Acceptance types =====
     case 'stockAcceptance':
       return damlStockAcceptanceToNative(data as Parameters<typeof damlStockAcceptanceToNative>[0]);
     case 'convertibleAcceptance':
@@ -163,11 +130,9 @@ export function convertToOcf(
     case 'warrantAcceptance':
       return damlWarrantAcceptanceToNative(data as Parameters<typeof damlWarrantAcceptanceToNative>[0]);
 
-    // ===== Exercise types =====
     case 'equityCompensationExercise':
       return damlEquityCompensationExerciseDataToNative(data);
 
-    // ===== Adjustment types =====
     case 'issuerAuthorizedSharesAdjustment':
       return damlIssuerAuthorizedSharesAdjustmentDataToNative(data);
     case 'stockClassAuthorizedSharesAdjustment':
@@ -179,7 +144,6 @@ export function convertToOcf(
         data as Parameters<typeof damlStockPlanPoolAdjustmentDataToNative>[0]
       );
 
-    // Stock class adjustments (with converters from entity folders)
     case 'stockClassConversionRatioAdjustment':
       return damlStockClassConversionRatioAdjustmentToNative(
         data as Parameters<typeof damlStockClassConversionRatioAdjustmentToNative>[0]
@@ -189,7 +153,6 @@ export function convertToOcf(
     case 'stockConsolidation':
       return damlStockConsolidationToNative(data as Parameters<typeof damlStockConsolidationToNative>[0]);
 
-    // Valuation and vesting (with converters from entity folders)
     case 'valuation':
       return damlValuationToNative(data as Parameters<typeof damlValuationToNative>[0]);
     case 'vestingAcceleration':
@@ -199,7 +162,6 @@ export function convertToOcf(
     case 'vestingStart':
       return damlVestingStartToNative(data as Parameters<typeof damlVestingStartToNative>[0]);
 
-    // Types with converters imported from entity folders
     case 'stockRetraction':
       return damlStockRetractionToNative(data as Parameters<typeof damlStockRetractionToNative>[0]);
     case 'stockConversion':
@@ -227,7 +189,6 @@ export function convertToOcf(
         data as Parameters<typeof damlEquityCompensationRetractionToNative>[0]
       );
 
-    // Transfer types (with converters from entity folders)
     case 'stockTransfer':
       return damlStockTransferToNative(data as Parameters<typeof damlStockTransferToNative>[0]);
     case 'warrantTransfer':
@@ -239,7 +200,6 @@ export function convertToOcf(
     case 'convertibleTransfer':
       return damlConvertibleTransferToNative(data as Parameters<typeof damlConvertibleTransferToNative>[0]);
 
-    // Cancellation types (with converters from entity folders)
     case 'stockCancellation':
       return damlStockCancellationToNative(data as Parameters<typeof damlStockCancellationToNative>[0]);
     case 'warrantCancellation':
@@ -251,11 +211,9 @@ export function convertToOcf(
     case 'convertibleCancellation':
       return damlConvertibleCancellationToNative(data as Parameters<typeof damlConvertibleCancellationToNative>[0]);
 
-    // Repurchase (with converter from entity folder)
     case 'stockRepurchase':
       return damlStockRepurchaseToNative(data as Parameters<typeof damlStockRepurchaseToNative>[0]);
 
-    // Stakeholder events (with converters from entity folders)
     case 'stakeholderRelationshipChangeEvent':
       return damlStakeholderRelationshipChangeEventToNative(
         data as Parameters<typeof damlStakeholderRelationshipChangeEventToNative>[0]
@@ -305,21 +263,9 @@ export function decodeDamlEntityData(entityType: OcfEntityType, input: unknown):
 }
 
 /**
- * Extract entity data from a DAML contract's create argument.
+ * Extract the entity's data record from a contract's create argument.
  *
- * This helper extracts the entity-specific data field from a contract's createArgument,
- * using the entity type to determine the correct field name.
- *
- * @param entityType - The OCF entity type
- * @param createArgument - The contract's createArgument
- * @returns The extracted entity data
  * @throws OcpParseError if the expected data field is not found
- *
- * @example
- * ```typescript
- * const createArg = eventsResponse.created.createdEvent.createArgument;
- * const stockAcceptanceData = extractEntityData('stockAcceptance', createArg);
- * ```
  */
 export function extractEntityData(entityType: OcfEntityType, createArgument: unknown): Record<string, unknown> {
   const rootPath = `damlToOcf.${entityType}.createArgument`;
@@ -344,39 +290,17 @@ export function extractEntityData(entityType: OcfEntityType, createArgument: unk
 
 export { extractCreateArgument } from '../shared/singleContractRead';
 
-/**
- * Result type for getEntityAsOcf.
- */
 export interface GetEntityAsOcfResult<T extends SupportedOcfReadType> {
-  /** The native OCF data */
   data: OcfDataTypeFor<T>;
-  /** The contract ID */
   contractId: string;
 }
 
 export interface GetEntityAsOcfOptions extends ReadScopeParams {}
 
 /**
- * Generic function to retrieve and convert a contract to OCF format.
+ * Read a contract and convert it to native OCF.
  *
- * This function combines contract fetching, data extraction, and OCF conversion
- * into a single operation, eliminating the duplicated pattern across get*AsOcf functions.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param entityType - The OCF entity type
- * @param contractId - The contract ID to fetch
- * @returns The entity data in native OCF format along with the contract ID
  * @throws OcpParseError if the contract data is invalid or conversion fails
- *
- * @example
- * ```typescript
- * // Generic read using dispatcher
- * const result = await getEntityAsOcf(client, 'stockAcceptance', contractId);
- * // result.data is typed as OcfStockAcceptance
- *
- * // Can be used in place of specific get*AsOcf functions
- * const acceptance = await getEntityAsOcf(client, 'convertibleAcceptance', id);
- * ```
  */
 export async function getEntityAsOcf<T extends SupportedOcfReadType>(
   client: LedgerJsonApiClient,
@@ -397,11 +321,9 @@ export async function getEntityAsOcf<T extends SupportedOcfReadType>(
     }
   );
 
-  // Extract entity-specific data field
   const entityData = extractEntityData(entityType, createArgument);
   const decodedEntityData = decodeDamlEntityData(entityType, entityData);
 
-  // Convert DAML data to native OCF format
   const nativeData = convertToOcf(entityType, decodedEntityData);
   if (entityType === 'stockClassConversionRatioAdjustment') {
     decodeStockClassConversionRatioAdjustmentCreateArgument(createArgument, `damlToOcf.${entityType}.createArgument`);

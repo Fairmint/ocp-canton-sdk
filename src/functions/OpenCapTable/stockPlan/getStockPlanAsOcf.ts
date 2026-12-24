@@ -69,11 +69,10 @@ export function damlStockPlanDataToNative(d: Fairmint.OpenCapTable.OCF.StockPlan
     rootPath
   );
 
-  // Access fields via Record type to handle DAML types that may vary from the SDK definition
+  // Untyped access: ledger payloads can vary from the generated DAML types.
   const damlRecord = decoded as unknown as Record<string, unknown>;
   const dataWithId = damlRecord as { id?: string };
 
-  // Validate required fields - fail fast if missing
   if (typeof dataWithId.id !== 'string' || dataWithId.id.length === 0) {
     throw new OcpValidationError('stockPlan.id', 'Required field is missing or invalid', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -157,11 +156,7 @@ export interface GetStockPlanAsOcfResult {
   contractId: string;
 }
 
-/**
- * Retrieve a stock plan contract and return it as an OCF JSON object
- *
- * @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/StockPlan.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/StockPlan.schema.json */
 export async function getStockPlanAsOcf(
   client: LedgerJsonApiClient,
   params: GetStockPlanAsOcfParams

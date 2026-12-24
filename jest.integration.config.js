@@ -29,6 +29,6 @@ module.exports = {
   },
   // ESM-only: @fairmint/canton-protocol (via @fairmint/canton-node-sdk) and the @noble/hashes 2.x it pins.
   transformIgnorePatterns: ['/node_modules/(?!(@fairmint/canton-protocol|@noble/hashes)/)'],
-  // Run integration tests serially to avoid DAR upload collisions
+  // Parallel suites would collide on DAR uploads.
   maxWorkers: 1,
 };

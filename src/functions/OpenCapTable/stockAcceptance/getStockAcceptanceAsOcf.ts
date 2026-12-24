@@ -5,9 +5,6 @@ import type { GetByContractIdParams } from '../../../types/common';
 import { damlTimeToDateString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/**
- * OCF Stock Acceptance event with object_type discriminator.
- */
 export interface OcfStockAcceptanceEvent extends OcfStockAcceptance {
   object_type: 'TX_STOCK_ACCEPTANCE';
 }
@@ -19,9 +16,6 @@ export interface GetStockAcceptanceAsOcfResult {
   contractId: string;
 }
 
-/**
- * DAML StockAcceptance contract createArgument structure.
- */
 interface StockAcceptanceCreateArgument {
   acceptance_data: {
     id: string;
@@ -36,13 +30,6 @@ function hasStockAcceptanceData(arg: unknown): arg is StockAcceptanceCreateArgum
   return typeof record.acceptance_data === 'object' && record.acceptance_data !== null;
 }
 
-/**
- * Retrieve a Stock Acceptance contract and convert to OCF format.
- *
- * @param client - The LedgerJsonApiClient instance
- * @param params - Parameters containing the contractId
- * @returns The OCF-formatted stock acceptance event
- */
 export async function getStockAcceptanceAsOcf(
   client: LedgerJsonApiClient,
   params: GetStockAcceptanceAsOcfParams

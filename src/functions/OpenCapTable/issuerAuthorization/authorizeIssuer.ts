@@ -8,13 +8,7 @@ import type { AuthorizeIssuerParams, AuthorizeIssuerResult } from './types';
 
 export type { AuthorizeIssuerParams, AuthorizeIssuerResult } from './types';
 
-/**
- * Authorize an issuer using the OCP Factory contract
- *
- * @param client - The ledger JSON API client
- * @param params - Parameters for authorizing an issuer
- * @returns Promise resolving to the result of the authorization
- */
+/** Authorize an issuer by exercising `AuthorizeIssuer` on the OCP Factory contract. */
 export async function authorizeIssuer(
   client: LedgerJsonApiClient,
   params: AuthorizeIssuerParams
@@ -51,12 +45,10 @@ export async function authorizeIssuer(
     ({ ocpFactoryContractId: contractId, templateId } = networkData);
   }
 
-  // Create the choice arguments for AuthorizeIssuer
   const choiceArguments: Fairmint.OpenCapTable.OcpFactory.AuthorizeIssuer = {
     issuer: params.issuer,
   };
 
-  // Submit the choice to the factory contract
   const response = await submitObservedTransaction(
     client,
     {

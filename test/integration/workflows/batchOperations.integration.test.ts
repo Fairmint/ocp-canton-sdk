@@ -1,15 +1,4 @@
-/**
- * Integration tests for batch operations.
- *
- * These tests verify that multiple commands can be submitted atomically using the OcpClient's batch API, ensuring
- * all-or-nothing semantics.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Building and submitting UpdateCapTable commands, singly and in sequence. */
 
 import type { DisclosedContract } from '@fairmint/canton-node-sdk';
 import { buildUpdateCapTableCommand } from '../../../src/functions/OpenCapTable';
@@ -17,7 +6,6 @@ import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
 import { createTestStockLegendTemplateData, generateTestId, setupTestIssuer, setupTestStakeholder } from '../utils';
 
-/** Extract a contract ID from a transaction response. */
 function extractContractIdFromResponse(
   response: { transaction: { events?: unknown[] } },
   templateIdContains: string
@@ -36,16 +24,9 @@ function extractContractIdFromResponse(
 }
 
 createIntegrationTestSuite('Batch operations', (getContext) => {
-  /**
-   * Test: Create multiple stakeholders in a single batch
-   *
-   * This test verifies that we can add multiple stakeholder create commands to a single batch and submit them
-   * atomically.
-   */
-  test('creates multiple stakeholders in single batch transaction', async () => {
+  test('submits a built command directly through the ledger client', async () => {
     const ctx = getContext();
 
-    // Setup issuer first
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -56,7 +37,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Create batch with first stakeholder
     const stakeholder1 = {
       id: generateTestId('batch-sh-1'),
       name: { legal_name: 'Batch Stakeholder 1' },
@@ -72,7 +52,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       { creates: [{ type: 'stakeholder', data: stakeholder1 }] }
     );
 
-    // Submit single command via direct API (batch API is for advanced use cases)
     const validDisclosedContracts = cmd1.disclosedContracts.filter(
       (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
     );
@@ -83,32 +62,20 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       disclosedContracts: validDisclosedContracts,
     });
 
-    // Verify stakeholder was created
     const stakeholderContractId = extractContractIdFromResponse(result, 'Stakeholder');
     expect(stakeholderContractId).toBeTruthy();
 
     const stakeholderOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: stakeholderContractId!,
     });
+    expect(stakeholderOcf.data.id).toBe(stakeholder1.id);
     expect(stakeholderOcf.data.name.legal_name).toBe('Batch Stakeholder 1');
     await validateOcfObject(stakeholderOcf.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create stakeholder followed by legend template in sequence using batch API
-   *
-   * This test verifies that related entities can be created in sequence, with each subsequent operation using the
-   * updated CapTable contract from the previous batch operation.
-   *
-   * Note: This test was originally designed to create a stockClass followed by a legend template. However, stockClass
-   * creation via the batch/UpdateCapTable API fails due to DAML JSON API v2 numeric encoding issues. The JSON API
-   * expects Numeric fields as objects but receives strings. This is tracked as a known limitation. The test has been
-   * modified to use stakeholder + legend template instead.
-   */
   test('creates stakeholder followed by legend template in sequence', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -119,7 +86,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Create stakeholder first using batch API
     const stakeholderData = {
       id: generateTestId('batch-stakeholder'),
       name: { legal_name: 'Batch Stakeholder' },
@@ -148,7 +114,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     const stakeholderContractId = extractContractIdFromResponse(stakeholderResult, 'Stakeholder');
     expect(stakeholderContractId).toBeTruthy();
 
-    // Get new CapTable details for next operation
     const newCapTableContractId = extractContractIdFromResponse(stakeholderResult, 'CapTable');
     expect(newCapTableContractId).toBeTruthy();
 
@@ -160,7 +125,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       synchronizerId: issuerSetup.capTableContractDetails.synchronizerId,
     };
 
-    // Now create legend template using the batch API (uses UpdateCapTable choice)
     const legendData = createTestStockLegendTemplateData({
       id: generateTestId('batch-legend'),
       name: 'Batch Legend Template',
@@ -187,7 +151,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     const legendContractId = extractContractIdFromResponse(legendResult, 'StockLegendTemplate');
     expect(legendContractId).toBeTruthy();
 
-    // Verify both entities
     const stakeholderOcf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: stakeholderContractId!,
     });
@@ -201,16 +164,9 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     await validateOcfObject(legendOcf.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Sequential operations maintain state correctly
-   *
-   * This test verifies that a chain of operations maintains proper state, with each step building on the previous one's
-   * results.
-   */
   test('sequential operations maintain cap table state across transactions', async () => {
     const ctx = getContext();
 
-    // Setup issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
@@ -221,7 +177,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Create first stakeholder
     const sh1Setup = await setupTestStakeholder(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -233,7 +188,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Create second stakeholder using the new CapTable
     const sh2Setup = await setupTestStakeholder(ctx.ocp, {
       issuerContractId: sh1Setup.newCapTableContractId,
       issuerParty: ctx.issuerParty,
@@ -245,7 +199,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Create third stakeholder using the new CapTable
     const sh3Setup = await setupTestStakeholder(ctx.ocp, {
       issuerContractId: sh2Setup.newCapTableContractId,
       issuerParty: ctx.issuerParty,
@@ -258,7 +211,6 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
       },
     });
 
-    // Verify all three stakeholders exist and are readable
     const sh1Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: sh1Setup.stakeholderContractId,
     });
@@ -274,72 +226,8 @@ createIntegrationTestSuite('Batch operations', (getContext) => {
     });
     expect(sh3Ocf.data.name.legal_name).toBe('Third Stakeholder');
 
-    // Validate all stakeholders against OCF schema
     await validateOcfObject(sh1Ocf.data as unknown as Record<string, unknown>);
     await validateOcfObject(sh2Ocf.data as unknown as Record<string, unknown>);
     await validateOcfObject(sh3Ocf.data as unknown as Record<string, unknown>);
-  });
-
-  /**
-   * Test: Direct client API for command submission
-   *
-   * This test demonstrates proper usage of the client API for submitting commands.
-   */
-  test('direct client API creates and submits commands correctly', async () => {
-    const ctx = getContext();
-
-    // Setup issuer
-    const issuerSetup = await setupTestIssuer(ctx.ocp, {
-      systemOperatorParty: ctx.systemOperatorParty,
-      ocpFactoryContractId: ctx.ocpFactoryContractId,
-      issuerParty: ctx.issuerParty,
-      issuerData: {
-        id: generateTestId('txbatch-issuer'),
-        legal_name: 'TxBatch Test Corp',
-      },
-    });
-
-    // Build a stakeholder command
-    const stakeholderData = {
-      id: generateTestId('txbatch-stakeholder'),
-      name: { legal_name: 'TxBatch Stakeholder' },
-      stakeholder_type: 'INDIVIDUAL' as const,
-      object_type: 'STAKEHOLDER' as const,
-    };
-
-    const cmd = buildUpdateCapTableCommand(
-      {
-        capTableContractId: issuerSetup.issuerContractId,
-        capTableContractDetails: issuerSetup.capTableContractDetails,
-      },
-      { creates: [{ type: 'stakeholder', data: stakeholderData }] }
-    );
-
-    // Filter disclosed contracts
-    const validDC = cmd.disclosedContracts.filter(
-      (dc: DisclosedContract) => dc.createdEventBlob && dc.createdEventBlob.length > 0
-    );
-
-    // Submit using direct client API (TransactionBatch API is for more advanced use cases)
-    const result = await ctx.ocp.ledger.submitAndWaitForTransaction({
-      commands: [cmd.command],
-      actAs: [ctx.issuerParty],
-      disclosedContracts: validDC,
-    });
-
-    // Verify result structure
-    expect(result.transaction).toBeDefined();
-    expect(result.transaction.synchronizerId).toBeDefined();
-
-    // Extract and verify created stakeholder
-    const stakeholderContractId = extractContractIdFromResponse(result, 'Stakeholder');
-    expect(stakeholderContractId).toBeTruthy();
-
-    const ocfResult = await ctx.ocp.OpenCapTable.stakeholder.get({
-      contractId: stakeholderContractId!,
-    });
-
-    expect(ocfResult.data.id).toBe(stakeholderData.id);
-    expect(ocfResult.data.name.legal_name).toBe('TxBatch Stakeholder');
   });
 });

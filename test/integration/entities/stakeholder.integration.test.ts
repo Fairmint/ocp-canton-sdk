@@ -1,18 +1,3 @@
-/**
- * Integration tests for Stakeholder operations.
- *
- * Tests the full lifecycle of Stakeholder entities:
- *
- * - Create individual stakeholder and read back as valid OCF
- * - Create institutional stakeholder
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
-
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
 import { generateTestId, setupTestIssuer, setupTestStakeholder } from '../utils';
@@ -21,14 +6,12 @@ createIntegrationTestSuite('Stakeholder operations', (getContext) => {
   test('creates stakeholder and reads it back as valid OCF', async () => {
     const ctx = getContext();
 
-    // First create an issuer
     const issuerSetup = await setupTestIssuer(ctx.ocp, {
       systemOperatorParty: ctx.systemOperatorParty,
       ocpFactoryContractId: ctx.ocpFactoryContractId,
       issuerParty: ctx.issuerParty,
     });
 
-    // Then create a stakeholder
     const stakeholderSetup = await setupTestStakeholder(ctx.ocp, {
       issuerContractId: issuerSetup.issuerContractId,
       issuerParty: ctx.issuerParty,
@@ -40,17 +23,14 @@ createIntegrationTestSuite('Stakeholder operations', (getContext) => {
       },
     });
 
-    // Read back as OCF
     const ocfResult = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: stakeholderSetup.stakeholderContractId,
     });
 
-    // Validate OCF structure
     expect(ocfResult.data.object_type).toBe('STAKEHOLDER');
     expect(ocfResult.data.name.legal_name).toBe('John Doe');
     expect(ocfResult.data.stakeholder_type).toBe('INDIVIDUAL');
 
-    // Validate against official OCF schema
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
