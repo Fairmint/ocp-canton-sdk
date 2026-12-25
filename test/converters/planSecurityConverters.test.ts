@@ -1,8 +1,7 @@
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
 import { equityCompensationIssuanceDataToDaml } from '../../src/functions/OpenCapTable/equityCompensationIssuance/createEquityCompensationIssuance';
-import { planSecurityExerciseDataToDaml } from '../../src/functions/OpenCapTable/planSecurityExercise';
 import { planSecurityIssuanceDataToDaml } from '../../src/functions/OpenCapTable/planSecurityIssuance';
-import type { OcfPlanSecurityExercise, OcfPlanSecurityIssuance } from '../../src/types/native';
+import type { OcfPlanSecurityIssuance } from '../../src/types/native';
 
 function planSecurityIssuanceInput(
   compensationType: OcfPlanSecurityIssuance['compensation_type'],
@@ -226,7 +225,7 @@ describe('PlanSecurity Type Converters', () => {
         );
       });
 
-      it('rejects a negative vesting amount instead of silently filtering it', () => {
+      it('keeps a negative vesting amount, which OCF allows', () => {
         const input: OcfPlanSecurityIssuance = {
           object_type: 'TX_PLAN_SECURITY_ISSUANCE',
           id: 'psi-negative-vesting',
@@ -243,13 +242,7 @@ describe('PlanSecurity Type Converters', () => {
           security_law_exemptions: [],
         };
 
-        expect(() => planSecurityIssuanceDataToDaml(input)).toThrow(
-          expect.objectContaining({
-            code: OcpErrorCodes.OUT_OF_RANGE,
-            fieldPath: 'planSecurityIssuance.vestings[0].amount',
-            receivedValue: '-1',
-          })
-        );
+        expect(planSecurityIssuanceDataToDaml(input).vestings).toMatchObject([{ amount: '-1' }]);
       });
 
       it.each([
@@ -388,88 +381,6 @@ describe('PlanSecurity Type Converters', () => {
         expect(result.exercise_price).toEqual({ amount: '0.1', currency: 'USD' });
         expect(result.security_law_exemptions).toEqual([]);
         expect(result.comments).toEqual([]);
-      });
-    });
-
-    describe('planSecurityExercise', () => {
-      it('converts plan security exercise with all fields', () => {
-        const input: OcfPlanSecurityExercise = {
-          object_type: 'TX_PLAN_SECURITY_EXERCISE',
-          id: 'pse-001',
-          date: '2026-01-15',
-          security_id: 'sec-001',
-          quantity: '2500',
-          resulting_security_ids: ['result-001', 'result-002'],
-          consideration_text: 'Cash exercise',
-          comments: ['Partial exercise'],
-        };
-
-        const result = planSecurityExerciseDataToDaml(input);
-
-        expect(result.id).toBe('pse-001');
-        expect(result.security_id).toBe('sec-001');
-        expect(result.quantity).toBe('2500');
-        expect(result.resulting_security_ids).toEqual(['result-001', 'result-002']);
-        expect(result.consideration_text).toBe('Cash exercise');
-        expect(result.comments).toEqual(['Partial exercise']);
-
-        expect(result.date).toContain('2026-01-15');
-      });
-
-      it('converts plan security exercise with minimal fields', () => {
-        const input: OcfPlanSecurityExercise = {
-          object_type: 'TX_PLAN_SECURITY_EXERCISE',
-          id: 'pse-002',
-          date: '2026-02-01',
-          security_id: 'sec-002',
-          quantity: '1000',
-          resulting_security_ids: ['result-003'],
-        };
-
-        const result = planSecurityExerciseDataToDaml(input);
-
-        expect(result.id).toBe('pse-002');
-        expect(result.security_id).toBe('sec-002');
-        expect(result.quantity).toBe('1000');
-        expect(result.resulting_security_ids).toEqual(['result-003']);
-
-        expect(result.consideration_text).toBeNull();
-        expect(result.comments).toEqual([]);
-      });
-
-      it('throws OcpValidationError when id is missing', () => {
-        const input = {
-          object_type: 'TX_PLAN_SECURITY_EXERCISE',
-          date: '2026-01-15',
-          security_id: 'sec-001',
-          quantity: '2500',
-          resulting_security_ids: ['result-001'],
-        } as OcfPlanSecurityExercise;
-
-        expect(() => planSecurityExerciseDataToDaml(input)).toThrow(OcpValidationError);
-
-        try {
-          planSecurityExerciseDataToDaml(input);
-        } catch (error) {
-          expect(error).toBeInstanceOf(OcpValidationError);
-          const validationError = error as OcpValidationError;
-          expect(validationError.fieldPath).toContain('id');
-        }
-      });
-
-      it('handles numeric quantity values', () => {
-        const input = {
-          object_type: 'TX_PLAN_SECURITY_EXERCISE',
-          id: 'pse-numeric',
-          date: '2026-03-01',
-          security_id: 'sec-numeric',
-          quantity: 5000,
-          resulting_security_ids: ['result-004'],
-        } as unknown as OcfPlanSecurityExercise;
-
-        const result = planSecurityExerciseDataToDaml(input);
-
-        expect(result.quantity).toBe('5000');
       });
     });
   });

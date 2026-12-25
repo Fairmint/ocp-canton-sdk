@@ -14,10 +14,11 @@ import {
   type StatedVestings,
 } from '../vesting';
 import { PORTION_TOLERANCE } from '../vestingGraph';
+import { mostVestedByTerms } from '../vestingSchedule';
 
 /**
  * How much vests: explicit vestings against the quantity, accelerations against what is unvested, and exercises against
- * what has vested. The schedule of vesting terms is not evaluated, so only explicit vestings tell when shares vest.
+ * what has vested. Vesting terms give no more than an upper bound, which only exercises are held against.
  */
 export function checkVestingAmounts(book: Book, report: Reporter): void {
   for (const security of book.securities.values()) {
@@ -26,7 +27,9 @@ export function checkVestingAmounts(book: Book, report: Reporter): void {
     if (vestings !== undefined) checkVestings(security, vestings, book, report);
     else checkTermsQuantity(security, book, report);
     checkAccelerations(security, vestings, book, report);
-    if (vestings?.isReadable === true) checkUnvestedExercises(security, vestings, report);
+    // A balance keeps the terms of a larger security, so its terms do not tell what has vested of it.
+    const vested = vestings ?? (book.claims.has(security.securityId) ? undefined : mostVestedByTerms(security, book));
+    if (vested?.isReadable === true) checkUnvestedExercises(security, vested, report);
   }
 }
 

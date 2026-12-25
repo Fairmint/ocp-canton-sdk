@@ -31,6 +31,7 @@ export function checkSuccessorTerms(book: Book, report: Reporter): void {
       checkBalanceTerms(event, security, balance, termsOf(security), step.date, report);
     }
     if (event.action === 'transfer') checkTransfer(event, security, book, report);
+    if (event.action === 'reissuance') checkReissuance(event, security, book, report);
   }
   for (const handovers of handedOverTogether(book)) checkVestingLost(handovers, termsOf, report);
 }
@@ -189,6 +190,20 @@ function checkTransfer(event: BookEvent, source: SecurityTimeline, book: Book, r
       securityIds: [source.securityId, ...resultIds],
     });
   }
+}
+
+function checkReissuance(event: BookEvent, source: SecurityTimeline, book: Book, report: Reporter): void {
+  const others = event.resultIds.flatMap((id) => {
+    const result = book.securities.get(id);
+    return result !== undefined && differs(source.stakeholderId, result.stakeholderId) ? [result] : [];
+  });
+  if (others.length === 0) return;
+  report.add('reissuance_other_holder', {
+    record: event.record,
+    message: `${event.record.subject} reissues ${source.securityId} of ${source.stakeholderId} to ${nameSome([...new Set(others.flatMap(({ stakeholderId }) => stakeholderId ?? []))])}`,
+    securityIds: [source.securityId, ...others.map(({ securityId }) => securityId)],
+    details: { stakeholderId: source.stakeholderId, resultStakeholderIds: others.map((other) => other.stakeholderId) },
+  });
 }
 
 function checkConsolidation(event: BookEvent, book: Book, report: Reporter): void {

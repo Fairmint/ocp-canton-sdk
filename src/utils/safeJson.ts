@@ -23,7 +23,8 @@ export type UnsafeJsonKind =
   | 'symbol_property'
   | 'too_many_properties'
   | 'too_many_values'
-  | 'undefined';
+  | 'undefined'
+  | 'unstorable_text';
 
 export interface UnsafeJsonIssue {
   readonly kind: UnsafeJsonKind;
@@ -152,7 +153,13 @@ export function findUnsafeJsonIssue(
   if (!isEnvelopeOnly && !visitValue(state)) return tooManyValues(source, value);
 
   if (value === undefined) return issue('undefined', source, 'JSON must not contain undefined', value);
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return undefined;
+  if (value === null || typeof value === 'boolean') return undefined;
+  if (typeof value === 'string') {
+    // The ledger refuses a null character, and stores half of a surrogate pair as a question mark.
+    return value.includes('\0') || /\p{Surrogate}/u.test(value)
+      ? issue('unstorable_text', source, 'Text must not contain a null character or half of a surrogate pair', value)
+      : undefined;
+  }
   if (typeof value === 'number') {
     return Number.isFinite(value)
       ? undefined

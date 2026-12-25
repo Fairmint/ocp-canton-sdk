@@ -814,7 +814,7 @@ describe('results that are dated after their event', () => {
         stock('s', { date: '2021-01-20', quantity }),
       ]);
     expect(exercised('1000')).toEqual([LATE]);
-    expect(exercised('1001')).toEqual([LATE, 'warrant_results_exceed?']);
+    expect(exercised('1001')).toEqual(['warrant_results_exceed', LATE]);
   });
 
   it('hold what had vested, in the units of their own date', () => {
@@ -956,7 +956,7 @@ describe('a certificate that was reissued ahead of its split', () => {
       stock('m', { date: EARLY, quantity: '200' }),
       ...split(2, '2021-01-10'),
       ...more,
-    ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+    ]).filter((rule) => rule !== 'reissuance_split_mismatch');
   const NEXT = '2021-01-07';
   const cancelled = (from: string, quantity: string) => stockCancellation('z', from, quantity, { date: LATER });
 
@@ -1038,7 +1038,7 @@ describe('a certificate that was reissued ahead of its split', () => {
         stock('m', { date: EARLY, quantity }),
         ...split(3, '2021-01-10'),
         cancelled('m', quantity),
-      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch');
     expect(early('300')).toEqual([]);
     expect(early('600')).toEqual(['split_units_ambiguous?']);
     expect(early('900')).toContain('reissuance_sum');
@@ -1052,7 +1052,7 @@ describe('a certificate that was reissued ahead of its split', () => {
         stock('m', { date: EARLY, quantity: '100' }),
         ...split(2, '2021-01-10'),
         ...more,
-      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch');
     expect(naive([cancelled('m', '200')])).toEqual(['split_units_ambiguous?']);
     expect(naive([cancelled('m', '300')])).toEqual(['overdraw', 'split_units_ambiguous?']);
   });

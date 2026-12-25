@@ -247,7 +247,7 @@ export function damlIssuerDataToNative(damlData: Fairmint.OpenCapTable.OCF.Issue
     comments: [],
   };
 
-  if (decoded.dba) out.dba = decoded.dba;
+  if (decoded.dba !== null) out.dba = decoded.dba;
   if (decoded.tax_ids.length) out.tax_ids = decoded.tax_ids;
   if (decoded.email) out.email = damlEmailToNative(decoded.email);
   if (decoded.phone) out.phone = damlPhoneToNative(decoded.phone);

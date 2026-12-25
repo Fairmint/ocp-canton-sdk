@@ -175,7 +175,7 @@ export function damlStockIssuanceDataToNative(
     stakeholder_id: stakeholderId,
     ...(boardApprovalDate !== undefined ? { board_approval_date: boardApprovalDate } : {}),
     ...(stockholderApprovalDate !== undefined ? { stockholder_approval_date: stockholderApprovalDate } : {}),
-    ...(d.consideration_text && { consideration_text: d.consideration_text }),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     security_law_exemptions: securityLawExemptions,
     stock_class_id: stockClassId,
     ...(d.stock_plan_id && { stock_plan_id: d.stock_plan_id }),

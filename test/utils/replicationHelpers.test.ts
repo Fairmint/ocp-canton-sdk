@@ -1460,11 +1460,8 @@ describe('computeReplicationDiff', () => {
     });
   });
 
-  describe('date normalization in edits (regression: phantom document edits)', () => {
-    it('does not emit edit when document has date field in DB but not in Canton', () => {
-      // Reproduces: DB stores OCF Document with `date` field, but DAML Document
-      // contract has no `date` field. Canton readback omits `date`, causing a
-      // persistent diff on every replication run.
+  describe('date normalization in edits', () => {
+    it('shows a document whose source has a date, which OCF does not allow and the writer refuses', () => {
       const sourceItems: SourceReplicationItem[] = [
         {
           entityType: 'document',
@@ -1504,10 +1501,10 @@ describe('computeReplicationDiff', () => {
 
       const diff = computeReplicationDiff(sourceItems, cantonState, { cantonOcfData });
 
-      expect(diff.edits).toHaveLength(0);
+      expect(diff.edits).toHaveLength(1);
       expect(diff.creates).toHaveLength(0);
       expect(diff.deletes).toHaveLength(0);
-      expect(diff.total).toBe(0);
+      expect(diff.total).toBe(1);
     });
 
     it('does not emit edit when transaction dates differ only by ISO format', () => {

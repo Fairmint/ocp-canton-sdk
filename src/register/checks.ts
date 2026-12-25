@@ -11,10 +11,11 @@ import { defineReadonlyErrorFields } from '../errors/OcpError';
 import type { UpdateOperation } from '../types/register';
 import type { OcfBookViolation, ValidateOcfBookOptions } from '../validation/book';
 import { validateOcfBook } from '../validation/book';
+import { todayUtc } from './dates';
 import { createdRecords } from './references';
 import type { RegisterIndex } from './registerIndex';
 
-/** Options of the check: those of `validateOcfBook`. */
+/** Options of the check: those of `validateOcfBook`, with today in UTC as the default `asOf`. */
 export type CheckUpdateOptions = ValidateOcfBookOptions;
 
 /** What an update makes wrong in its book. */
@@ -109,7 +110,9 @@ export function reviewUpdate(
   options: CheckUpdateOptions = {}
 ): UpdateReview {
   const findingsOf = (records: ReadonlyMap<string, unknown>): OcfBookViolation[] =>
-    validateOcfBook([...records.values()], options).violations.filter(({ acknowledged }) => acknowledged === undefined);
+    validateOcfBook([...records.values()], { asOf: todayUtc(), ...options }).violations.filter(
+      ({ acknowledged }) => acknowledged === undefined
+    );
   const records = bookRecords(index);
   const before = new Map(records);
   for (const operation of operations) applyOperation(records, operation);
@@ -122,13 +125,21 @@ export function reviewUpdate(
   );
   const errors = after.filter(({ severity }) => severity === 'error');
   if (errors.length === 0) return { errors, warnings };
-  const known = new Set(findingsOf(before).map(({ rule, subject }) => JSON.stringify([rule, subject])));
-  return { errors: errors.filter(({ rule, subject }) => !known.has(JSON.stringify([rule, subject]))), warnings };
+  const known = new Map(
+    findingsOf(before).map(({ rule, subject, recordIds }) => [JSON.stringify([rule, subject]), new Set(recordIds)])
+  );
+  // A missing target is one finding however many records name it, so a record that starts to name it is a new error
+  const isKnown = ({ rule, subject, recordIds }: OcfBookViolation): boolean => {
+    const namedBy = known.get(JSON.stringify([rule, subject]));
+    return namedBy !== undefined && (!rule.startsWith('missing_') || recordIds.every((id) => namedBy.has(id)));
+  };
+  return { errors: errors.filter((error) => !isKnown(error)), warnings };
 }
 
 /**
  * The errors an update would add to its book, in the order `validateOcfBook` reports them. An error the book already
- * has, by rule and subject, is not among them; nor is a warning.
+ * has, by rule and subject, is not among them, unless the update has another record name what is missing; nor is a
+ * warning.
  *
  * @throws OcpValidationError when the index holds no payloads
  */

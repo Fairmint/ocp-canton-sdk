@@ -8,21 +8,23 @@
  * update with everything that results in it, however large that makes it, as the ledger adds them up together. As a
  * split comes first on its day, every lot reflects its class's splits when it is written and at each of its events. An
  * event parted from an issuance it writes, from one a transfer results in, or from a later one it is on, by a split of
- * the class is left out of the plan: their quantities are in different units.
+ * the class is left out of the plan: their quantities are in different units. So is one that takes part of a lot when
+ * no balance holds exactly the rest, as the ledger would refuse the update that has it.
  *
- * The plan does not judge the book: check it with `validateOcfBook` first.
+ * The plan does not judge the book otherwise: check it with `validateOcfBook` first.
  */
 
 import { OcpErrorCodes, OcpValidationError } from '../errors';
 import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { OcfIssuer, OcfStockClassSplit, OcfStockIssuance } from '../types/native';
-import type { CreateOperation, UpdateOperation } from '../types/register';
+import type { CreateOperation, RecordedSplit, UpdateOperation } from '../types/register';
 import { txWeight } from '../utils/cantonOcfExtractor';
 import { stronglyConnectedGroups } from '../utils/graph';
 import { parseOcfEntityInput } from '../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../utils/planSecurityAliases';
 import { isRecord } from '../utils/typeConversions';
-import { toUnits } from './numeric';
+import { maxDate } from './dates';
+import { fromUnits, toUnits } from './numeric';
 import {
   consumedSecurities,
   ISSUANCE_TYPES,
@@ -33,6 +35,7 @@ import {
   sharesResults,
   usesOf,
 } from './references';
+import { scaleQuantityAcross, splitsDatedIn } from './splits';
 
 /**
  * The default size of an update's records as JSON. On Canton 3.4, with the default request size of 10 MiB, an update of
@@ -221,7 +224,11 @@ function buildUnits(records: readonly SourceRecord[]): { units: Unit[]; together
         [0, field(b.data, 'date') ?? '', 0, '', '', b.position]
       )
     );
-  const splitDates = splitDatesByClass(records);
+  const splits = splitsByClass(records);
+  const securities = new Set(
+    records.flatMap(({ entityType, data }) => (ISSUANCE_TYPES.has(entityType) ? [field(data, 'security_id')] : []))
+  );
+  const splitDates = new Map([...splits].map(([classId, recorded]) => [classId, recorded.map(({ date }) => date)]));
   const claims = findWriters(events, issuances, splitDates);
   const { writers } = claims;
   const outputsOf = (event: SourceRecord): Omit<Unit, 'record'> => {
@@ -244,7 +251,8 @@ function buildUnits(records: readonly SourceRecord[]): { units: Unit[]; together
       const refusal =
         disputeOver(record, issuances, claims.disputed) ??
         missingResult(unit, issuances) ??
-        unitsRefusal(unit, issuances, splitDates);
+        unitsRefusal(unit, issuances, splitDates) ??
+        quantityRefusal(unit, { issuances, securities, splits });
       return refusal === undefined ? unit : { ...unit, refusal };
     });
   return { units, together: sharedByTransfers(records, issuances, claims.sharing) };
@@ -370,16 +378,71 @@ function splitBetween(event: SourceRecord, { data }: SourceRecord, splitDates: S
   return splitDates.get(stockClassId)?.find((split) => split > first && split <= last);
 }
 
-function splitDatesByClass(records: readonly SourceRecord[]): Map<string, string[]> {
-  const dates = new Map<string, string[]>();
-  for (const { entityType, data } of records) {
-    if (entityType !== 'stockClassSplit') continue;
-    const { stock_class_id: stockClassId, date } = data as OcfStockClassSplit;
-    const known = dates.get(stockClassId);
-    if (known === undefined) dates.set(stockClassId, [date]);
-    else known.push(date);
+/** The splits of each class in the order that the plan writes them. */
+function splitsByClass(records: readonly SourceRecord[]): Map<string, RecordedSplit[]> {
+  const splits = new Map<string, RecordedSplit[]>();
+  const recorded = records.flatMap((record) =>
+    record.entityType === 'stockClassSplit' ? [{ record, split: record.data as OcfStockClassSplit }] : []
+  );
+  const keyOfSplit = ({ record, split }: (typeof recorded)[number]): UnitKey => [
+    0,
+    split.date,
+    0,
+    '',
+    record.id,
+    record.position,
+  ];
+  for (const { split } of recorded.sort((a, b) => compareKeys(keyOfSplit(a), keyOfSplit(b)))) {
+    const { id, date, split_ratio: ratio, stock_class_id: stockClassId } = split;
+    const known = splits.get(stockClassId);
+    if (known === undefined) splits.set(stockClassId, [{ split_id: id, date, ratio }]);
+    else known.push({ split_id: id, date, ratio });
   }
-  return dates;
+  return splits;
+}
+
+/** What the figures of an event are compared with. */
+interface Holdings {
+  issuances: ReadonlyMap<string, SourceRecord>;
+  /** The securities of every instrument that the source issues */
+  securities: ReadonlySet<string | null>;
+  splits: ReadonlyMap<string, readonly RecordedSplit[]>;
+}
+
+/**
+ * Why the ledger refuses an event for what it leaves of its lot (`StockEvents.checkBalance`): the lot's quantity goes
+ * through its class's splits exactly, a split comes first on its day, and what the event does not take is its balance.
+ */
+function quantityRefusal({ record, balance }: Unit, { issuances, securities, splits }: Holdings): string | undefined {
+  const { entityType, data } = record;
+  const balanceId = namedBalance(entityType, data);
+  if (balanceId !== null && !securities.has(balanceId)) {
+    return `The source has no stock issuance of its balance security ${balanceId}`;
+  }
+  const taken = field(data, entityType === 'stockConversion' ? 'quantity_converted' : 'quantity');
+  const [sourceId] = consumedSecurities(entityType, data);
+  const lot = sourceId === undefined ? undefined : issuances.get(sourceId);
+  if (sourceId === undefined || lot === undefined || taken === null) return undefined;
+  const { quantity, date: issued, stock_class_id: stockClassId } = lot.data as OcfStockIssuance;
+  const through = maxDate(issued, field(data, 'date') ?? issued);
+  const ofClass = splits.get(stockClassId) ?? [];
+  const isReadable = ofClass.every(({ ratio }) => toUnits(ratio.numerator) > 0n && toUnits(ratio.denominator) > 0n);
+  if (toUnits(quantity) < 0n || !isReadable) return undefined;
+  const held = scaleQuantityAcross(quantity, ofClass, issued, through);
+  const left = toUnits(held) - toUnits(taken);
+  const kept = balance === null ? 0n : toUnits((balance.data as OcfStockIssuance).quantity);
+  if (left === kept) return undefined;
+  const isListed = balanceId !== null && resultingSecurities(entityType, data).includes(balanceId);
+  if (left === 0n && isListed) return undefined;
+  const splitNote =
+    splitsDatedIn(ofClass, issued, through).length === 0
+      ? ''
+      : ', and a split counts exactly and before the other records of its day: a stock reissuance can state the shares it was rounded to';
+  const said =
+    balance === null ? 'no balance issuance holds the rest' : `its balance ${balanceId} holds ${fromUnits(kept)}`;
+  return left < 0n
+    ? `It takes ${taken} shares of security ${sourceId}, which holds ${held} on ${through}${splitNote}`
+    : `It takes ${taken} of the ${held} shares that security ${sourceId} holds on ${through}, but ${said}${splitNote}`;
 }
 
 /** The lots issued after the date of an event that takes shares of them, by their issuances. */
@@ -447,7 +510,7 @@ function inOrder(count: number, needs: ReadonlyArray<ReadonlySet<number>>): numb
 interface Needs {
   /** The units that write what its operation reads, or names but for its results */
   before: Set<number>;
-  /** Those that write a result it names. In one update they may follow it */
+  /** Those that write a result it names, or a class that a class converts into. In one update they may follow it */
   results: Set<number>;
 }
 
@@ -474,7 +537,10 @@ function needsOf(sorted: readonly Unit[]): Needs[] {
     };
     for (const { entityType, data } of membersOf(unit)) {
       const { records, triggerOf } = referencesOf(entityType, data);
-      for (const { entityType: type, objectId } of records) need(before, writers.get(keyOf(type, objectId)));
+      for (const { entityType: type, objectId } of records) {
+        // Classes may convert into each other
+        need(entityType === 'stockClass' ? results : before, writers.get(keyOf(type, objectId)));
+      }
       // What an event names and does not write exists before it
       for (const { securityId, kind } of usesOf(entityType, data)) {
         need(kind === 'results' ? results : before, creators.get(securityId));

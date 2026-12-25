@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfStakeholderStatusChangeEvent } from '../../../types/native';
 import { extractGeneratedCreateArgumentData } from '../../../utils/generatedDamlValidation';
@@ -18,6 +19,7 @@ export async function getStakeholderStatusChangeEventAsOcf(
 ): Promise<GetStakeholderStatusChangeEventAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getStakeholderStatusChangeEventAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.StakeholderStatusChangeEvent.StakeholderStatusChangeEvent.templateId,
   });
   const data = extractGeneratedCreateArgumentData(createArgument, 'StakeholderStatusChangeEvent.createArgument', {
     dataField: 'ocf_data',

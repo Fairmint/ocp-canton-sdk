@@ -11,13 +11,7 @@ interface DamlVesting {
   amount: string;
 }
 
-function isNegativeDecimal(amount: string): boolean {
-  if (!amount.startsWith('-')) return false;
-  const digitsOnly = amount.slice(1).replace('.', '');
-  return /[1-9]/.test(digitsOnly);
-}
-
-/** Convert the vesting rows of an issuance. A row of 0 is stored as given; a negative one is refused. */
+/** Convert the vesting rows of an issuance. OCF allows any amount, so one of 0 or less is stored as given. */
 export function vestingsToDaml(vestings: readonly VestingInput[] | null | undefined, basePath: string): DamlVesting[] {
   return (vestings ?? []).map((vesting, index) => {
     const vestingPath = `${basePath}[${index}]`;
@@ -31,15 +25,6 @@ export function vestingsToDaml(vestings: readonly VestingInput[] | null | undefi
 
     const amountPath = `${basePath}[${index}].amount`;
     const date = dateStringToDAMLDate(vesting.date, `${vestingPath}.date`);
-    const amount = normalizeNumericString(vesting.amount, amountPath);
-
-    if (isNegativeDecimal(amount)) {
-      throw new OcpValidationError(amountPath, 'Vesting amount must not be negative', {
-        code: OcpErrorCodes.OUT_OF_RANGE,
-        receivedValue: vesting.amount,
-      });
-    }
-
-    return { date, amount };
+    return { date, amount: normalizeNumericString(vesting.amount, amountPath) };
   });
 }

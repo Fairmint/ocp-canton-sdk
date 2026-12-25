@@ -12,6 +12,13 @@ const OPTIONAL_REFERENCES: ReadonlyMap<string, readonly string[]> = new Map([
   ['TX_STOCK_REISSUANCE', ['split_transaction_id']],
 ]);
 
+/** The fields that are optional references in some type. An empty one names nothing, so the writers leave it out. */
+export const OPTIONAL_REFERENCE_FIELDS: ReadonlySet<string> = new Set([
+  'balance_security_id',
+  'converts_to_stock_class_id',
+  ...[...OPTIONAL_REFERENCES.values()].flat(),
+]);
+
 /**
  * The top-level fields of a type in which the all-zero UUID stands for no reference. The target classes of conversion
  * rights are optional too, but nested: {@link normalizeZeroUuidReferences} clears them as well.

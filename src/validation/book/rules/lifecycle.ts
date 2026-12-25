@@ -1,10 +1,10 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
 import { addPeriod, parseDate } from '../dates';
-import { isTerminal, sourcePath, type EventAction } from '../events';
+import { endsOnLedger, isTerminal, sourcePath, type EventAction } from '../events';
 import { textOf } from '../records';
 import { nameSome, type Reporter } from '../report';
-import type { SecurityTimeline } from '../timeline';
+import type { SecurityStep, SecurityTimeline } from '../timeline';
 
 /** The order of events: nothing before an issuance, nothing after the end, and outputs on the day of their event. */
 export function checkLifecycle(book: Book, report: Reporter): void {
@@ -152,13 +152,21 @@ function checkAdjustmentDates(book: Book, report: Reporter): void {
 }
 
 function checkEnd(security: SecurityTimeline, report: Reporter): void {
-  const { securityId, steps } = security;
+  const { securityId, steps, family } = security;
   const securityIds = [securityId];
   let exhaustedOn: string | undefined;
+  let endOnLedger: SecurityStep | undefined;
 
   for (const step of steps) {
-    const { event, endedBy, draw, date } = step;
+    const { event, draw, date } = step;
     const { record, action } = event;
+    const terminal = isTerminal(action);
+    const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
+    // Whatever an event that ends its security leaves in it, the ledger takes no second end and no later use. A stock
+    // event that leaves something has a finding of its own.
+    const isRefused = endOnLedger !== undefined && active && (endsOnLedger(event) || date > endOnLedger.date);
+    const endedBy = isRefused ? endOnLedger : step.endedBy;
+    if (family !== 'stock' && endsOnLedger(event)) endOnLedger ??= step;
     if (endedBy === undefined) {
       if (exhaustedOn !== undefined && date > exhaustedOn && (action === 'acceptance' || action === 'repricing')) {
         report.add('record_after_end', {
@@ -176,9 +184,7 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
 
     const details = { endedBy: endedBy.event.record.subject, endedOn: endedBy.date };
     const ending = `${securityId} was ended by ${details.endedBy} on ${details.endedOn}`;
-    const terminal = isTerminal(action);
-    const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
-    if (active && endedBy.endDoubt !== undefined) {
+    if (active && !isRefused && endedBy.endDoubt !== undefined) {
       const check = (terminal ? 'two_terminal_events' : 'event_after_end') satisfies OcfBookRuleId;
       report.add('quantity_mismatch_uncertain', {
         record,

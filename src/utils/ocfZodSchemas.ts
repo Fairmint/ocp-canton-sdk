@@ -234,6 +234,17 @@ function readJsonFile(filePath: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+const ATOM = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const DOT_ATOM = `${ATOM}(?:\\.${ATOM})*`;
+
+/**
+ * JSON Schema's `email`: an RFC 5322 `addr-spec`, as the contract checks it. The pattern of `ajv-formats` refuses quoted
+ * local parts, bracketed domains and domains of one label.
+ */
+const EMAIL_ADDRESS = new RegExp(
+  `^(?:${DOT_ATOM}|"(?:[\\t !#-\\[\\]-~]|\\\\[\\t -~])*")@(?:${DOT_ATOM}|\\[[!-Z^-~]*\\])$`
+);
+
 function ensureAjvInitialized(): { ajv: Ajv; schemaRootDir: string; extensionSchemaDir: string } {
   if (cachedAjv && cachedSchemaRootDir && cachedExtensionSchemaDir) {
     return { ajv: cachedAjv, schemaRootDir: cachedSchemaRootDir, extensionSchemaDir: cachedExtensionSchemaDir };
@@ -247,6 +258,7 @@ function ensureAjvInitialized(): { ajv: Ajv; schemaRootDir: string; extensionSch
     validateFormats: true,
   });
   addFormats(ajv);
+  ajv.addFormat('email', EMAIL_ADDRESS);
 
   const schemaFiles = listSchemaFilesRecursively(schemaRootDir);
   for (const schemaFile of schemaFiles) {

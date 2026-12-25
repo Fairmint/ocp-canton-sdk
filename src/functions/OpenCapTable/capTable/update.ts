@@ -8,6 +8,7 @@
 
 import { OCP_TEMPLATES, type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
+import { findOrphanedReferences } from '../../../register/deletedReferences';
 import { describeMissingInput, resolveUpdateInputs } from '../../../register/inputs';
 import type { RegisterIndex } from '../../../register/registerIndex';
 import type { SubmitAndWaitForTransactionResponse } from '../../../types/common';
@@ -63,7 +64,8 @@ export interface CapTableUpdateParams extends CapTableAnchorRef {
   inputs?: BookInputs;
   /**
    * The book's key index, current at the update's submission. When `inputs` are omitted, `build()` resolves them from it
-   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold
+   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold and a delete of
+   * something its other records name
    */
   index?: RegisterIndex;
 }
@@ -206,7 +208,8 @@ export class CapTableUpdate {
    * Build the `CapTable_Update` command without submitting it: submit it as `actAs` (the transfer agent).
    *
    * @throws OcpValidationError for an update without operations, as the ledger refuses it, for a payload that is not
-   * JSON-safe, when neither inputs nor an index are given, and for an operation on something the book does not hold
+   * JSON-safe, when neither inputs nor an index are given, for an operation on something the book does not hold, and for
+   * a delete of a record that others still name, both when the inputs come from the index
    */
   build(): CapTableCommand {
     if (this.encoded.length === 0) {
@@ -268,6 +271,17 @@ export class CapTableUpdate {
           classification: 'register_inputs_missing',
           receivedValue: missing,
         }
+      );
+    }
+    const orphaned = findOrphanedReferences(index, this.operations);
+    if (orphaned.length > 0) {
+      const names = orphaned
+        .slice(0, 5)
+        .map(({ from, to }) => `${from.entityType} ${from.objectId} names ${to.entityType} ${to.objectId}`);
+      throw new OcpValidationError(
+        'operations',
+        `The update deletes what other records still name: ${names.join('; ')}${orphaned.length > 5 ? ` (and ${orphaned.length - 5} more)` : ''}`,
+        { code: OcpErrorCodes.INVALID_FORMAT, classification: 'referenced_record_deleted', receivedValue: orphaned }
       );
     }
     return resolved;

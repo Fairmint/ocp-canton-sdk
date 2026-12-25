@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { OcfConvertibleAcceptance } from '../../../types';
 import type { GetByContractIdParams } from '../../../types/common';
@@ -36,6 +37,7 @@ export async function getConvertibleAcceptanceAsOcf(
 ): Promise<GetConvertibleAcceptanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getConvertibleAcceptanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.ConvertibleAcceptance.ConvertibleAcceptance.templateId,
   });
   if (!hasConvertibleAcceptanceData(createArgument)) {
     throw new OcpParseError('ConvertibleAcceptance data not found in contract create argument', {

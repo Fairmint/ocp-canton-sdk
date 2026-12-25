@@ -92,7 +92,7 @@ describe('Acceptance Type Converters', () => {
         expect(() => convertToDamlData('stockAcceptance', ocfData)).toThrow(OcpValidationError);
       });
 
-      test('filters empty comments but keeps a comment of spaces', () => {
+      test('keeps empty comments and comments of spaces', () => {
         const ocfData: OcfStockAcceptance = {
           object_type: 'TX_STOCK_ACCEPTANCE',
           id: 'stock-accept-004',
@@ -103,7 +103,7 @@ describe('Acceptance Type Converters', () => {
 
         const result = convertToDamlData('stockAcceptance', ocfData);
 
-        expect(result.comments).toEqual(['Valid comment', '  ', 'Another valid comment']);
+        expect(result.comments).toEqual(['Valid comment', '', '  ', 'Another valid comment']);
       });
     });
 

@@ -256,14 +256,14 @@ createIntegrationTestSuite('Stock Class Adjustments', (getContext) => {
       index: book.index,
     });
 
+    const dates = { board_approval_date: generateDateString(-5), stockholder_approval_date: generateDateString(-2) };
     expect(() =>
       batch.create('stockClassSplit', {
         id: generateTestId('split-with-dates'),
         date: generateDateString(0),
         stock_class_id: generateTestId('class-with-dates'),
         split_ratio: { numerator: '4', denominator: '1' },
-        board_approval_date: generateDateString(-5),
-        stockholder_approval_date: generateDateString(-2),
+        ...dates,
         comments: ['Split with full approval chain'],
         object_type: 'TX_STOCK_CLASS_SPLIT',
       })

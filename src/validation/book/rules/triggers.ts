@@ -4,7 +4,7 @@ import { compareText } from '../collections';
 import { parseDate } from '../dates';
 import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
-import { formatUnits, type Units } from '../units';
+import { formatUnits } from '../units';
 
 type JsonObject = Readonly<Record<string, unknown>>;
 
@@ -75,13 +75,15 @@ function checkTriggerList(record: BookRecord, report: Reporter): void {
   }
 }
 
-/** On-condition, at-will and unspecified triggers have no date to compare with. */
+/**
+ * On-condition, at-will and unspecified triggers have no date to compare with. A trigger in a range can only be used in
+ * it: one that was extended needs its issuance corrected, because OCF has no event for that.
+ */
 function checkTriggerDate(record: BookRecord, date: string, trigger: JsonObject, report: Reporter): void {
   const type = textOf(trigger, 'type');
   if (type === 'ELECTIVE_IN_RANGE') {
     const [start, end] = [parseDate(trigger.start_date), parseDate(trigger.end_date)];
     if (start === undefined || end === undefined || start > end || (date >= start && date <= end)) return;
-    // OCF has no event that extends or amends a trigger, so a truthful history can look like this.
     report.add('trigger_outside_range', {
       record,
       message: `${record.subject} is dated ${date}, outside the range of its trigger from ${start} to ${end}`,
@@ -116,19 +118,19 @@ function mechanismsOf(record: BookRecord): Mechanism[] {
   return found;
 }
 
-const numberText = (units: Units | undefined): string => (units === undefined ? '(unreadable)' : formatUnits(units));
-
 function checkMechanisms(record: BookRecord, report: Reporter): void {
   const securityIds = securityIdsOf(record);
   for (const { path, mechanism } of mechanismsOf(record)) {
     for (const field of ['ratio', 'exit_multiple']) {
       const ratio = objectOf(mechanism, field) ?? {};
       const [numerator, denominator] = [unitsOf(ratio, 'numerator'), unitsOf(ratio, 'denominator')];
-      if ((denominator === undefined || denominator > 0n) && (numerator === undefined || numerator >= 0n)) continue;
-      report.add('conversion_ratio_invalid', {
+      if (numerator === undefined || denominator === undefined) continue;
+      // Two negative terms make a positive ratio.
+      if (denominator !== 0n && numerator * denominator >= 0n) continue;
+      report.add(denominator === 0n ? 'conversion_ratio_invalid' : 'negative_quantity', {
         record,
         path: `${path}.${field}`,
-        message: `${record.subject} has a ${field} of ${numberText(numerator)}/${numberText(denominator)}`,
+        message: `${record.subject} has a ${field} of ${formatUnits(numerator)}/${formatUnits(denominator)}`,
         securityIds,
         details: { path, field },
       });

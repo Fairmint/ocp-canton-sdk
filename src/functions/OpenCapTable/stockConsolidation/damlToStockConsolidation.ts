@@ -17,7 +17,7 @@ export function damlStockConsolidationToNative(d: DamlStockConsolidationData): O
     date: damlDateToDateString(d.date, 'stockConsolidation.date'),
     security_ids: d.security_ids,
     resulting_security_id: d.resulting_security_id,
-    ...(d.reason_text ? { reason_text: d.reason_text } : {}),
+    ...(typeof d.reason_text === 'string' ? { reason_text: d.reason_text } : {}),
     ...(Array.isArray(d.comments) && d.comments.length ? { comments: d.comments } : {}),
   };
 }

@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpContractError, OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfStockConversion } from '../../../types/native';
@@ -46,6 +47,7 @@ export async function getStockConversionAsOcf(
 ): Promise<GetStockConversionAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getStockConversionAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.StockConversion.StockConversion.templateId,
   });
 
   const conversionData = createArgument.ocf_data;

@@ -15,6 +15,7 @@ import {
   nullableDateStringToDAMLDate,
   optionalDateStringToDAMLDate,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 import { vestingsToDaml } from '../shared/vesting';
 import { requireEquityCompensationPricing } from './equityCompensationPricing';
@@ -81,7 +82,7 @@ export function equityCompensationIssuanceLikeDataToDaml(
       d.stockholder_approval_date,
       `${source}.stockholder_approval_date`
     ),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions.map((e) => ({
       description: e.description,
       jurisdiction: e.jurisdiction,

@@ -19,7 +19,6 @@ export * from './financing';
 export * from './issuer';
 export * from './issuerAuthorization';
 export * from './issuerAuthorizedSharesAdjustment';
-export * from './planSecurityExercise';
 export * from './planSecurityIssuance';
 export * from './stakeholder';
 export * from './stakeholderRelationshipChangeEvent';

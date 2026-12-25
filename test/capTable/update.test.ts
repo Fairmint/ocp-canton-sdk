@@ -9,7 +9,7 @@ import {
 import { convertToDaml, convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import { buildUpdateCommand, CapTableUpdate, readUpdateResult } from '../../src/functions/OpenCapTable/capTable/update';
 import type { LotCorrection, UpdateOperation } from '../../src/types/register';
-import { baseBook, stakeholder } from '../register/bookFixtures';
+import { baseBook, stakeholder, stockIssuance } from '../register/bookFixtures';
 import {
   ANCHOR,
   anchorExercise,
@@ -186,6 +186,21 @@ describe('CapTableUpdate', () => {
     );
     expect(() => update().splitShard('0000')).toThrow('A shard prefix is 8 to 256 bits');
     expect(() => update().create('stakeholder', { ...STAKEHOLDER, id: 7 } as never)).toThrow(OcpValidationError);
+  });
+
+  it('refuses a delete of what the other records of the book name', () => {
+    const update = () =>
+      new CapTableUpdate({ capTableContractId: ANCHOR, transferAgent: TRANSFER_AGENT, index: baseBook().index() });
+    expect(() => update().delete('stakeholder', 'SH-A').build()).toThrow(
+      'The update deletes what other records still name: stockIssuance ISS-A1 names stakeholder SH-A'
+    );
+    expect(() => update().delete('stockClass', 'CLS-A').build()).toThrow('names stockClass CLS-A');
+    // Nothing names it, it is written again, or what names it goes too or names another one
+    expect(update().delete('stakeholder', 'SH-B').build()).toBeDefined();
+    expect(update().delete('stakeholder', 'SH-A').create('stakeholder', stakeholder('SH-A')).build()).toBeDefined();
+    expect(update().delete('stockIssuance', 'ISS-A1').delete('stakeholder', 'SH-A').build()).toBeDefined();
+    const moved = stockIssuance({ stakeholder_id: 'SH-B' });
+    expect(update().edit('stockIssuance', moved).delete('stakeholder', 'SH-A').build()).toBeDefined();
   });
 
   it('resolves the inputs from a key index, and refuses what the book does not hold', () => {

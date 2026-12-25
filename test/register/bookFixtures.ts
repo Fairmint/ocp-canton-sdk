@@ -171,7 +171,7 @@ export function document(id: string, stakeholderIds: string[], comments: string[
     object_type: 'DOCUMENT',
     id,
     md5: 'd41d8cd98f00b204e9800998ecf8427e',
-    path: `/documents/${id}.pdf`,
+    path: `documents/${id}.pdf`,
     related_objects: stakeholderIds.map((objectId) => ({ object_type: 'STAKEHOLDER', object_id: objectId })),
     ...(comments.length > 0 ? { comments } : {}),
   };

@@ -22,6 +22,7 @@ import {
   stockTransfer,
   tx,
   usd,
+  vestingStart,
   warrant,
   type OcfJson,
 } from './bookFixtures';
@@ -243,7 +244,7 @@ describe('splits', () => {
     expect(findings(reissued(D, '100', named))).toEqual([]);
     expect(findings(reissued('2021-02-01', '100', named))).toEqual([]);
     // Prepared before the split takes effect. The new certificates are not scaled once more.
-    expect(findings(reissued('2020-12-01', '100', named))).toEqual(['reissuance_split_mismatch?']);
+    expect(findings(reissued('2020-12-01', '100', named))).toEqual(['reissuance_split_mismatch']);
     expect(findings(reissued('2021-02-01', '50', named))).toEqual(['reissuance_sum']);
   });
 
@@ -292,6 +293,7 @@ describe('splits', () => {
       findings(
         [
           option('o', { quantity: '101', vesting_terms_id: 'terms', expiration_date: '2020-12-31' }),
+          vestingStart('vs', 'o'),
           stockSplit('split', '1', '2', { date: '2020-06-01' }),
           optionExercise('x', 'o', quantity, ['s'], { date: '2020-07-01' }),
           stock('s', { date: '2020-07-01', quantity }),
@@ -299,7 +301,7 @@ describe('splits', () => {
         { asOf: '2021-01-01' }
       );
     expect(exercised('50')).toEqual([]);
-    expect(exercised('49')).toEqual(['vesting_not_started?', 'expired_outstanding?']);
+    expect(exercised('49')).toEqual(['expired_outstanding?']);
   });
 
   it('need no authorization in part of a book, which may lack it', () => {
@@ -377,7 +379,11 @@ describe('warrants', () => {
   });
 
   it('may grow by their own terms, but do not shrink', () => {
-    expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['quantity_mismatch_uncertain?']);
+    const largest = { quantity_source: 'INSTRUMENT_MAX' };
+    expect(findings([warrant('w', largest), warrantCancellation('x', 'w', '120')])).toEqual([
+      'quantity_mismatch_uncertain?',
+    ]);
+    expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['overdraw']);
     expect(findings([warrant('w'), warrantCancellation('x', 'w', '80')])).toEqual(['partial_without_balance?']);
   });
 

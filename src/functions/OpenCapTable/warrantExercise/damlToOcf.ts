@@ -27,7 +27,7 @@ export function damlWarrantExerciseToNative(d: Record<string, unknown>): OcfWarr
     security_id: d.security_id as string,
     trigger_id: d.trigger_id,
     resulting_security_ids: d.resulting_security_ids as string[],
-    ...(d.consideration_text ? { consideration_text: d.consideration_text as string } : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     ...(Array.isArray(d.comments) && d.comments.length > 0 ? { comments: d.comments as string[] } : {}),
   };
 }

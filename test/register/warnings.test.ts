@@ -4,7 +4,7 @@ import { reviewUpdate } from '../../src/register/checks';
 import { withLotCorrections } from '../../src/register/lotCorrections';
 import { estimateRequestSize } from '../../src/register/requestSize';
 import { findUpdateWarnings, type UpdateWarningOptions } from '../../src/register/warnings';
-import type { OcfStockConsolidation, OcfVestingAcceleration } from '../../src/types/native';
+import type { OcfStockConsolidation, OcfVestingAcceleration, OcfVestingEvent } from '../../src/types/native';
 import type { UpdateOperation } from '../../src/types/register';
 import {
   baseBook,
@@ -14,6 +14,8 @@ import {
   stockIssuance,
   stockLot,
   TestBook,
+  vestingStart,
+  vestingTerms,
 } from './bookFixtures';
 import { split } from './registerFixtures';
 
@@ -120,6 +122,61 @@ describe('findUpdateWarnings', () => {
     );
   });
 
+  describe('a vested snapshot of a lot on vesting terms', () => {
+    const met: OcfVestingEvent = {
+      object_type: 'TX_VESTING_EVENT',
+      id: 'VE',
+      date: '2024-06-15',
+      security_id: 'S-A1',
+      vesting_condition_id: 'milestone',
+    };
+    const counted = { as_of: '2024-06-15', vested: '100' };
+    const onTerms = (snapshot: typeof counted | null, isMet = true): TestBook => {
+      const book = new TestBook()
+        .record('vestingTerms', vestingTerms('VT'))
+        .classSplits('CLS-A')
+        .record('stockIssuance', stockIssuance({ quantity: '100', vesting_terms_id: 'VT' }))
+        .record('vestingStart', vestingStart('VS', 'S-A1'))
+        .lot(stockLot({ quantity: '100', vesting: { kind: 'on_terms', vesting_terms_id: 'VT' }, snapshot }));
+      return isMet ? book.record('vestingEvent', met) : book;
+    };
+    const remove: UpdateOperation = { kind: 'delete', type: 'vestingEvent', objectId: 'VE' };
+    const edit = (fields: Partial<OcfVestingEvent>): UpdateOperation => ({
+      kind: 'edit',
+      type: 'vestingEvent',
+      data: { ...met, ...fields },
+    });
+    const state = (vested: string, asOf = '2024-07-01'): UpdateOperation => ({
+      kind: 'vestingSnapshot',
+      securityId: 'S-A1',
+      asOf,
+      vested,
+    });
+
+    it('may count a vesting record that is corrected or deleted', () => {
+      expect(kinds(onTerms(counted), [remove])).toEqual(['snapshot_to_review']);
+      expect(kinds(onTerms(counted), [edit({ date: '2024-09-01' })])).toEqual(['snapshot_to_review']);
+      expect(kinds(onTerms(counted), [{ kind: 'delete', type: 'vestingStart', objectId: 'VS' }])).toEqual([
+        'snapshot_to_review',
+      ]);
+      expect(kinds(onTerms(counted), [edit({ comments: ['Confirmed'] })])).toEqual([]);
+      expect(kinds(onTerms(null), [remove])).toEqual([]);
+      expect(kinds(onTerms(counted), [remove, state('0')])).toEqual([]);
+    });
+
+    it('is of no more than the terms and the records on the lot give', () => {
+      expect(kinds(onTerms(null), [state('100')])).toEqual([]);
+      expect(kinds(onTerms(null), [state('100', '2024-06-14')])).toEqual(['snapshot_above_terms']);
+      expect(kinds(onTerms(null, false), [state('1')])).toEqual(['snapshot_above_terms']);
+      expect(kinds(onTerms(null), [remove, state('100')])).toEqual(['snapshot_above_terms']);
+      const recorded: UpdateOperation = { kind: 'create', type: 'vestingEvent', data: met };
+      expect(kinds(onTerms(null, false), [recorded, state('100')])).toEqual([]);
+      const sale = create(acceleration('AC', '2024-06-20', '40'));
+      expect(kinds(onTerms(null, false), [sale, state('40')])).toEqual([]);
+      expect(kinds(onTerms(null, false), [sale, state('41')])).toEqual(['snapshot_above_terms']);
+    });
+  });
+
   it('notices an update above the request size', () => {
     const update: UpdateOperation[] = [{ kind: 'create', type: 'stakeholder', data: stakeholder('SH-N') }];
     expect(kinds(baseBook(), update, { maxRequestSize: 1_000 })).toEqual(['request_size']);
@@ -167,19 +224,14 @@ describe('estimateRequestSize', () => {
 
 describe('reviewUpdate', () => {
   it('gives the warnings about what the update writes, and not those of the rest of the book', () => {
-    const reissue = (id: string, source: string): UpdateOperation => ({
-      kind: 'create',
-      type: 'stockReissuance',
-      data: {
-        object_type: 'TX_STOCK_REISSUANCE',
-        id,
-        date: TODAY,
-        security_id: source,
-        resulting_security_ids: [source],
-      },
+    const issued = stockIssuance({
+      id: 'ISS-N',
+      security_id: 'S-N',
+      custom_id: 'CS-N',
+      share_price: { amount: '-1', currency: 'USD' },
     });
-    const { warnings } = reviewUpdate(baseBook().index(), [reissue('RE', 'S-A1')]);
-    expect(warnings.map(({ rule }) => rule)).toContain('result_is_source');
+    const { warnings } = reviewUpdate(baseBook().index(), [{ kind: 'create', type: 'stockIssuance', data: issued }]);
+    expect(warnings.map(({ rule }) => rule)).toContain('negative_quantity');
     const plain = reviewUpdate(baseBook().index(), [
       { kind: 'create', type: 'stakeholder', data: stakeholder('SH-N') },
     ]);

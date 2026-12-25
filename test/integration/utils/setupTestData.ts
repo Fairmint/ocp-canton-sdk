@@ -203,7 +203,7 @@ type TestDocumentOverrides = Omit<Partial<OcfDocument>, 'object_type' | 'path' |
 export function createTestDocumentData(overrides: TestDocumentOverrides = {}): OcfDocument {
   const id = overrides.id ?? generateTestId('document');
   const { path, uri, ...rest } = overrides;
-  const location = uri !== undefined ? { uri } : { path: path ?? `/documents/${id}.pdf` };
+  const location = uri !== undefined ? { uri } : { path: path ?? `documents/${id}.pdf` };
   return {
     id,
     md5: '00000000000000000000000000000000',

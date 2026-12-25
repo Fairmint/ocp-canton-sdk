@@ -11,7 +11,7 @@ import {
 import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
 import { parseOcfEntityInput } from '../../../utils/ocfZodSchemas';
 import { mergeStakeholderRelationships } from '../../../utils/stakeholderRelationships';
-import { addressToDaml, cleanComments, optionalString } from '../../../utils/typeConversions';
+import { addressToDaml, cleanComments, optionalText } from '../../../utils/typeConversions';
 
 function emailToDaml(email: {
   email_type: EmailType;
@@ -43,28 +43,24 @@ function nameToDaml(n: Name | undefined, fieldPath: string): Fairmint.OpenCapTab
   }
   return {
     legal_name: n.legal_name,
-    first_name: optionalString(n.first_name),
-    last_name: optionalString(n.last_name),
+    first_name: optionalText(n.first_name),
+    last_name: optionalText(n.last_name),
   };
 }
 
 function contactInfoToDaml(info: ContactInfo): Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfo {
   return {
     name: nameToDaml(info.name, 'stakeholder.primary_contact.name'),
-    phone_numbers: (info.phone_numbers ?? []).map(phoneToDaml),
-    emails: (info.emails ?? []).map(emailToDaml),
+    ...contactInfoWithoutNameToDaml(info),
   };
 }
 
 function contactInfoWithoutNameToDaml(
   info: ContactInfoWithoutName
 ): Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfoWithoutName {
-  const phones = (info.phone_numbers ?? []).map(phoneToDaml);
-  const emails = (info.emails ?? []).map(emailToDaml);
-
   return {
-    phone_numbers: phones,
-    emails,
+    phone_numbers: info.phone_numbers?.map(phoneToDaml) ?? null,
+    emails: info.emails?.map(emailToDaml) ?? null,
   };
 }
 
@@ -81,7 +77,7 @@ export function stakeholderDataToDaml(data: OcfStakeholder): Fairmint.OpenCapTab
     id: data.id,
     name: nameToDaml(data.name, 'stakeholder.name'),
     stakeholder_type: stakeholderTypeToDaml(data.stakeholder_type),
-    issuer_assigned_id: optionalString(data.issuer_assigned_id),
+    issuer_assigned_id: optionalText(data.issuer_assigned_id),
     primary_contact: data.primary_contact ? contactInfoToDaml(data.primary_contact) : null,
     contact_info: data.contact_info ? contactInfoWithoutNameToDaml(data.contact_info) : null,
     addresses: (data.addresses ?? []).map(addressToDaml),

@@ -10,7 +10,7 @@ import {
   dateStringToDAMLDate,
   monetaryToDaml,
   normalizeNumericString,
-  optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 /**
@@ -37,7 +37,7 @@ export function equityCompensationReleaseDataToDaml(
     release_price: monetaryToDaml(d.release_price, 'equityCompensationRelease.release_price'),
     settlement_date: dateStringToDAMLDate(d.settlement_date, 'equityCompensationRelease.settlement_date'),
     resulting_security_ids: d.resulting_security_ids,
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     comments: cleanComments(d.comments),
   };
 }
