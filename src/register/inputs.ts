@@ -336,6 +336,9 @@ class InputCollector {
     this.lots.add(lot.contractId);
     this.splitsOf(lot.lot.stock_class_id);
     this.issuance(securityId);
+    // Whether the lot is the balance of the conversion that wrote it, which no transfer brings anything to
+    const writer = lot.lot.written_by?.objectType === 'TX_STOCK_CONVERSION' ? this.recordAt(lot.lot.written_by) : null;
+    if (writer !== null) this.give(writer);
     this.transfersInto(securityId);
   }
 

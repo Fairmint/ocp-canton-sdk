@@ -201,6 +201,44 @@ createIntegrationTestSuite('Corrections of stock events', (getContext) => {
     expect(index.lotOf(first.securityId)?.lot).toMatchObject({ quantity: '100', ended: null });
   });
 
+  test('adds a transfer to the lot of a conversion, but not to its balance', async () => {
+    const book = await setupTestBook(getContext());
+    const first = await setupLot(book);
+    const second = lotOf(first, '200', ISSUED);
+    const [converted, balance] = [lotOf(first, '40', LATE), lotOf(first, '60', LATE)];
+    const conversion = createTestStockConversionData({
+      security_id: first.securityId,
+      quantity_converted: '40',
+      date: LATE,
+      resulting_security_ids: [converted.security_id],
+      balance_security_id: balance.security_id,
+    });
+    await applyOperations(book, [
+      { kind: 'create', type: 'stockIssuance', data: second },
+      { kind: 'create', type: 'stockConversion', data: conversion, outputs: [converted, balance] },
+    ]);
+
+    const into = (securityId: string): UpdateOperation => ({
+      kind: 'create',
+      type: 'stockTransfer',
+      data: createTestStockTransferData({
+        security_id: second.security_id,
+        date: LATE,
+        quantity: '200',
+        resulting_security_ids: [securityId],
+      }),
+    });
+    await expect(applyOperations(book, [into(balance.security_id)])).rejects.toThrow('must hold exactly');
+    await expect(applyOperations(book, [into(converted.security_id)])).rejects.toThrow('must hold at least');
+    await applyOperations(book, [
+      into(converted.security_id),
+      { kind: 'edit', type: 'stockIssuance', data: { ...converted, quantity: '240' } },
+    ]);
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    expect(index.lotOf(converted.security_id)?.lot).toMatchObject({ quantity: '240', references: 1 });
+  });
+
   test('corrects issuances around events that cross classes', async () => {
     const book = await setupTestBook(getContext());
     const lot = await setupLot(book);

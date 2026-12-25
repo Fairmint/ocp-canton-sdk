@@ -327,6 +327,36 @@ describe('resolveUpdateInputs: corrections', () => {
     });
   });
 
+  it('gives a transfer into a lot that a conversion wrote the conversion, which says whether it is its balance', () => {
+    const conversion = { objectType: 'TX_STOCK_CONVERSION', objectId: 'C-1' } as const;
+    const { inputs, missing } = resolveUpdateInputs(
+      baseBook({ ended: { ended_by: conversion, wrote: ['S-N'], accelerated_since: false } })
+        .record('stockIssuance', stockIssuance({ id: 'ISS-B', security_id: 'S-B' }))
+        .lot(stockLot({ security_id: 'S-B', issuance_id: 'ISS-B' }))
+        .record('stockIssuance', stockIssuance({ id: 'ISS-N', security_id: 'S-N' }))
+        .lot(stockLot({ security_id: 'S-N', issuance_id: 'ISS-N', written_by: conversion }))
+        .record('stockConversion', {
+          object_type: 'TX_STOCK_CONVERSION',
+          id: 'C-1',
+          date: '2024-03-01',
+          security_id: 'S-A1',
+          quantity_converted: '100',
+          resulting_security_ids: ['S-N'],
+        })
+        .index(),
+      [
+        {
+          kind: 'create',
+          type: 'stockTransfer',
+          data: stockTransfer({ id: 'T-1', security_id: 'S-B', resulting_security_ids: ['S-N'] }),
+        },
+      ]
+    );
+    expect(missing).toEqual([]);
+    expect(recordIds(inputs.records)).toEqual(['cid-C-1', 'cid-ISS-N']);
+    expect(sorted(inputs.lots)).toEqual(['lot-S-B', 'lot-S-N']);
+  });
+
   it('gives a corrected lot its issuance, its splits and the event that ended it', () => {
     const correct: UpdateOperation = {
       kind: 'correctLot',
