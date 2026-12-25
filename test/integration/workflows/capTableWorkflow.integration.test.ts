@@ -1,18 +1,4 @@
-/**
- * Integration tests for comprehensive cap table workflows.
- *
- * These tests demonstrate realistic cap table scenarios written with `CapTable_Update`, including:
- *
- * - Setting up a complete cap table (issuer → stakeholders → stock classes → stock plan → issuances)
- * - Testing complex entity relationships
- * - Validating OCF compliance for all created entities
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Multi-step cap table scenarios through the batch API. */
 
 import { requireDefined } from '../../../src/utils/requireDefined';
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
@@ -52,7 +38,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       initial_shares_authorized: '100000000',
     });
 
-    // Step 2: Create founders and legend template in a single write
     const founder1Data = createTestStakeholderData({
       id: generateTestId('founder-1'),
       name: { legal_name: 'Alice Founder', first_name: 'Alice', last_name: 'Founder' },
@@ -74,9 +59,9 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     });
 
     const created1 = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: founder1Data },
-      { kind: 'record', type: 'stakeholder', data: founder2Data },
-      { kind: 'record', type: 'stockLegendTemplate', data: legendData },
+      { kind: 'create', type: 'stakeholder', data: founder1Data },
+      { kind: 'create', type: 'stakeholder', data: founder2Data },
+      { kind: 'create', type: 'stockLegendTemplate', data: legendData },
     ]);
     expect(created1.size).toBe(3);
 
@@ -85,10 +70,9 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       id: generateTestId('vesting'),
       name: 'Standard 4-Year Vesting',
     });
-    const created2 = await applyOperations(book, [{ kind: 'record', type: 'vestingTerms', data: vestingTermsData }]);
+    const created2 = await applyOperations(book, [{ kind: 'create', type: 'vestingTerms', data: vestingTermsData }]);
     expect(created2.size).toBe(1);
 
-    // Verify all stakeholders can be read back as valid OCF
     const founder1Ocf = await ctx.ocp.OpenCapTable.stakeholder.get({
       contractId: requireDefined(created1.get(founder1Data.id), 'first founder record').contractId,
       readAs: [ctx.transferAgentParty],
@@ -126,8 +110,8 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     });
 
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'stakeholder', data: employeeData },
-      { kind: 'record', type: 'stakeholder', data: investorData },
+      { kind: 'create', type: 'stakeholder', data: employeeData },
+      { kind: 'create', type: 'stakeholder', data: investorData },
     ]);
 
     expect(created.size).toBe(2);
@@ -152,7 +136,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
         name: { legal_name: `Sequential Stakeholder ${i}` },
       });
 
-      const created = await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholderData }]);
+      const created = await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholderData }]);
 
       expect(created.size).toBe(1);
       createdStakeholders.push({
@@ -172,13 +156,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     }
   });
 
-  /**
-   * Test: Create valuation for a stock class.
-   *
-   * Demonstrates creating a 409A valuation which is required for equity compensation pricing.
-   *
-   * Creates a real stock security first so the valuation references an existing stock class.
-   */
   test('creates valuation entity', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -193,7 +170,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       provider: 'Valuation Co',
       valuation_type: '409A',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'valuation', data: valuationData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'valuation', data: valuationData }]);
 
     const readBack = await ctx.ocp.OpenCapTable.valuation.get({
       contractId: requireDefined(created.get(valuationData.id), 'created valuation').contractId,
@@ -203,11 +180,6 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     expect(readBack.data.valuation_type).toBe('409A');
   });
 
-  /**
-   * Test: Create vesting terms entity.
-   *
-   * Vesting terms define how equity vests over time and are referenced by equity compensation issuances.
-   */
   test('creates vesting terms with complex conditions', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -218,7 +190,7 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
       name: '4-Year with 1-Year Cliff',
       description: 'Standard Silicon Valley vesting: 25% after 1 year, then monthly for 3 years',
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'vestingTerms', data: vestingTermsData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'vestingTerms', data: vestingTermsData }]);
 
     const readBack = await ctx.ocp.OpenCapTable.vestingTerms.get({
       contractId: requireDefined(created.get(vestingTermsData.id), 'created vesting terms').contractId,
@@ -239,18 +211,17 @@ createIntegrationTestSuite('Cap Table Workflow', (getContext) => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
 
-    // First, create two entities
     const stakeholder1Id = generateTestId('edit-stakeholder');
     const stakeholder2Id = generateTestId('delete-stakeholder');
 
     const created = await applyOperations(book, [
       {
-        kind: 'record',
+        kind: 'create',
         type: 'stakeholder',
         data: createTestStakeholderData({ id: stakeholder1Id, name: { legal_name: 'To Be Edited' } }),
       },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'stakeholder',
         data: createTestStakeholderData({ id: stakeholder2Id, name: { legal_name: 'To Be Deleted' } }),
       },

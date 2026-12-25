@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for ConvertibleRetraction entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfConvertibleRetraction } from '../../../types';
 import type { PkgConvertibleRetractionOcfData } from '../../../types/daml';

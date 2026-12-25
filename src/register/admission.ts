@@ -2,7 +2,7 @@
  * `admitContract`: every per-contract rule a reader applies before it indexes a register contract, on one created
  * event.
  *
- * 1. Its package name is `OpenCapTable-v36` and its template's module and entity are one of the register's 55
+ * 1. Its package name is `OpenCapTable-v36` and its template's module and entity are one of the register's
  *    templates (a package ID other than the bundled one is a warning).
  * 2. The matching interface view (`OcfObject` for an OCF record, `RegisterContract` otherwise) is present, decodes,
  *    and names the payload's cap table (and a register contract's kind and key).
@@ -38,13 +38,15 @@ import {
   capTableStatusToNative,
   contextToNative,
   decodeCapTablePayload,
+  decodeNonStockSecurityPayload,
   decodeOcfIdShardPayload,
   decodeRecordPayload,
-  decodeStockClassEpochPayload,
-  decodeStockSecurityPayload,
+  decodeStockClassSplitsPayload,
+  decodeStockLotPayload,
+  nonStockSecurityToNative,
   ocfIdShardToNative,
-  stockClassEpochToNative,
-  stockSecurityToNative,
+  stockClassSplitsToNative,
+  stockLotToNative,
 } from './codec';
 import type { RegisterTemplate } from './templates';
 
@@ -146,37 +148,56 @@ function decodeContract(
       const contract = { ...ref, ...capTableStatusToNative(payload.status) };
       return { ok: true, value: { context, contract: { kind: 'anchor', context, contract } } };
     }
-    case 'state': {
-      let state;
+    case 'lot': {
+      let lot;
       try {
-        state = stockSecurityToNative(decodeStockSecurityPayload(event.createArgument, source), source);
+        lot = stockLotToNative(decodeStockLotPayload(event.createArgument, source), source);
       } catch (error) {
         return invalid(error);
       }
-      const { context } = state;
+      const { context } = lot;
       const view = checkRegisterContractView(
         event.interfaceViews,
-        { capTableId: context.cap_table_id, kind: template.viewKind, key: state.security_id },
+        { capTableId: context.cap_table_id, kind: template.viewKind, key: lot.security_id },
         options
       );
       if (!view.ok) return view;
-      return { ok: true, value: { context, contract: { kind: 'state', context, contract: { ...ref, state } } } };
+      return { ok: true, value: { context, contract: { kind: 'lot', context, contract: { ...ref, lot } } } };
     }
-    case 'epoch': {
-      let epoch;
+    case 'nonStock': {
+      let security;
       try {
-        epoch = stockClassEpochToNative(decodeStockClassEpochPayload(event.createArgument, source), source);
+        security = nonStockSecurityToNative(decodeNonStockSecurityPayload(event.createArgument, source), source);
       } catch (error) {
         return invalid(error);
       }
-      const { context } = epoch;
+      const { context } = security;
       const view = checkRegisterContractView(
         event.interfaceViews,
-        { capTableId: context.cap_table_id, kind: template.viewKind, key: epoch.stock_class_id },
+        { capTableId: context.cap_table_id, kind: template.viewKind, key: security.security_id },
         options
       );
       if (!view.ok) return view;
-      return { ok: true, value: { context, contract: { kind: 'epoch', context, contract: { ...ref, epoch } } } };
+      return { ok: true, value: { context, contract: { kind: 'nonStock', context, contract: { ...ref, security } } } };
+    }
+    case 'classSplits': {
+      let classSplits;
+      try {
+        classSplits = stockClassSplitsToNative(decodeStockClassSplitsPayload(event.createArgument, source), source);
+      } catch (error) {
+        return invalid(error);
+      }
+      const { context } = classSplits;
+      const view = checkRegisterContractView(
+        event.interfaceViews,
+        { capTableId: context.cap_table_id, kind: template.viewKind, key: classSplits.stock_class_id },
+        options
+      );
+      if (!view.ok) return view;
+      return {
+        ok: true,
+        value: { context, contract: { kind: 'classSplits', context, contract: { ...ref, classSplits } } },
+      };
     }
     case 'shard': {
       let shard;

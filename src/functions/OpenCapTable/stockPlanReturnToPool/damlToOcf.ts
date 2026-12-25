@@ -1,14 +1,6 @@
-/**
- * DAML to OCF converters for StockPlanReturnToPool entities.
- */
-
 import type { OcfStockPlanReturnToPool } from '../../../types';
 import { damlDateToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 
-/**
- * DAML StockPlanReturnToPool data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlStockPlanReturnToPoolData {
   id: string;
   date: string;
@@ -19,12 +11,6 @@ export interface DamlStockPlanReturnToPoolData {
   comments: string[];
 }
 
-/**
- * Convert DAML StockPlanReturnToPool data to native OCF format.
- *
- * @param d - The DAML stock plan return to pool data object
- * @returns The native OCF StockPlanReturnToPool object
- */
 export function damlStockPlanReturnToPoolToNative(d: DamlStockPlanReturnToPoolData): OcfStockPlanReturnToPool {
   return {
     object_type: 'TX_STOCK_PLAN_RETURN_TO_POOL',

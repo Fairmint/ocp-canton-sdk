@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for VestingStart entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfVestingStart } from '../../../types';
 import type { PkgVestingStartOcfData } from '../../../types/daml';

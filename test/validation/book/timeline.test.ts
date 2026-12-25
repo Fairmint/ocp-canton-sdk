@@ -132,7 +132,7 @@ describe('splits', () => {
   it.each([
     ['after the split', '200', []],
     ['before the split', '100', ['split_units_ambiguous?']],
-    ['neither', '150', ['partial_without_balance?']],
+    ['neither', '150', ['stock_partial_without_balance']],
   ])('accept an event of the same day in units from %s', (_name, quantity, expected) => {
     expect(findings([stock('s'), ...forward(), stockCancellation('x', 's', quantity)])).toEqual(expected);
   });
@@ -157,7 +157,7 @@ describe('splits', () => {
         stockCancellation('c', 's', quantity),
       ]);
     expect(history('2')).toEqual(['split_units_ambiguous?']);
-    expect(history('3')).toContain('partial_without_balance?');
+    expect(history('3')).toContain('stock_partial_without_balance');
   });
 
   it('accept a lot issued on the day of a split in either units', () => {
@@ -177,7 +177,7 @@ describe('splits', () => {
       'split_units_ambiguous?',
     ]);
     expect(findings([stock('s'), ...forward(), stockCancellation('x', 's', '100', cancel)])).toEqual([
-      'partial_without_balance?',
+      'stock_partial_without_balance',
     ]);
   });
 
@@ -214,7 +214,7 @@ describe('splits', () => {
       expect(quiet(sold)).toEqual(['quantity_mismatch_uncertain?']);
     }
     const later = [stock('s'), ...splits, stockCancellation('c', 's', '200', { date: LATER })];
-    expect(findings(later)).toEqual(['partial_without_balance?']);
+    expect(findings(later)).toEqual(['stock_partial_without_balance']);
   });
 
   it('may leave a grant from the day of an earlier split unadjusted', () => {
@@ -253,10 +253,10 @@ describe('splits', () => {
     expect(cancel('50.5')).toEqual([]);
     expect(cancel('50')).toEqual(['split_rounding?']);
     expect(cancel('51')).toEqual(['split_rounding?']);
-    expect(cancel('49.5')).toEqual(['partial_without_balance?']);
+    expect(cancel('49.5')).toEqual(['stock_partial_without_balance']);
     expect(cancel('51.5')).toEqual(['overdraw']);
     expect(findings([stock('s', { quantity: '50.5' }), stockCancellation('x', 's', '50')])).toEqual([
-      'partial_without_balance?',
+      'stock_partial_without_balance',
     ]);
   });
 
@@ -480,7 +480,7 @@ describe('convertibles', () => {
         tx('TX_STOCK_CONVERSION', 'x', { security_id: 'p', quantity_converted: '1', resulting_security_ids: ['s'] }),
         stock('s', { date: D, quantity: '1' }),
       ])
-    ).toEqual(['partial_without_balance?']);
+    ).toEqual(['stock_partial_without_balance']);
   });
 });
 

@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StockClassConversionRatioAdjustment.
- */
-
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { PkgStockClassConversionRatioAdjustmentOcfData } from '../../../types/daml';
 import type { OcfStockClassConversionRatioAdjustment } from '../../../types/native';
@@ -185,11 +181,6 @@ function requireRatioConversionMechanism(value: unknown): {
   return result;
 }
 
-/**
- * Convert native OCF StockClassConversionRatioAdjustment data to DAML format.
- *
- * The canonical OCF input requires the complete ratio conversion mechanism.
- */
 export function stockClassConversionRatioAdjustmentDataToDaml(
   d: OcfStockClassConversionRatioAdjustment
 ): PkgStockClassConversionRatioAdjustmentOcfData {

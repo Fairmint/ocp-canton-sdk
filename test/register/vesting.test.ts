@@ -9,19 +9,19 @@ import {
   vestedBy,
 } from '../../src/register';
 import type { Vesting } from '../../src/types/native';
-import type { StockSecurityState } from '../../src/types/register';
-import { stockState } from './registerFixtures';
+import type { StockLotState } from '../../src/types/register';
+import { stockLot } from './registerFixtures';
 
 function tranche(amount: string, date: string): Vesting {
   return { amount, date };
 }
 
-function withTranches(security_id: string, quantity: string, tranches: Vesting[]): StockSecurityState {
-  return stockState({ security_id, quantity, vesting: { kind: 'tranches', tranches } });
+function withTranches(security_id: string, quantity: string, tranches: Vesting[]): StockLotState {
+  return stockLot({ security_id, quantity, vesting: { kind: 'tranches', tranches } });
 }
 
-function onTerms(security_id: string, quantity: string, vested: string | null): StockSecurityState {
-  return stockState({
+function onTerms(security_id: string, quantity: string, vested: string | null): StockLotState {
+  return stockLot({
     security_id,
     quantity,
     vesting: { kind: 'on_terms', vesting_terms_id: 'VT-4Y' },
@@ -33,7 +33,7 @@ describe('vesting queries', () => {
   const tranches = [tranche('50', '2024-02-01'), tranche('50', '2025-02-01')];
 
   test('vested shares at a date', () => {
-    expect(vestedAt(stockState({ quantity: '600' }), '2020-01-01')).toBe('600');
+    expect(vestedAt(stockLot({ quantity: '600' }), '2020-01-01')).toBe('600');
     const lot = withTranches('S-V', '100', tranches);
     expect(vestedAt(lot, '2024-01-31')).toBe('0');
     expect(vestedAt(lot, '2024-02-01')).toBe('50');
@@ -47,7 +47,7 @@ describe('vesting queries', () => {
   test('tranche cover', () => {
     expect(fullyCovered(withTranches('S-V', '100', tranches))).toBe(true);
     expect(fullyCovered(withTranches('S-V', '101', tranches))).toBe(false);
-    expect(fullyCovered(stockState())).toBe(true);
+    expect(fullyCovered(stockLot())).toBe(true);
     expect(fullyCovered(onTerms('S-V1', '100', null))).toBe(true);
   });
 

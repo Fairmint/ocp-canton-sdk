@@ -8,7 +8,7 @@ import {
 } from '../../src/functions/OpenCapTable/capTable/settle';
 import { planDraw } from '../../src/register/draw';
 import type { SettleLot } from '../../src/types/register';
-import { stockState } from '../register/registerFixtures';
+import { stockLot } from '../register/registerFixtures';
 import {
   ANCHOR,
   ANCHOR_TEMPLATE_ID,
@@ -29,7 +29,7 @@ const HOLD_ID = 'test-1:hold-S-A1';
 
 // The worked example: 750 of lot S-A1's 1,000 shares on hold at 2.00 USD, on a 1,000.00 USD basis.
 const PLANNED = planDraw({
-  state: stockState({
+  lot: stockLot({
     quantity: '1000',
     seq: 1,
     last_event_date: '2025-06-02',
@@ -38,19 +38,19 @@ const PLANNED = planDraw({
         hold_id: HOLD_ID,
         hold_type: 'REGISTER_SETTLEMENT',
         reference: 'T-1',
-        split_epoch: 0,
         date: '2025-06-02',
         quantity: '1000',
+        void: false,
       },
     ],
   }),
-  epochSplits: [],
+  splits: [],
   settlementId: 'T-1',
   holdId: HOLD_ID,
   quantity: '750',
   sharePrice: { amount: '2.00', currency: 'USD' },
   customId: 'BUY-S-A1',
-  originIssuance: { contractId: 'cid-ISS-S-A1', data: issuance({ id: 'ISS-A1' }) },
+  issuance: { contractId: 'cid-ISS-S-A1', data: issuance({ id: 'ISS-A1' }) },
   date: '2025-06-02',
   capTableId: CONTEXT.cap_table_id,
 });
@@ -92,10 +92,10 @@ function settleResultJson(context = CONTEXT): unknown {
           transfer_id: delivered.transfer_id,
           buyer_issuance_id: delivered.buyer_issuance_id,
           buyer_security_id: delivered.buyer_security_id,
-          buyer_state: 'state-buyer',
+          buyer_lot: 'lot-buyer',
           balance_issuance_id: delivered.balance_issuance_id,
           balance_security_id: delivered.balance_security_id,
-          balance_state: 'state-balance',
+          balance_lot: 'lot-balance',
           stock_legend_ids: ['LEGEND-1'],
           security_law_exemptions: [{ description: 'Rule 144', jurisdiction: 'US' }],
         },
@@ -106,12 +106,12 @@ function settleResultJson(context = CONTEXT): unknown {
           security_id: 'S-A3',
           hold_id: 'test-1:hold-S-A3',
           hold_cancellation_id: 'test-1:cancel-S-A3',
-          state: 'state-S-A3',
+          lot: 'lot-S-A3',
         },
       },
     ],
     quantity: '750.0000000000',
-    created: { ...EMPTY_BOOK_RESULT, states: [['S-A3', 'state-S-A3']] },
+    created: { ...EMPTY_BOOK_RESULT, lots: [['S-A3', 'lot-S-A3']] },
   };
 }
 
@@ -134,7 +134,7 @@ function deskTransaction(settleEvent = anchorExercise('CapTable_Settle', settleR
       },
     },
     settleEvent,
-    { CreatedEvent: { contractId: 'state-buyer', templateId: 'x:Fairmint.OpenCapTable.State:StockSecurity' } },
+    { CreatedEvent: { contractId: 'lot-buyer', templateId: 'x:Fairmint.OpenCapTable.StockLot:StockLot' } },
     {
       ExercisedEvent: {
         nodeId: 8,
@@ -172,7 +172,7 @@ describe('buildSettleCommand', () => {
             buyer_cost_basis: { amount: '1500', currency: 'USD' },
             balance_cost_basis: { amount: '250', currency: 'USD' },
             balance_vestings: [],
-            origin_issuance: 'cid-ISS-S-A1',
+            issuance_cid: 'cid-ISS-S-A1',
           },
         },
         { tag: 'SettleCancel', value: { security_id: 'S-A3', hold_id: 'test-1:hold-S-A3', reason_text: 'undrawn' } },
@@ -230,13 +230,13 @@ describe('readSettleResult', () => {
       stock_class_id: 'CLS-A',
       quantity: '750',
     });
-    expect([...terms.created.states]).toEqual([['S-A3', 'state-S-A3']]);
+    expect([...terms.created.lots]).toEqual([['S-A3', 'lot-S-A3']]);
     expect(terms.lots[1]).toEqual({
       kind: 'cancel',
       security_id: 'S-A3',
       hold_id: 'test-1:hold-S-A3',
       hold_cancellation_id: 'test-1:cancel-S-A3',
-      state: 'state-S-A3',
+      lot: 'lot-S-A3',
     });
   });
 });
@@ -252,8 +252,8 @@ describe('findSettleResults', () => {
     expect(settlement?.terms.stock_class_id).toBe(PLANNED.stock_class_id);
     expect(settlement?.terms.lots[0]).toEqual({
       ...PLANNED.delivered,
-      buyer_state: 'state-buyer',
-      balance_state: 'state-balance',
+      buyer_lot: 'lot-buyer',
+      balance_lot: 'lot-balance',
     });
   });
 

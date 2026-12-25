@@ -18,12 +18,12 @@ type Bound<Params> = Omit<Params, 'capTableContractId' | 'capTableTemplateId' | 
 /** Place one hold per lot under one reference, as the transfer agent. Returns the placed holds, in the lots' order. */
 export async function placeHolds(book: TestBook, params: Bound<PlaceHoldsParams>): Promise<PlaceHoldResult[]> {
   const { capTable } = book.ctx.ocp.OpenCapTable;
-  const { inputs } = resolvePlaceHoldsInputs(book.index, params.holdType, params.lots);
+  const { inputs } = resolvePlaceHoldsInputs(book.index, params.lots);
   const command = capTable.buildPlaceHolds({ ...anchorOf(book), inputs, ...params });
   return capTable.readPlaceHoldsResult(await submitToBook(book, command)).lots;
 }
 
-/** Cancel whole holds, current or voided, as the transfer agent. */
+/** Cancel whole holds, current or void, as the transfer agent. */
 export async function cancelHolds(book: TestBook, params: Bound<CancelHoldsParams>): Promise<CancelHoldsResult> {
   const { capTable } = book.ctx.ocp.OpenCapTable;
   const { inputs } = resolveCancelHoldsInputs(book.index, params.holds);

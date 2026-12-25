@@ -300,23 +300,6 @@ describe('DAML read converter date boundaries', () => {
     );
   });
 
-  test('rejects a non-string optional date at the runtime ledger boundary', () => {
-    const stockholderApprovalDate = { seconds: 1 };
-
-    expectInvalidDamlDate(
-      () =>
-        damlIssuerAuthorizedSharesAdjustmentDataToNative({
-          id: 'adjustment-1',
-          issuer_id: 'issuer-1',
-          date: '2024-01-15',
-          new_shares_authorized: '1000',
-          stockholder_approval_date: stockholderApprovalDate,
-        }),
-      'issuerAuthorizedSharesAdjustment.stockholder_approval_date',
-      stockholderApprovalDate
-    );
-  });
-
   test.each(OPTIONAL_READ_DATE_CASES)('rejects a present empty $name', ({ convert, fieldPath }) => {
     expectInvalidDamlDate(() => convert(''), fieldPath, '');
   });

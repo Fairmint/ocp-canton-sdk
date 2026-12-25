@@ -1,54 +1,3 @@
-/**
- * High-level client for interacting with Open Cap Table Protocol (OCP) contracts on Canton.
- *
- * The OcpClient provides a clean, organized API for OCP operations, grouped by domain:
- *
- * - **OpenCapTable**: Core cap table reads (issuer, stakeholders, stock classes, issuances, etc.), whole-book
- *   reads and writes of the OpenCapTable-v36 register (`OpenCapTable.register`), the three-step cap table setup
- *   (`OpenCapTable.setup`) and the anchor's choices (`OpenCapTable.capTable`)
- *
- * Payment-stream, coupon-minter, and related validator-backed helpers were removed in v0.4.0. Consumers that need those flows must implement them against the injected ledger and validator clients (or other integration of their choice).
- *
- * **Company valuation reports** (`OpenCapTableReports`) are not part of this package (removed from the public client in v0.5.0+).
- *
- * @example
- * ```typescript
- * import { OcpClient } from '@open-captable-protocol/canton';
- * import { Canton } from '@fairmint/canton-node-sdk';
- *
- * const canton = new Canton({ network: 'localnet' });
- * const ocp = new OcpClient({
- *   ledger: canton.ledger,
- *   validator: canton.validator,
- * });
- *
- * // Set context once to cache common parameters
- * ocp.context.setIssuerParty(partyId);
- *
- * // Read operations return ContractResult<T> with { data, contractId }
- * const { data: issuer } = await ocp.OpenCapTable.issuer.get({
- *   contractId: '00abc123',
- * });
- * console.log(issuer.object_type); // 'ISSUER'
- * console.log(issuer.legal_name);
- * ```
- *
- * @example For localnet or custom factory deployments
- * ```typescript
- * // The factory is identified by its factory_id and system operator, not by a contract ID: each authorization
- * // consumes it, and the live contract is found at call time.
- * const ocp = new OcpClient({
- *   ledger: canton.ledger,
- *   factory: { factoryId: 'acme', systemOperator: systemOperatorParty },
- * });
- * await ocp.OpenCapTable.setup.createFactory();
- * ```
- *
- * @see https://github.com/Fairmint/ocp-canton-sdk/wiki
- *
- * @module
- */
-
 import { Canton, TransactionBatch, type LedgerJsonApiClient, type ValidatorApiClient } from '@fairmint/canton-node-sdk';
 import {
   assertOpenCapTableV36Network,
@@ -190,14 +139,9 @@ import type {
 type WithClientObservability<T extends CommandObservabilityOptions> = Omit<T, keyof OcpObservabilityOptions> &
   OcpObservabilityOptions;
 
-// ===== Helper to adapt underlying function results to ContractResult<T> =====
-
 /**
- * Adapt an underlying `get*AsOcf` function result to the standardized `ContractResult<T>` format.
+ * Adapt an underlying read result to {@link ContractResult}, rejecting missing data.
  *
- * @typeParam T - The canonical entity type returned by the underlying reader
- * @param data - Canonically typed entity data from the underlying function
- * @param contractId - The contract ID returned by the underlying function
  * @internal
  */
 function toContractResult<T>(data: T, contractId: string): ContractResult<T> {
@@ -243,29 +187,18 @@ function selectObjectTypeReader<T extends OcfReadableObjectType>(
   return readers[runtimeObjectType as T];
 }
 
-// ===== Context Manager =====
-
 /**
  * Context for OCP operations that can be cached and reused.
  *
- * Store commonly used contract details to avoid passing them repeatedly.
- *
  * @example
  * ```typescript
- * const canton = new Canton({ network: 'localnet' });
- * const ocp = new OcpClient({
- *   ledger: canton.ledger,
- *   validator: canton.validator,
- * });
- *
- * // Set context once after initial setup
  * ocp.context.setIssuerParty(issuerPartyId);
- * ocp.context.setTransferAgentParty(transferAgentPartyId);
- * ocp.context.setCapTableId(capTableId);
+ * ocp.context.setCapTableContractId(capTableContractId);
  *
- * // Later, retrieve cached values when needed
- * const issuerParty = ocp.context.requireIssuerParty();
- * const capTableContractId = ocp.context.requireCapTableContractId();
+ * const batch = ocp.OpenCapTable.capTable.update({
+ *   capTableContractId: ocp.context.requireCapTableContractId(),
+ *   actAs: [ocp.context.requireIssuerParty()],
+ * });
  * ```
  */
 export interface OcpContext {
@@ -279,18 +212,13 @@ export interface OcpContext {
   capTableContractId: string | null;
 }
 
-/**
- * Manager for OCP operation context.
- *
- * Provides methods to set, get, and clear cached context values.
- */
+/** Sets, reads, and clears the cached {@link OcpContext} values. */
 export class OcpContextManager implements OcpContext {
   private _issuerParty: string | null = null;
   private _transferAgentParty: string | null = null;
   private _capTableId: string | null = null;
   private _capTableContractId: string | null = null;
 
-  /** Get the cached issuer party ID */
   get issuerParty(): string | null {
     return this._issuerParty;
   }
@@ -310,10 +238,7 @@ export class OcpContextManager implements OcpContext {
     return this._capTableContractId;
   }
 
-  /**
-   * Set the issuer party ID.
-   * @param partyId - The party ID to cache
-   */
+  /** Cache the issuer party ID. */
   setIssuerParty(partyId: string): void {
     this._issuerParty = partyId;
   }
@@ -342,10 +267,7 @@ export class OcpContextManager implements OcpContext {
     this._capTableContractId = contractId;
   }
 
-  /**
-   * Set all context values at once.
-   * @param context - Partial context object with values to set
-   */
+  /** Set several context values at once; omitted or `undefined` values are left unchanged. */
   setAll(context: Partial<OcpContext>): void {
     if (context.issuerParty !== undefined) {
       this._issuerParty = context.issuerParty;
@@ -362,8 +284,8 @@ export class OcpContextManager implements OcpContext {
   }
 
   /**
-   * Get the issuer party or throw if not set.
-   * @throws OcpValidationError if issuer party has not been set
+   * Get the cached issuer party ID.
+   * @throws OcpValidationError if it has not been set
    */
   requireIssuerParty(): string {
     if (!this._issuerParty) {
@@ -428,19 +350,11 @@ export class OcpContextManager implements OcpContext {
   }
 }
 
-// ===== OcpClient =====
-
 /**
- * High-level client for interacting with Open Cap Table Protocol (OCP) contracts on Canton.
+ * High-level client for Open Cap Table Protocol (OCP) contracts on Canton.
  *
- * **Namespaced APIs** (each mirrors a domain of the DAML model):
- * - {@link OcpClient.OpenCapTable} — issuer, stakeholders, stock classes, issuances and the other OCF record readers,
- *   whole-book reads (`register`) and the three-step cap table setup (`setup`)
- *
- * Prefer {@link OcpClient.context} to cache the issuer and transfer agent parties, the cap table ID and the anchor
- * contract ID across calls.
- *
- * Payment-stream, coupon-minter, and related flows are not included (removed in v0.4.0); implement them with the same injected `ledger` / `validator` clients or your own modules.
+ * Cap table reads and writes live under {@link OcpClient.OpenCapTable}. Use {@link OcpClient.context} to cache the
+ * issuer party and cap table contract ID across calls.
  *
  * @example Wire client and read the issuer
  * ```typescript
@@ -453,19 +367,22 @@ export class OcpContextManager implements OcpContext {
  *   validator: canton.validator,
  * });
  *
+ * // Reads return ContractResult<T>: { data, contractId }
  * const { data: issuer } = await ocp.OpenCapTable.issuer.get({
  *   contractId: '00abc123',
  * });
+ * console.log(issuer.object_type); // 'ISSUER'
+ *
+ * const batch = ocp.OpenCapTable.capTable.update({
+ *   capTableContractId: 'REPLACE_WITH_CAP_TABLE_CONTRACT_ID',
+ *   actAs: ['issuer::namespace'],
+ * });
+ * batch.create('stakeholder', stakeholderData);
+ * await batch.execute();
  * ```
  *
  * @example For localnet or custom factory deployments
  * ```typescript
- * import { OcpClient } from '@open-captable-protocol/canton';
- * import { Canton } from '@fairmint/canton-node-sdk';
- *
- * const canton = new Canton({ network: 'localnet' });
- * // The factory is identified by its factory_id and system operator, not by a contract ID: each authorization
- * // consumes it, and the live contract is found at call time.
  * const ocp = new OcpClient({
  *   ledger: canton.ledger,
  *   factory: { factoryId: 'acme', systemOperator: systemOperatorParty },
@@ -489,6 +406,8 @@ export class OcpContextManager implements OcpContext {
  *   issuerData,
  * });
  * ```
+ *
+ * @see https://github.com/Fairmint/ocp-canton-sdk/wiki
  */
 export class OcpClient {
   /** The injected Ledger JSON API client for direct ledger access */
@@ -512,20 +431,15 @@ export class OcpClient {
 
   private productionSafetyChecksEnabled: boolean;
 
-  /**
-   * Context manager for caching commonly used values.
-   *
-   * Use this to store the issuer and transfer agent parties, the cap table ID and the anchor contract ID after
-   * fetching them once, so they can be reused across operations.
-   */
+  /** Caches the issuer party and cap table contract ID for reuse across operations. */
   public readonly context: OcpContextManager = new OcpContextManager();
 
   /** Core cap table operations */
   public readonly OpenCapTable: OpenCapTableMethods;
 
   /**
-   * @param dependencies - **`ledger`** — required for OpenCapTable reads.
-   * **`validator`** — optional when using cap-table-only APIs from this package.
+   * @param dependencies - `ledger` is required; `validator` is optional because cap table operations do not use it.
+   * @throws OcpValidationError if `environment` does not match the ledger's network, or `factory` is incomplete
    */
   constructor(dependencies: OcpClientDependencies) {
     validateInjectedEnvironment(dependencies.environment, dependencies.ledger);
@@ -574,10 +488,8 @@ export class OcpClient {
   }
 
   /**
-   * Create an OCP client from an environment config.
-   *
-   * This is an opt-in convenience around `@fairmint/canton-node-sdk`'s `Canton` client. The constructor still accepts
-   * injected `ledger` / `validator` clients for callers that manage runtime clients themselves.
+   * Create a client from an environment config, building the `Canton` clients for you.
+   * Use the constructor instead to inject your own `ledger` / `validator` clients.
    */
   public static create(options: OcpClientEnvironmentOptions): OcpClient {
     return OcpClient.fromEnvironment(options);
@@ -644,11 +556,10 @@ export class OcpClient {
   /**
    * Create a Canton {@link TransactionBatch} to submit multiple ledger commands in one transaction.
    *
-   * Use with `addBuiltCommand` / `addCommand` from `@fairmint/canton-node-sdk` when composing custom flows.
+   * For atomic cap table changes, prefer {@link OpenCapTableMethods.capTable.update} and {@link CapTableBatch}.
    *
-   * @param params.actAs - Parties that authorize the submission (signatories).
+   * @param params.actAs - Parties that authorize the submission.
    * @param params.readAs - Optional parties granted read access for contract resolution.
-   * @returns Fluent batch builder; call `addBuiltCommand` or `addCommand`, then `submitAndWaitForTransaction`.
    *
    * @example
    * ```typescript
@@ -677,45 +588,37 @@ export class OcpClient {
       financing: genericEntity('financing'),
       document: genericEntity('document'),
 
-      // ===== Issuances =====
       stockIssuance: genericEntity('stockIssuance'),
       equityCompensationIssuance: genericEntity('equityCompensationIssuance'),
       warrantIssuance: genericEntity('warrantIssuance'),
       convertibleIssuance: genericEntity('convertibleIssuance'),
 
-      // ===== Transfers =====
       stockTransfer: genericEntity('stockTransfer'),
       warrantTransfer: genericEntity('warrantTransfer'),
       convertibleTransfer: genericEntity('convertibleTransfer'),
       equityCompensationTransfer: genericEntity('equityCompensationTransfer'),
 
-      // ===== Cancellations =====
       stockCancellation: genericEntity('stockCancellation'),
       warrantCancellation: genericEntity('warrantCancellation'),
       convertibleCancellation: genericEntity('convertibleCancellation'),
       equityCompensationCancellation: genericEntity('equityCompensationCancellation'),
 
-      // ===== Retractions =====
       stockRetraction: genericEntity('stockRetraction'),
       warrantRetraction: genericEntity('warrantRetraction'),
       convertibleRetraction: genericEntity('convertibleRetraction'),
       equityCompensationRetraction: genericEntity('equityCompensationRetraction'),
 
-      // ===== Exercises =====
       equityCompensationExercise: genericEntity('equityCompensationExercise'),
       warrantExercise: genericEntity('warrantExercise'),
 
-      // ===== Conversions =====
       stockConversion: genericEntity('stockConversion'),
       convertibleConversion: genericEntity('convertibleConversion'),
 
-      // ===== Acceptances =====
       stockAcceptance: genericEntity('stockAcceptance'),
       warrantAcceptance: genericEntity('warrantAcceptance'),
       convertibleAcceptance: genericEntity('convertibleAcceptance'),
       equityCompensationAcceptance: genericEntity('equityCompensationAcceptance'),
 
-      // ===== Adjustments =====
       issuerAuthorizedSharesAdjustment: genericEntity('issuerAuthorizedSharesAdjustment'),
       stockClassAuthorizedSharesAdjustment: genericEntity('stockClassAuthorizedSharesAdjustment'),
       stockClassConversionRatioAdjustment: genericEntity('stockClassConversionRatioAdjustment'),
@@ -723,14 +626,12 @@ export class OcpClient {
       stockPlanPoolAdjustment: genericEntity('stockPlanPoolAdjustment'),
       stockPlanReturnToPool: genericEntity('stockPlanReturnToPool'),
 
-      // ===== Other Transactions =====
       stockRepurchase: genericEntity('stockRepurchase'),
       stockConsolidation: genericEntity('stockConsolidation'),
       stockReissuance: genericEntity('stockReissuance'),
       equityCompensationRelease: genericEntity('equityCompensationRelease'),
       equityCompensationRepricing: genericEntity('equityCompensationRepricing'),
 
-      // ===== Vesting =====
       vestingStart: genericEntity('vestingStart'),
       vestingEvent: genericEntity('vestingEvent'),
       vestingAcceleration: genericEntity('vestingAcceleration'),
@@ -891,10 +792,8 @@ export class OcpClient {
 // ===== Type Definitions =====
 
 /**
- * Clients consumed by {@link OcpClient}.
- *
- * Usually obtained from `new Canton({ network })` (or equivalent): pass `{ ledger: canton.ledger, validator: canton.validator }`.
- * **`validator`** is optional for cap-table-only usage of this SDK.
+ * Clients consumed by {@link OcpClient}, usually `{ ledger: canton.ledger, validator: canton.validator }` from
+ * `new Canton({ network })`. `validator` is optional: cap table operations do not use it.
  */
 export interface OcpClientDependencies extends OcpObservabilityOptions {
   readonly ledger: LedgerJsonApiClient;
@@ -1040,7 +939,7 @@ interface CapTableMethods {
   /** Build `CapTable_PlaceHolds`: one hold per lot under one reference */
   buildPlaceHolds: typeof buildPlaceHoldsCommand;
   readPlaceHoldsResult: typeof readPlaceHoldsResult;
-  /** Build `CapTable_CancelHolds`: whole holds, current or voided */
+  /** Build `CapTable_CancelHolds`: whole holds, current or void */
   buildCancelHolds: typeof buildCancelHoldsCommand;
   readCancelHoldsResult: typeof readCancelHoldsResult;
   /** Build `CapTable_Settle`, for tests and tooling; production settles through the trade desk */
@@ -1097,45 +996,37 @@ interface OpenCapTableMethods {
   financing: EntityReader<OcfFinancingOutput>;
   document: EntityReader<OcfDocumentOutput>;
 
-  // Issuances
   stockIssuance: EntityReader<OcfStockIssuanceOutput>;
   equityCompensationIssuance: EntityReader<OcfEquityCompensationIssuanceOutput>;
   warrantIssuance: EntityReader<OcfWarrantIssuanceOutput>;
   convertibleIssuance: EntityReader<OcfConvertibleIssuanceOutput>;
 
-  // Transfers
   stockTransfer: EntityReader<OcfStockTransferOutput>;
   warrantTransfer: EntityReader<OcfWarrantTransferOutput>;
   convertibleTransfer: EntityReader<OcfConvertibleTransferOutput>;
   equityCompensationTransfer: EntityReader<OcfEquityCompensationTransferOutput>;
 
-  // Cancellations
   stockCancellation: EntityReader<OcfStockCancellationOutput>;
   warrantCancellation: EntityReader<OcfWarrantCancellationOutput>;
   convertibleCancellation: EntityReader<OcfConvertibleCancellationOutput>;
   equityCompensationCancellation: EntityReader<OcfEquityCompensationCancellationOutput>;
 
-  // Retractions
   stockRetraction: EntityReader<OcfStockRetractionOutput>;
   warrantRetraction: EntityReader<OcfWarrantRetractionOutput>;
   convertibleRetraction: EntityReader<OcfConvertibleRetractionOutput>;
   equityCompensationRetraction: EntityReader<OcfEquityCompensationRetractionOutput>;
 
-  // Exercises
   equityCompensationExercise: EntityReader<OcfEquityCompensationExerciseOutput>;
   warrantExercise: EntityReader<OcfWarrantExerciseOutput>;
 
-  // Conversions
   stockConversion: EntityReader<OcfStockConversionOutput>;
   convertibleConversion: EntityReader<OcfConvertibleConversionOutput>;
 
-  // Acceptances
   stockAcceptance: EntityReader<OcfStockAcceptanceOutput>;
   warrantAcceptance: EntityReader<OcfWarrantAcceptanceOutput>;
   convertibleAcceptance: EntityReader<OcfConvertibleAcceptanceOutput>;
   equityCompensationAcceptance: EntityReader<OcfEquityCompensationAcceptanceOutput>;
 
-  // Adjustments
   issuerAuthorizedSharesAdjustment: EntityReader<OcfIssuerAuthorizedSharesAdjustmentOutput>;
   stockClassAuthorizedSharesAdjustment: EntityReader<OcfStockClassAuthorizedSharesAdjustmentOutput>;
   stockClassConversionRatioAdjustment: EntityReader<OcfStockClassConversionRatioAdjustmentOutput>;
@@ -1143,14 +1034,12 @@ interface OpenCapTableMethods {
   stockPlanPoolAdjustment: EntityReader<OcfStockPlanPoolAdjustmentOutput>;
   stockPlanReturnToPool: EntityReader<OcfStockPlanReturnToPoolOutput>;
 
-  // Other transactions
   stockRepurchase: EntityReader<OcfStockRepurchaseOutput>;
   stockConsolidation: EntityReader<OcfStockConsolidationOutput>;
   stockReissuance: EntityReader<OcfStockReissuanceOutput>;
   equityCompensationRelease: EntityReader<OcfEquityCompensationReleaseOutput>;
   equityCompensationRepricing: EntityReader<OcfEquityCompensationRepricingOutput>;
 
-  // Vesting
   vestingStart: EntityReader<OcfVestingStartOutput>;
   vestingEvent: EntityReader<OcfVestingEventOutput>;
   vestingAcceleration: EntityReader<OcfVestingAccelerationOutput>;

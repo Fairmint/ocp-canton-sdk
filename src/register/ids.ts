@@ -1,8 +1,7 @@
 /**
- * Derived OCF IDs, the hashes that claimed IDs and the register's marks are kept under, and the `OcfIdShard` partition
- * they are kept in (a port of `Fairmint.OpenCapTable.Ids` and the key encodings of `Fairmint.OpenCapTable.Book`).
+ * Derived OCF IDs, the hashes that claimed IDs are kept under, and the `OcfIdShard` partition they are kept in (a port of `Fairmint.OpenCapTable.Ids` and the key encodings of `Fairmint.OpenCapTable.Book`).
  *
- * The shared test vectors (`test-vectors/v35.json` in open-captable-protocol-daml) pin both encodings.
+ * The shared test vectors (`test-vectors/v36.json` in open-captable-protocol-daml) pin both encodings.
  *
  * Source: https://github.com/Fairmint/open-captable-protocol-daml/blob/main/OpenCapTable-v36/daml/Fairmint/OpenCapTable/Ids.daml
  */
@@ -15,7 +14,7 @@ import type { DeriveIdInput, DerivedRole, IdNamespace, OcfObjectKey } from '../t
 
 /** The fixed vocabulary of derived-ID roles, by tag, in the ledger's constructor order. */
 export const DERIVED_ROLES: readonly DerivedRole[] = [
-  'event',
+  'transfer',
   'hold',
   'hold_cancellation',
   'resulting_issuance',
@@ -84,17 +83,16 @@ function requireCount(value: number, fieldPath: string): void {
 }
 
 /**
- * The ID an event on a stock state derives: the cap table ID, a colon and the lowercase hex SHA-256 of the encoding
- * of (namespace tag, cap table ID, security ID, seq, role, index), where `seq` is the state's `seq` before the event.
- * Each (security ID, seq) is consumed once, so derived IDs are unique with no state, a retry derives the same IDs,
- * and the TA can compute them before it submits.
+ * The ID an event on a stock lot derives: the cap table ID, a colon and the lowercase hex SHA-256 of the encoding of
+ * (namespace tag, cap table ID, security ID, seq, role), where `seq` is the lot's `seq` before the event. A lot is at
+ * each `seq` once, so derived IDs are unique without a claim, a retry derives the same IDs, and the TA can compute them
+ * before it submits.
  *
- * @throws OcpValidationError when `seq` or `index` is not a non-negative safe integer or the role is unknown
+ * @throws OcpValidationError when `seq` is not a non-negative safe integer or the role is unknown
  */
 export function deriveId(input: DeriveIdInput): string {
-  const { capTableId, securityId, seq, role, index } = input;
+  const { capTableId, securityId, seq, role } = input;
   requireCount(seq, 'deriveId.seq');
-  requireCount(index, 'deriveId.index');
   if (!DERIVED_ROLES.includes(role)) {
     throw new OcpValidationError('deriveId.role', 'Unknown derived-ID role', {
       expectedType: DERIVED_ROLES.join(' | '),
@@ -102,7 +100,7 @@ export function deriveId(input: DeriveIdInput): string {
       code: OcpErrorCodes.UNKNOWN_ENUM_VALUE,
     });
   }
-  const encoding = encodeFields([roleNamespace(role), capTableId, securityId, String(seq), role, String(index)]);
+  const encoding = encodeFields([roleNamespace(role), capTableId, securityId, String(seq), role]);
   return `${capTableId}:${sha256Hex(encoding)}`;
 }
 
@@ -123,7 +121,7 @@ export function objectClaimId(key: OcfObjectKey): string {
 }
 
 /**
- * The hash a claimed ID or a mark is recorded under in its `OcfIdShard`: the lowercase hex SHA-256 of the encoding of
+ * The hash a claimed ID is recorded under in its `OcfIdShard`: the lowercase hex SHA-256 of the encoding of
  * (namespace tag, ID), so equal text in two namespaces never collides.
  */
 export function claimHash(namespace: IdNamespace, id: string): string {

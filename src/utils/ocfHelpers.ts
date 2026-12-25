@@ -1,14 +1,3 @@
-/**
- * OCF (Open Cap Table Format) helper utilities.
- *
- * General-purpose utilities for working with OCF objects and DAML contracts:
- *
- * - OCF ID extraction from contract data
- * - Human-readable type labels
- *
- * @module ocfHelpers
- */
-
 import {
   getAllOcfTypes,
   getOcfMetadata,
@@ -17,30 +6,12 @@ import {
   type OcfMetadataObjectType,
 } from './ocfMetadata';
 
-/**
- * Get the data field name used in DAML contracts for a given OCF type.
- *
- * This is the field name where OCF data is stored in the contract's create arguments. Useful for extracting OCF data
- * from transactions.
- *
- * @param type - The OCF object type
- * @returns The data field name (always 'ocf_data' for v36 templates)
- */
+/** Create-argument field that holds the OCF data for a type, e.g. `stakeholder_data`. */
 export function getOcfDataFieldName(type: OcfMetadataObjectType): string {
   const metadata = getOcfMetadata(type);
-  // The first element of ocfIdPath is the data field name
   return metadata.ocfIdPath[0];
 }
 
-/**
- * Extract the OCF ID from contract create arguments.
- *
- * Uses the type's metadata to navigate to the ID field.
- *
- * @param type - The OCF object type
- * @param createArgs - The contract's create arguments from a transaction
- * @returns The OCF ID string, or undefined if not found
- */
 export function extractOcfIdFromCreateArgs(type: OcfMetadataObjectType, createArgs: unknown): string | undefined {
   if (!createArgs || typeof createArgs !== 'object') {
     return undefined;
@@ -59,17 +30,8 @@ export function extractOcfIdFromCreateArgs(type: OcfMetadataObjectType, createAr
   return typeof current === 'string' ? current : undefined;
 }
 
-/**
- * Get human-readable display label for an OCF type.
- *
- * Useful for logging, notifications, and UI display.
- *
- * @param type - The OCF object type
- * @param count - Number of items (for pluralization)
- * @returns Human-readable label (e.g., '1 Stakeholder', '5 Stakeholders')
- */
+/** Pluralized display label including the count, e.g. `5 Stakeholders`. */
 export function getOcfTypeLabel(type: OcfMetadataObjectType, count: number): string {
-  // Convert type to title case and handle special cases
   const labelMap: Partial<Record<OcfMetadataObjectType, { singular: string; plural: string }>> = {
     STOCK_CLASS: { singular: 'Stock Class', plural: 'Stock Classes' },
     STAKEHOLDER: { singular: 'Stakeholder', plural: 'Stakeholders' },
@@ -112,7 +74,6 @@ export function getOcfTypeLabel(type: OcfMetadataObjectType, count: number): str
     return `${count} ${label}`;
   }
 
-  // Fallback: convert type to title case
   const fallback = type
     .replace(/^TX_/, '')
     .split('_')
@@ -122,5 +83,4 @@ export function getOcfTypeLabel(type: OcfMetadataObjectType, count: number): str
   return `${count} ${fallback}${count === 1 ? '' : 's'}`;
 }
 
-// Re-export types and functions from ocfMetadata for convenience
 export { getAllOcfTypes, getOcfMetadata, isValidOcfType, OCF_METADATA, type OcfMetadataObjectType };

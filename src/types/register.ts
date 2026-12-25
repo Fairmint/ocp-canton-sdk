@@ -1,12 +1,12 @@
 /**
  * Native mirrors of the OpenCapTable-v36 register's ledger state.
  *
- * Each type keeps the Daml field names of its template or record in `Fairmint.OpenCapTable.State` (snake_case, as
- * the native OCF types do), so a reader can compare it with the ledger field by field. Decimals are canonical decimal
+ * Each type keeps the Daml field names of its template or record in `Fairmint.OpenCapTable` (snake_case, as the native
+ * OCF types do), so a reader can compare it with the ledger field by field. Decimals are canonical decimal
  * strings, dates are `YYYY-MM-DD`, Daml `Int`s are safe integers and a Daml `Optional` is `null` when absent. The
  * generated Daml types stay behind the package boundary; `src/register` holds the rules that operate on these.
  *
- * Source: https://github.com/Fairmint/open-captable-protocol-daml/blob/main/OpenCapTable-v36/daml/Fairmint/OpenCapTable/State.daml
+ * Source: https://github.com/Fairmint/open-captable-protocol-daml/blob/main/OpenCapTable-v36/daml/Fairmint/OpenCapTable
  */
 
 import type {
@@ -22,13 +22,7 @@ import type {
   Monetary,
   OcfObjectType,
   OcfStakeholder,
-  OcfStockCancellation,
-  OcfStockConsolidation,
-  OcfStockConversion,
   OcfStockIssuance,
-  OcfStockReissuance,
-  OcfStockRepurchase,
-  OcfStockTransfer,
   SecurityExemption,
   Vesting,
 } from './native';
@@ -43,32 +37,10 @@ export interface RegisterContext {
 }
 
 /**
- * The namespaces of the hashes an `OcfIdShard` holds (`Fairmint.OpenCapTable.Ids.IdNamespace`, by its tag). Writers
- * claim only OCF object IDs, unique within their object type, and security IDs, unique across instruments. The rest are
- * the register's own marks:
- *
- * - `hold_history`, `settlement_history`, `class_settlement_history`: a security that ever carried a hold, one that
- *   ever carried a settlement hold, a class whose lots did
- * - `hold_history_end`: the end of a state with hold history by a record a correction may delete
- * - `split_scaled`, `split_stated`, `split_offset`: how a record's units were settled for a split, and at which offset
- * - `unwritten_balance`, `unwritten_output`: a balance or a resulting security a stock event names without writing it
- * - `written_output`, `retired_output`: a security a stock event wrote under a writer-chosen issuance ID, and one of
- *   those whose issuance a correction deleted while the event stayed
+ * The namespaces of the hashes an `OcfIdShard` holds (`Fairmint.OpenCapTable.Ids.IdNamespace`, by its tag): OCF object
+ * IDs, unique within their object type, and security IDs, unique across instruments.
  */
-export type IdNamespace =
-  | 'object'
-  | 'security'
-  | 'hold_history'
-  | 'hold_history_end'
-  | 'settlement_history'
-  | 'class_settlement_history'
-  | 'split_scaled'
-  | 'split_stated'
-  | 'split_offset'
-  | 'unwritten_balance'
-  | 'written_output'
-  | 'retired_output'
-  | 'unwritten_output';
+export type IdNamespace = 'object' | 'security';
 
 /** What identifies an OCF object on the ledger (`ObjectKey`): IDs are unique within an object type, not across types. */
 export interface OcfObjectKey {
@@ -78,10 +50,10 @@ export interface OcfObjectKey {
 
 /**
  * The fixed vocabulary of derived-ID roles (`Fairmint.OpenCapTable.Ids.DerivedRole`, by its tag). An event on a stock
- * security's state derives each ID it writes from the state's security ID and `seq`, the role and an index.
+ * lot derives each ID it writes from the lot's security ID and `seq` and the role.
  */
 export type DerivedRole =
-  | 'event'
+  | 'transfer'
   | 'hold'
   | 'hold_cancellation'
   | 'resulting_issuance'
@@ -107,13 +79,13 @@ export interface OpenHold {
   reference: string;
   /** The `TX_STOCK_HOLD`'s date */
   date: string;
-  /** The class's splits dated on or before the hold's date that its quantity reflects */
-  split_epoch: number;
   /** Positive for `REGISTER_SETTLEMENT`, `null` for `STOP_TRANSFER` */
   quantity: string | null;
+  /** Whether a split or a correction changed the lot since: a void hold can only be canceled */
+  void: boolean;
 }
 
-/** Set only on the buyer's state that `CapTable_Settle` creates; every successor clears it (`Delivery`). */
+/** Set only on the buyer's lot that `CapTable_Settle` creates; the lot's next event clears it (`Delivery`). */
 export interface Delivery {
   /** The settlement ID */
   reference: string;
@@ -124,88 +96,111 @@ export interface Delivery {
 }
 
 /**
- * How a security vests (`StockVesting`): fully vested, explicit OCF tranches sorted by date, or vesting terms whose
+ * How a lot vests (`LotVesting`): fully vested, explicit OCF tranches sorted by date, or vesting terms whose
  * vested quantity is the TA's snapshot.
  */
-export type StockVesting =
+export type LotVesting =
   { kind: 'none' } | { kind: 'tranches'; tranches: Vesting[] } | { kind: 'on_terms'; vesting_terms_id: string };
 
 /**
- * The TA's record of how much of a security on vesting terms has vested (`VestedSnapshot`): monotone, at most the
- * quantity, in the security's current units.
+ * The TA's record of how much of a lot on vesting terms has vested (`VestedSnapshot`): monotone, at most the quantity,
+ * in the lot's current units.
  */
 export interface VestedSnapshot {
   as_of: string;
   vested: string;
 }
 
+/** What ended a lot (`LotEnd`). */
+export interface LotEnd {
+  /** The stock event that consumed it */
+  ended_by: OcfObjectKey;
+  /** The security IDs of the issuances the event wrote, its resulting ones in order and then its balance */
+  wrote: string[];
+  /** Whether an acceleration was recorded on the lot after it ended, so reopening it takes a `correctLot` */
+  accelerated_since: boolean;
+}
+
 /**
- * The one consumable state of an outstanding stock security (the `StockSecurity` template). Every event on the
- * security consumes it and creates at most one successor; it names a stakeholder, never a holder party.
+ * What the book holds of one stock issuance (the `StockLot` template), for as long as the issuance is on the book.
+ * Every event on the security consumes the contract and creates its successor. An ended lot keeps its figures as they
+ * were before the event that ended it.
  */
-export interface StockSecurityState {
+export interface StockLotState {
   context: RegisterContext;
   security_id: string;
-  issue_date: string;
-  /** The date its quantity, tranches and snapshot are stated at; acceptances and vesting starts and events do not move it */
-  last_event_date: string;
-  /** The `TX_STOCK_ISSUANCE` that created this security */
-  origin_transaction_id: string;
-  /** Never negative, in the units of the splits the state has applied */
-  quantity: string;
-  /** Security-level events so far */
-  seq: number;
-  /** The class's splits dated on or before `last_event_date` */
-  split_epoch: number;
+  /** Its `TX_STOCK_ISSUANCE` */
+  issuance_id: string;
+  /** The stock event that wrote its issuance; `null` for a primary issuance */
+  written_by: OcfObjectKey | null;
   stakeholder_id: string;
   stock_class_id: string;
-  vesting: StockVesting;
-  /** With distinct references, voided ones included; at most one `REGISTER_SETTLEMENT` */
-  holds: OpenHold[];
-  delivery: Delivery | null;
+  /** In the units of the splits it has applied */
+  quantity: string;
+  vesting: LotVesting;
   snapshot: VestedSnapshot | null;
-  /** On vesting terms: shares accelerated since the snapshot, which bound later accelerations until the next one */
-  accelerated_since_snapshot: string | null;
-  /** Whether an event derived an ID from this security, which a reissue under the same security ID would derive again */
-  derived_ids: boolean;
+  /** The date its quantity, tranches and snapshot are stated at */
+  last_event_date: string;
+  /** The class's splits it has applied: those dated on or before `last_event_date` */
+  splits_applied: RecordedSplit[];
+  /** With distinct references, void ones included; at most one `REGISTER_SETTLEMENT` */
+  holds: OpenHold[];
   /** The date of the latest hold placement or cancellation on it; `null` before the first */
   hold_events_through: string | null;
   /** Whether a settlement hold was ever placed on it */
   settlement_history: boolean;
+  delivery: Delivery | null;
+  /** Changes so far, except of `references` alone. Holds and draws derive their IDs from it */
+  seq: number;
+  /** The records on the book that name its security, other than its issuance and the event that ended it */
+  references: number;
+  /** Those of them that result in the security, as the event in `written_by` does, which wrote it */
+  also_from: OcfObjectKey[];
+  /** `null` while the lot is outstanding */
+  ended: LotEnd | null;
 }
 
-/** A split recorded on a class's epoch (`RecordedSplit`). */
+/** What ended a security that is no stock (`SecurityEnd`). */
+export interface SecurityEnd {
+  ended_by: OcfObjectKey;
+  /** The event's date */
+  date: string;
+}
+
+/**
+ * What the book holds of one convertible, warrant or equity compensation issuance besides its record (the
+ * `NonStockSecurity` template), for as long as the issuance is on the book. It states no quantity: a transfer, a
+ * retraction, a conversion or a cancellation that names a balance ends it, and no other event does.
+ */
+export interface NonStockSecurityState {
+  context: RegisterContext;
+  security_id: string;
+  issuance: OcfObjectKey;
+  stakeholder_id: string;
+  /** The event that names the security as a result or its balance; `null` for a primary issuance */
+  written_by: OcfObjectKey | null;
+  ended: SecurityEnd | null;
+  /** The records on the book that name the security, other than its issuance */
+  references: number;
+}
+
+/** A split recorded on a stock class (`RecordedSplit`). */
 export interface RecordedSplit {
   /** The `TX_STOCK_CLASS_SPLIT` */
   split_id: string;
   date: string;
   ratio: SplitRatio;
-  /** Its place in the order the class's splits were recorded, which the date order alone cannot tell */
-  recorded: number;
 }
 
 /**
- * The window of a split being recorded (`SplitWindow`): from the split's record until its class unfreezes. Records of
- * the class dated on or after the split that exist while it is open were written before the split.
+ * A stock class's recorded splits (the `StockClassSplits` template), kept apart from its `StockClass` so that a class
+ * edit does not fail trades in flight.
  */
-export interface SplitWindow {
-  split_id: string;
-  /** True once a record's units were settled for the split; the split can then no longer be withdrawn */
-  converted: boolean;
-}
-
-/**
- * A class's split list and freeze flag (the `StockClassEpoch` template), kept apart from its `StockClass` so that a
- * class edit does not fail trades in flight.
- */
-export interface StockClassEpochState {
+export interface StockClassSplitsState {
   context: RegisterContext;
   stock_class_id: string;
-  frozen: boolean;
   /** In date order; splits on one date in the order they were recorded */
   splits: RecordedSplit[];
-  /** The split whose window is open; only a frozen class has one */
-  split_window: SplitWindow | null;
 }
 
 /** One cell of the partition of the claim-hash space by bit prefix (the `OcfIdShard` template). */
@@ -223,15 +218,13 @@ export interface OcfIdShardState {
  */
 export type CapTableStatus = 'ACTIVE' | 'BATCHING' | 'TEARING_DOWN' | 'CLOSED';
 
-/** What `deriveId` hashes: the event's security, the state's `seq` before the event, the role and an index. */
+/** What `deriveId` hashes: the event's security, its lot's `seq` before the event and the role. */
 export interface DeriveIdInput {
   capTableId: string;
   securityId: string;
-  /** The state's `seq` before the event; a non-negative safe integer */
+  /** The lot's `seq` before the event; a non-negative safe integer */
   seq: number;
   role: DerivedRole;
-  /** The output's position for the resulting roles, otherwise 0; a non-negative safe integer */
-  index: number;
 }
 
 /** The outcome of a register rule the ledger evaluates to `Either Text a`: its value, or the ledger's refusal. */
@@ -272,14 +265,19 @@ export interface RegisterRecordOf<EntityType extends OcfEntityType> extends Regi
   data: OcfDataTypeFor<EntityType> | null;
 }
 
-/** An active `StockSecurity`: the one consumable state of an outstanding stock security. */
-export interface RegisterState extends RegisterContractRef {
-  state: StockSecurityState;
+/** An active `StockLot`: a stock issuance's lot, outstanding or ended. */
+export interface RegisterLot extends RegisterContractRef {
+  lot: StockLotState;
 }
 
-/** An active `StockClassEpoch`: a class's split list and freeze flag. */
-export interface RegisterEpoch extends RegisterContractRef {
-  epoch: StockClassEpochState;
+/** An active `NonStockSecurity`: a convertible, warrant or equity compensation security, outstanding or ended. */
+export interface RegisterNonStock extends RegisterContractRef {
+  security: NonStockSecurityState;
+}
+
+/** An active `StockClassSplits`: a class's recorded splits. */
+export interface RegisterClassSplits extends RegisterContractRef {
+  classSplits: StockClassSplitsState;
 }
 
 /** An active `OcfIdShard`: one cell of the partition of claimed IDs. */
@@ -287,17 +285,13 @@ export interface RegisterShard extends RegisterContractRef {
   shard: OcfIdShardState;
 }
 
-/** A hold open on a security, with whether a split dated on or before the read date voids it. */
-export interface RegisterOpenHold extends OpenHold {
-  voided: boolean;
-}
-
 /** A contract the reader admitted, with the `Context` of the book it belongs to. */
 export type AdmittedRegisterContract =
   | { readonly kind: 'anchor'; readonly context: RegisterContext; readonly contract: RegisterAnchor }
   | { readonly kind: 'record'; readonly context: RegisterContext; readonly contract: RegisterRecord }
-  | { readonly kind: 'state'; readonly context: RegisterContext; readonly contract: RegisterState }
-  | { readonly kind: 'epoch'; readonly context: RegisterContext; readonly contract: RegisterEpoch }
+  | { readonly kind: 'lot'; readonly context: RegisterContext; readonly contract: RegisterLot }
+  | { readonly kind: 'nonStock'; readonly context: RegisterContext; readonly contract: RegisterNonStock }
+  | { readonly kind: 'classSplits'; readonly context: RegisterContext; readonly contract: RegisterClassSplits }
   | { readonly kind: 'shard'; readonly context: RegisterContext; readonly contract: RegisterShard };
 
 /**
@@ -306,7 +300,7 @@ export type AdmittedRegisterContract =
  *
  * - `invalid_event`: the created event is not a well-formed Ledger API created event.
  * - `wrong_package`: its package name is not `OpenCapTable-v36`.
- * - `unknown_template`: its module and entity are none of the register's 55 templates.
+ * - `unknown_template`: its module and entity are none of the register's templates.
  * - `invalid_payload`: its payload does not decode through its generated codec, or not to native types.
  * - `missing_view`, `invalid_view`: the matching `OcfObject` or `RegisterContract` view is absent, failed, or does not
  *   decode.
@@ -372,22 +366,29 @@ export type RegisterIndexFlag =
     }
   /** Two issuances, of any instruments, share a security ID */
   | { readonly kind: 'duplicate_security_id'; readonly securityId: string; readonly contractIds: string[] }
-  /** More than one active state for one security */
-  | { readonly kind: 'duplicate_state'; readonly securityId: string; readonly contractIds: string[] }
-  /** More than one epoch for one class */
-  | { readonly kind: 'duplicate_epoch'; readonly stockClassId: string; readonly contractIds: string[] }
+  /** More than one lot or other security contract for one security */
+  | { readonly kind: 'duplicate_security'; readonly securityId: string; readonly contractIds: string[] }
+  /** More than one list of splits for one class */
+  | { readonly kind: 'duplicate_class_splits'; readonly stockClassId: string; readonly contractIds: string[] }
   /** Two shards cover overlapping parts of the claim-hash space (one prefix starts the other, or they are equal) */
   | { readonly kind: 'overlapping_shards'; readonly prefixes: [string, string]; readonly contractIds: [string, string] }
   /** The shards' prefixes leave part of the claim-hash space uncovered */
   | { readonly kind: 'incomplete_shard_partition'; readonly shardCount: number }
-  /** A state whose `origin_transaction_id` names no stock issuance on the book */
+  /** A lot, or another security's contract, whose issuance is not on the book */
   | {
-      readonly kind: 'missing_origin';
+      readonly kind: 'missing_issuance';
       readonly securityId: string;
-      readonly originTransactionId: string;
+      readonly issuanceId: string;
       readonly contractId: string;
     }
-  /** A state whose `seq` is below the number of holds placed on its security, each of which raised it by one */
+  /** An issuance whose security has no lot, or no contract of the other instruments, on the book */
+  | {
+      readonly kind: 'missing_security';
+      readonly securityId: string;
+      readonly issuanceId: string;
+      readonly contractId: string;
+    }
+  /** A lot whose `seq` is below the number of holds placed on its security, each of which raised it by one */
   | {
       readonly kind: 'seq_below_hold_records';
       readonly securityId: string;
@@ -396,17 +397,10 @@ export type RegisterIndexFlag =
       readonly contractId: string;
     }
   /**
-   * A lot that has not taken every split of its class dated on or before its last event, so its next event is refused.
-   * It is to be settled for the split (`splitUnitsState`) before its class is unfrozen
+   * An outstanding lot whose applied splits are not its class's dated on or before its last event, because a split was
+   * recorded, corrected or deleted behind it. Its next event is refused until a `correctLot` brings it up to date
    */
-  | {
-      readonly kind: 'stale_split_epoch';
-      readonly securityId: string;
-      readonly splitEpoch: number;
-      /** The number of splits it should have taken */
-      readonly expectedSplitEpoch: number;
-      readonly contractId: string;
-    }
+  | { readonly kind: 'stale_lot'; readonly securityId: string; readonly contractId: string }
   /** A contract signed by this book's three parties that the reader could not admit, so the book reads incomplete */
   | {
       readonly kind: 'unreadable_contract';
@@ -461,8 +455,7 @@ export interface RegisterTransactionResult {
 
 // ===== Anchor choices =====
 //
-// The arguments and results of the `CapTable` anchor's choices (`CapTable.daml`, `Update.daml`, `Apply.daml`,
-// `Restate.daml`, `Holds.daml`). Daml records the choices take or return keep their Daml field names; the SDK's own envelopes around
+// The arguments and results of the `CapTable` anchor's choices (`CapTable.daml`, `Update.daml`, `Holds.daml`). Daml records the choices take or return keep their Daml field names; the SDK's own envelopes around
 // them (operation kinds, builder parameters) are camelCase. Contract IDs are strings.
 
 /**
@@ -485,21 +478,20 @@ export interface RegisterRecordRef {
  * the ledger fetches each contract here by its template and checks it belongs to the cap table.
  */
 export interface BookInputs {
-  /** `StockSecurity` states the write consumes or reads */
-  states: string[];
-  /** `StockClassEpoch`s of the classes whose stock states, splits or quantity-carrying records the write touches */
-  epochs: string[];
-  /** The `OcfIdShard`s that cover the IDs the write claims or releases and the marks it reads or writes */
+  /** `StockLot`s the write changes or reads */
+  lots: string[];
+  /** `NonStockSecurity` contracts of the other securities its records name */
+  nonStock: string[];
+  /** `StockClassSplits` of the classes whose lots or splits the write touches */
+  classSplits: string[];
+  /** The `OcfIdShard`s that cover the IDs the write claims or releases */
   shards: string[];
   /** OCF records the write's references point at, and the records a correction edits, deletes or reads */
   records: RegisterRecordRef[];
 }
 
-/**
- * The stock events an update writes only with their output issuances, so each consumes its source's state and
- * creates its outputs atomically. None is ever written as a plain record.
- */
-export type BundledStockEventEntityType =
+/** The stock events that write issuances: each consumes its sources' lots and creates its outputs' in one operation. */
+export type StockEventWithOutputs =
   | 'stockTransfer'
   | 'stockCancellation'
   | 'stockRepurchase'
@@ -508,62 +500,55 @@ export type BundledStockEventEntityType =
   | 'stockConsolidation';
 
 /**
- * The entity kinds an update writes as a plain record (`ApplyRecord`): every kind but the issuer (written with
- * the cap table, edited by an `edit` operation), the hold pair (the hold choices write it) and the bundled stock events.
+ * Writes an OCF record (`UpdateCreate`). A stock event ends the lots it is on and writes `outputs`, the issuances it
+ * names: its resulting ones in its order, then its balance. Leave out one the book is not to hold. No other record has
+ * outputs. The issuer is written with the cap table and the hold pair by the hold choices.
  */
-export type CreateRecordEntityType = Exclude<OcfCreatableEntityType, BundledStockEventEntityType>;
+export type CreateOperation = {
+  [EntityType in OcfCreatableEntityType]: {
+    kind: 'create';
+    type: EntityType;
+    data: OcfDataTypeFor<EntityType>;
+  } & (EntityType extends StockEventWithOutputs ? { outputs?: readonly OcfStockIssuance[] } : { outputs?: undefined });
+}[OcfCreatableEntityType];
 
-/** A plain OCF record: definitions, issuances, class- and plan-level records and events. */
-export type CreateRecordOperation = {
-  [EntityType in CreateRecordEntityType]: { kind: 'record'; type: EntityType; data: OcfDataTypeFor<EntityType> };
-}[CreateRecordEntityType];
+/** Replaces a record (among the inputs) under its type and OCF ID (`UpdateEdit`). */
+export type EditOperation = {
+  [EntityType in OcfEditableEntityType]: { kind: 'edit'; type: EntityType; data: OcfDataTypeFor<EntityType> };
+}[OcfEditableEntityType];
 
-/** A stock transfer with its resulting issuances, in the transfer's order, and its balance when shares remain. */
-export interface CreateStockTransferOperation {
-  kind: 'stockTransfer';
-  transfer: OcfStockTransfer;
-  resulting: OcfStockIssuance[];
-  balance?: OcfStockIssuance | null;
+/**
+ * Deletes a record (among the inputs) and releases its IDs (`UpdateDelete`). Deleting a stock event reopens the lots it
+ * ended; delete what it wrote after it, in the same update.
+ */
+export interface DeleteOperation {
+  kind: 'delete';
+  type: OcfDeletableEntityType;
+  objectId: string;
 }
 
-/** A stock cancellation, with its balance when shares remain. */
-export interface CreateStockCancellationOperation {
-  kind: 'stockCancellation';
-  cancellation: OcfStockCancellation;
-  balance?: OcfStockIssuance | null;
+/**
+ * What the TA states of a lot (`LotCorrection`), in the units of the splits on or before `last_event_date`. Its
+ * quantity, holder and class are always its issuance's, brought through those splits.
+ */
+export interface LotCorrection {
+  security_id: string;
+  /** Not before the issuance. A lot on hold keeps its own */
+  last_event_date: string;
+  /** Of the kind the issuance gives; `null` for exactly what the issuance gives */
+  vesting: LotVesting | null;
+  /** Only on vesting terms */
+  snapshot: VestedSnapshot | null;
 }
 
-/** A stock repurchase, with its balance when shares remain. */
-export interface CreateStockRepurchaseOperation {
-  kind: 'stockRepurchase';
-  repurchase: OcfStockRepurchase;
-  balance?: OcfStockIssuance | null;
+/** States a lot's vesting and last event date, and brings it up to its class's splits (`UpdateCorrectLot`). */
+export interface CorrectLotOperation {
+  kind: 'correctLot';
+  lot: LotCorrection;
 }
 
-/** A stock conversion with the stock issuances it results in, in its order, and its balance when shares remain. */
-export interface CreateStockConversionOperation {
-  kind: 'stockConversion';
-  conversion: OcfStockConversion;
-  resulting: OcfStockIssuance[];
-  balance?: OcfStockIssuance | null;
-}
-
-/** A stock reissuance of a whole security, with the stock issuances it results in, in its order. */
-export interface CreateStockReissuanceOperation {
-  kind: 'stockReissuance';
-  reissuance: OcfStockReissuance;
-  resulting: OcfStockIssuance[];
-}
-
-/** A stock consolidation of any number of securities, with its one resulting issuance. */
-export interface CreateStockConsolidationOperation {
-  kind: 'stockConsolidation';
-  consolidation: OcfStockConsolidation;
-  resultingIssuance: OcfStockIssuance;
-}
-
-/** The TA's vested quantity of a security on vesting terms as of a date (`ApplyVestingSnapshot`). Monotone. */
-export interface CreateVestingSnapshotOperation {
+/** The TA's vested quantity of a lot on vesting terms as of a date (`UpdateVestingSnapshot`). Monotone. */
+export interface VestingSnapshotOperation {
   kind: 'vestingSnapshot';
   securityId: string;
   /** `YYYY-MM-DD` */
@@ -571,164 +556,24 @@ export interface CreateVestingSnapshotOperation {
   vested: string;
 }
 
-/** Splits an ID shard by its next bit, ahead of a large book's replication (`ApplyPreSplitShard`). */
-export interface CreatePreSplitShardOperation {
-  kind: 'preSplitShard';
+/** Splits an ID shard by its next bit, ahead of a large book's replication (`UpdateSplitShard`). */
+export interface SplitShardOperation {
+  kind: 'splitShard';
   /** The shard's prefix: at least 8 bits, as "0" and "1" */
   prefix: string;
 }
 
-/** A create: a new record, or a stock event with the records it bundles (`Apply.ApplyOperation`). */
-export type CreateOperation =
-  | CreateRecordOperation
-  | CreateStockTransferOperation
-  | CreateStockCancellationOperation
-  | CreateStockRepurchaseOperation
-  | CreateStockConversionOperation
-  | CreateStockReissuanceOperation
-  | CreateStockConsolidationOperation
-  | CreateVestingSnapshotOperation
-  | CreatePreSplitShardOperation;
-
 /**
- * A stock state as a correction sets it (`Restate.StateRestatement`), in the units of the splits on or before its
- * `last_event_date`.
+ * One operation of a `CapTable_Update` (`Update.UpdateOperation`). The operations run in order on one working set, so a
+ * later one sees what earlier ones wrote; the references they make are checked after the last one.
  */
-export interface StateRestatement {
-  security_id: string;
-  issue_date: string;
-  last_event_date: string;
-  origin_transaction_id: string;
-  quantity: string;
-  stakeholder_id: string;
-  stock_class_id: string;
-  vesting: StockVesting;
-  snapshot: VestedSnapshot | null;
-  /**
-   * Always stated, as the snapshot it adds to is: the shares of a lot on vesting terms accelerated since the snapshot,
-   * which bound later accelerations; `null` for none.
-   */
-  accelerated_since_snapshot: string | null;
-  /**
-   * Whether the register ever chose an ID under this security: a settlement hold, a delivery, or an event written
-   * under the ID it derives. A recreated security with `true` never has its security ID released, so no later security
-   * derives the same IDs again. Where the ledger's history does not say, state `true` and give the security that
-   * replaces it a new security ID. A successor keeps its state's own, whatever this says.
-   */
-  derived_ids: boolean;
-  /**
-   * Only to recreate the state of a security whose consuming record the update deletes: it must exceed every `seq` the
-   * security ever used, that of the event that ended it included, read from the ledger (exactly one past the ended
-   * state's for a security ever held). Omitted (or `null`) for the successor of an active state.
-   */
-  seq?: number | null;
-  /** Only with a `seq`, for a security ever held: the ended state's `hold_events_through` */
-  hold_events_through?: string | null;
-}
-
-/** Whether a record dated on or after a split and written before it is in pre-split units (scaled) or already stated in post-split ones. */
-export type SplitMode = 'scaled' | 'stated';
-
-/**
- * Settles a lineage root for a split in its window (`SplitUnitsIssuance`): a primary stock issuance, or one a register
- * choice wrote (`writtenBy`), dated on or after the split.
- */
-export interface SplitUnitsIssuanceOperation {
-  kind: 'splitUnitsIssuance';
-  splitId: string;
-  issuanceId: string;
-  mode: SplitMode;
-  /** For an issuance under a derived ID: the event that wrote it and the `seq` its first source had then */
-  writtenBy?: { event: OcfObjectKey; sourceSeq: number } | null;
-}
-
-/** Settles a stock event with its outputs in the split's class (`SplitUnitsEvent`), as its sources were settled. */
-export interface SplitUnitsEventOperation {
-  kind: 'splitUnitsEvent';
-  splitId: string;
-  event: OcfObjectKey;
-  /** The issuance of each security the event consumed or is on, in order */
-  originIssuanceIds: string[];
-  /** The offset each origin was scaled at, in the same order: `0` for one dated before the split or stated */
-  originOffsets: string[];
-  /** The issuances in the class the event wrote, resulting ones in order, then its balance */
-  outputIssuanceIds: string[];
-}
-
-/** Settles a closed settlement hold's record (`SplitUnitsHold`). */
-export interface SplitUnitsHoldOperation {
-  kind: 'splitUnitsHold';
-  splitId: string;
-  holdId: string;
-  originIssuanceId: string;
-  /** The offset its origin was scaled at */
-  originOffset: string;
-}
-
-/** Brings a state the split left stale, and its open holds, into the split's units (`SplitUnitsState`). */
-export interface SplitUnitsStateOperation {
-  kind: 'splitUnitsState';
-  splitId: string;
-  securityId: string;
-  /** The offset its origin issuance was scaled at, in pre-split units; `0` for one dated before the split or stated */
-  offset: string;
-}
-
-/** An edit of a record (among the inputs) under its type and OCF ID (`RestateEdit`). */
-export type EditOperation = {
-  [EntityType in OcfEditableEntityType]: { kind: 'edit'; type: EntityType; data: OcfDataTypeFor<EntityType> };
-}[OcfEditableEntityType];
-
-/** A correction of what the book holds (`Restate.RestateOperation`). */
-export type CorrectOperation =
+export type UpdateOperation =
+  | CreateOperation
   | EditOperation
-  /** Deletes a record (among the inputs) by entity kind and object ID and releases the ID (`RestateDelete`) */
-  | { kind: 'delete'; type: OcfDeletableEntityType; objectId: string }
-  /** Replaces a security's state with its successor, or recreates one (`RestateSetState`) */
-  | { kind: 'setState'; state: StateRestatement }
-  /** Ends a security's state, with the deletion of its origin issuance in the update (`RestateEndState`) */
-  | { kind: 'endState'; securityId: string }
-  | SplitUnitsIssuanceOperation
-  | SplitUnitsEventOperation
-  | SplitUnitsHoldOperation
-  | SplitUnitsStateOperation;
-
-/**
- * The units of a valuation that a split found on the book and that is effective on or after the split, as its writer
- * knows them: `stated` when its price was for a share after the split already, `scaled` when it was for one before.
- */
-export interface ValuationUnits {
-  valuationId: string;
-  mode: SplitMode;
-  /** The amount of its price per share before the split was recorded. A `scaled` one is divided by an edit */
-  priceBefore: string;
-}
-
-/**
- * Unfreezes a class, closing the window of its split (`UpdateUnfreezeClass`). `CapTableUpdate` refuses it while the
- * split has left anything unsettled (`register.findUnsettled`).
- */
-export interface UnfreezeClassOperation {
-  kind: 'unfreezeClass';
-  stockClassId: string;
-  /** One for each valuation of the class effective on or after the split. The SDK checks them; the ledger has none */
-  valuations?: ValuationUnits[];
-}
-
-/** A split's bracket on its stock class. */
-export type ClassOperation =
-  /** Freezes the class ahead of recording a split (`UpdateFreezeClass`) */
-  | { kind: 'freezeClass'; stockClassId: string }
-  | UnfreezeClassOperation
-  /** Withdraws the split whose window is open while nothing was settled for it (`UpdateWithdrawSplit`) */
-  | { kind: 'withdrawSplit'; stockClassId: string };
-
-/**
- * One operation of a `CapTable_Update` (`Update.UpdateOperation`): a create, a correction or a class operation. The
- * operations run in order on one working set, so a later one sees what earlier ones wrote; the references they make are
- * checked after the last one.
- */
-export type UpdateOperation = CreateOperation | CorrectOperation | ClassOperation;
+  | DeleteOperation
+  | CorrectLotOperation
+  | VestingSnapshotOperation
+  | SplitShardOperation;
 
 /** An operation's discriminant. */
 export type UpdateOperationKind = UpdateOperation['kind'];
@@ -738,11 +583,11 @@ export interface PlaceHoldLot {
   security_id: string;
   /** `REGISTER_SETTLEMENT`: positive and at most the lot's vested shares; absent for `STOP_TRANSFER` */
   quantity?: string | null;
-  /** The security's origin `TX_STOCK_ISSUANCE` contract */
-  origin_issuance: string;
+  /** The security's `TX_STOCK_ISSUANCE` contract */
+  issuance_cid: string;
 }
 
-/** A whole hold to cancel, current or voided, settlement or stop (`Holds.CancelHold`). */
+/** A whole hold to cancel, current or void, settlement or stop (`Holds.CancelHold`). */
 export interface CancelHold {
   security_id: string;
   hold_id: string;
@@ -762,12 +607,12 @@ export interface DrawLot {
   share_price: Monetary;
   /** The share price times the quantity, rounded half-even at scale 10, in the share price's currency */
   buyer_cost_basis: Monetary;
-  /** The origin's cost basis times remaining / quantity, floored; `null` if the origin has none or nothing remains */
+  /** The issuance's cost basis times remaining / quantity, floored; `null` if it has none or nothing remains */
   balance_cost_basis: Monetary | null;
   /** A lot on vesting terms: the balance's remaining vesting as explicit tranches; otherwise empty */
   balance_vestings: Vesting[];
-  /** The lot's origin `TX_STOCK_ISSUANCE` contract */
-  origin_issuance: string;
+  /** The lot's `TX_STOCK_ISSUANCE` contract */
+  issuance_cid: string;
 }
 
 /** One lot of a settlement: a draw, or the cancellation of a hold the trade does not draw (`Holds.SettleLot`). */
@@ -779,7 +624,7 @@ export type SettleBuyer = { kind: 'existing'; contractId: string } | { kind: 'ne
 /** A contract `CapTable_Purge` archives (`CapTable.PurgeTarget`). */
 export type PurgeTarget =
   | { kind: 'record'; entityType: OcfEntityType; contractId: string }
-  | { kind: 'state' | 'epoch' | 'shard'; contractId: string };
+  | { kind: 'lot' | 'nonStock' | 'classSplits' | 'shard'; contractId: string };
 
 /** An OCF record a write created: its entity kind and object ID identify it, its contract is new. */
 export interface CreatedRecord extends RegisterRecordRef {
@@ -790,10 +635,12 @@ export interface CreatedRecord extends RegisterRecordRef {
 export interface BookWriteResult {
   /** The OCF records created */
   records: readonly CreatedRecord[];
-  /** The stock states created, by security ID */
-  states: ReadonlyMap<string, string>;
-  /** The epochs created, by stock class ID */
-  epochs: ReadonlyMap<string, string>;
+  /** The stock lots created, by security ID */
+  lots: ReadonlyMap<string, string>;
+  /** The other securities' contracts created, by security ID */
+  nonStock: ReadonlyMap<string, string>;
+  /** The classes' split lists created, by stock class ID */
+  classSplits: ReadonlyMap<string, string>;
   /** The ID shards created, by prefix */
   shards: ReadonlyMap<string, string>;
 }
@@ -805,7 +652,7 @@ export interface CapTableOperationMeta {
   kind: UpdateOperationKind;
   /** The OCF entity kind the operation writes, when it writes one */
   entityType?: OcfEntityType;
-  /** The OCF object ID it writes, deletes or settles, the stock class it is on, or the shard prefix it splits */
+  /** The OCF object ID it writes or deletes, or the shard prefix it splits */
   id?: string;
   /** The security it is on */
   securityId?: string;
@@ -824,23 +671,21 @@ export interface PlaceHoldResult {
   security_id: string;
   stakeholder_id: string;
   stock_class_id: string;
-  /** The class's splits dated on or before the hold's date */
-  split_epoch: number;
-  /** `REGISTER_SETTLEMENT`: the origin issuance's legends, for the desk's restriction-bucket check; else empty */
+  /** `REGISTER_SETTLEMENT`: the issuance's legends, for the desk's restriction-bucket check; else empty */
   stock_legend_ids: string[];
-  /** `REGISTER_SETTLEMENT`: the origin issuance's exemptions; else empty */
+  /** `REGISTER_SETTLEMENT`: the issuance's exemptions; else empty */
   security_law_exemptions: SecurityExemption[];
   /** `STOP_TRANSFER`: the settlement hold it canceled, so the TA releases that trade; else `null` */
   canceled_settlement_hold: CanceledSettlementHold | null;
-  /** The security's new state */
-  state: string;
+  /** The security's new lot contract */
+  lot: string;
 }
 
 /** What `CapTable_PlaceHolds` did (`PlaceHoldsResult`). */
 export interface PlaceHoldsResult {
   /** One placed hold per lot, in the lots' order */
   lots: PlaceHoldResult[];
-  /** Every contract the write created; never an epoch */
+  /** Every contract the write created */
   created: BookWriteResult;
 }
 
@@ -854,9 +699,7 @@ export interface CancelHoldResult {
 /** What `CapTable_CancelHolds` did (`CapTable_CancelHoldsResult`). */
 export interface CancelHoldsResult {
   canceled: CancelHoldResult[];
-  /** The new states, by security ID */
-  states: ReadonlyMap<string, string>;
-  /** Every contract the write created: the states, the hold cancellation records and the shards; never an epoch */
+  /** Every contract the write created: the lots and the hold cancellation records */
   created: BookWriteResult;
 }
 
@@ -870,12 +713,12 @@ export interface DeliveredDraw {
   transfer_id: string;
   buyer_issuance_id: string;
   buyer_security_id: string;
-  /** The buyer's new state, carrying the delivery record */
-  buyer_state: string;
+  /** The buyer's new lot, carrying the delivery record */
+  buyer_lot: string;
   balance_issuance_id: string | null;
   balance_security_id: string | null;
-  balance_state: string | null;
-  /** The origin issuance's legends and exemptions, copied to the buyer's issuance */
+  balance_lot: string | null;
+  /** The seller's issuance's legends and exemptions, copied to the buyer's issuance */
   stock_legend_ids: string[];
   security_law_exemptions: SecurityExemption[];
 }
@@ -886,7 +729,8 @@ export interface DeliveredCancel {
   security_id: string;
   hold_id: string;
   hold_cancellation_id: string;
-  state: string;
+  /** The security's new lot contract */
+  lot: string;
 }
 
 /** One lot of a settlement's result. */
@@ -906,7 +750,7 @@ export interface DeliveredTerms {
   lots: DeliveredLot[];
   /** Total quantity delivered */
   quantity: string;
-  /** Every contract the settlement created; never an epoch */
+  /** Every contract the settlement created, the drawn lots it ended included */
   created: BookWriteResult;
 }
 
@@ -928,10 +772,10 @@ export interface SettlementInTransaction {
 
 /** What `register.planDraw` needs to draw one lot under a settlement. */
 export interface PlanDrawInput {
-  /** The lot's active state, as the book holds it (splits are applied to it here) */
-  state: StockSecurityState;
-  /** The splits recorded on the lot's class epoch */
-  epochSplits: readonly RecordedSplit[];
+  /** The lot, as the book holds it (splits are applied to it here) */
+  lot: StockLotState;
+  /** The splits recorded on the lot's class */
+  splits: readonly RecordedSplit[];
   /** The settlement ID: the hold's reference */
   settlementId: string;
   /** The lot's `REGISTER_SETTLEMENT` hold under the settlement */
@@ -942,8 +786,8 @@ export interface PlanDrawInput {
   sharePrice: Monetary;
   /** The buyer's issuance's custom ID */
   customId: string;
-  /** The lot's origin `TX_STOCK_ISSUANCE`: its contract and its OCF data */
-  originIssuance: { contractId: string; data: OcfStockIssuance };
+  /** The lot's `TX_STOCK_ISSUANCE`: its contract and its OCF data */
+  issuance: { contractId: string; data: OcfStockIssuance };
   /** The settlement's date, the ledger date it is submitted on (`YYYY-MM-DD`) */
   date: string;
   capTableId: string;
@@ -954,13 +798,15 @@ export interface PlanDrawInput {
 /** The seller's balance a partial draw leaves. */
 export interface PlannedBalance {
   quantity: string;
+  /** The issuance's price per share, divided by the splits between its date and the draw */
+  share_price: Monetary;
   cost_basis: Monetary | null;
   /** The balance issuance's tranches: computed by the ledger for a tranche lot, the caller's for a lot on terms */
   vestings: Vesting[];
 }
 
-/** A drawn lot's delivered terms before the settlement commits: all but the new states' contract IDs. */
-export type ExpectedDeliveredDraw = Omit<DeliveredDraw, 'buyer_state' | 'balance_state'>;
+/** A drawn lot's delivered terms before the settlement commits: all but the new lots' contract IDs. */
+export type ExpectedDeliveredDraw = Omit<DeliveredDraw, 'buyer_lot' | 'balance_lot'>;
 
 /** One planned draw: the lot to settle and what the settlement will deliver for it. */
 export interface PlannedDraw {

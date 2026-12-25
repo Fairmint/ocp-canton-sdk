@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StockRetraction entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfStockRetraction } from '../../../types';
 import type { PkgStockRetractionOcfData } from '../../../types/daml';

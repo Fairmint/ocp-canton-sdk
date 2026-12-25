@@ -58,9 +58,9 @@ function priceAmount(issuance: OcfEquityCompensationIssuance): string | undefine
   }
 }
 
-void optionIssuance;
-void sarIssuance;
-void rsuIssuance;
-void optionWithoutExercisePrice;
-void sarWithoutBasePrice;
-void priceAmount;
+optionIssuance;
+sarIssuance;
+rsuIssuance;
+optionWithoutExercisePrice;
+sarWithoutBasePrice;
+priceAmount;

@@ -65,10 +65,10 @@ ledger contract (the register stores `{ context, ocf_data }`), not a ledger payl
   lexical first ten characters and read back only an exact `YYYY-MM-DD`; a fixture never carries a
   time or a zone.
 - Enum fields hold OCF's string values (`FOUNDERS_STOCK`). The converters map them to the generated
-  constructors by the v35 rule `<TypeName><PascalCase(OCF value)>`.
+  constructors by the v36 rule `<TypeName><PascalCase(OCF value)>`.
 - `test/converters/generatedCodecRoundTrip.test.ts` takes every fixture through `convertToDaml`, the
   generated codecs and `convertToOcf`, and fails unless OCF comes back equal.
-- The integration suite `test/integration/production` writes them to a v35 book through
+- The integration suite `test/integration/production` writes them to a v36 book through
   `CapTable_Apply` as the transfer agent and reads them back through `OpenCapTable.<entity>.get`.
   `test/register/replicationFixtures.ts` assembles them into one consistent book for replication.
 - The hold pair (`TX_STOCK_HOLD`, `TX_STOCK_HOLD_CANCELLATION`) has no production fixture: the

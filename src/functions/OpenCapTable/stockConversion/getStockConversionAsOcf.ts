@@ -26,13 +26,9 @@ function isDamlStockConversionData(value: unknown): value is DamlStockConversion
   );
 }
 
-/**
- * OCF Stock Conversion Event with object_type discriminator OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/conversion/StockConversion.schema.json
- */
+/** @see https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/conversion/StockConversion.schema.json */
 export interface OcfStockConversionEvent extends Omit<OcfStockConversion, 'quantity_converted'> {
   object_type: 'TX_STOCK_CONVERSION';
-  /** Quantity converted as string for OCF JSON serialization */
   quantity_converted: string;
 }
 
@@ -43,10 +39,7 @@ export interface GetStockConversionAsOcfResult {
   contractId: string;
 }
 
-/**
- * Read a StockConversion contract and return a generic OCF StockConversion object. Schema:
- * https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/conversion/StockConversion.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/transactions/conversion/StockConversion.schema.json */
 export async function getStockConversionAsOcf(
   client: LedgerJsonApiClient,
   params: GetStockConversionAsOcfParams
@@ -64,7 +57,6 @@ export async function getStockConversionAsOcf(
   }
   const d = conversionData;
 
-  // Validate quantity_converted
   if (d.quantity_converted == null) {
     throw new OcpValidationError('stockConversion.quantity_converted', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,

@@ -5,9 +5,8 @@ import type { OcpErrorCode } from './codes';
 export type OcpErrorContext = Record<string, unknown>;
 
 export interface OcpErrorDetails {
-  /** Structured failure classification for machine-readable diagnostics */
+  /** Machine-readable failure classification */
   classification?: string;
-  /** Structured context attached to the failure */
   context?: OcpErrorContext;
 }
 
@@ -177,9 +176,8 @@ function freezeDiagnosticValue(value: unknown, seen = new WeakSet<object>()): un
 /**
  * Convert arbitrary diagnostic data into a bounded, JSON-serializable value.
  *
- * This helper is deliberately descriptor-based and rejects proxies before any
- * reflection so diagnostics cannot execute getters or proxy traps while an
- * earlier validation failure is being reported.
+ * Works from property descriptors and rejects proxies before any reflection, so reporting a failure never runs
+ * getters or proxy traps.
  */
 export function toSafeDiagnosticValue(value: unknown): unknown {
   if (value === undefined) return undefined;
@@ -251,11 +249,7 @@ export function defineReadonlyErrorFields(error: object, fields: Readonly<Record
 }
 
 /**
- * Base error class for all OCP SDK errors.
- *
- * Provides structured error information including an error code and optional cause.
- * All OCP-specific errors extend this class, allowing consumers to catch all SDK
- * errors with a single `catch (error instanceof OcpError)` check.
+ * Base class for all OCP SDK errors: `error instanceof OcpError` catches any of them.
  *
  * @example
  * ```typescript
@@ -269,16 +263,13 @@ export function defineReadonlyErrorFields(error: object, fields: Readonly<Record
  * ```
  */
 export class OcpError extends Error {
-  /** Error code for programmatic handling */
   readonly code: OcpErrorCode;
 
-  /** The original error that caused this error, if any */
   readonly cause?: Error;
 
-  /** Structured failure classification for machine-readable diagnostics */
+  /** Machine-readable failure classification */
   readonly classification?: string;
 
-  /** Structured context attached to the failure */
   readonly context?: OcpErrorContext;
 
   constructor(message: string, code: OcpErrorCode, cause?: Error, details?: OcpErrorDetails) {
@@ -293,7 +284,6 @@ export class OcpError extends Error {
     this.context = context;
     defineReadonlyErrorFields(this, { code: safeCode, cause, classification, context });
 
-    // Maintain proper stack trace in V8 environments (Node.js, Chrome)
     Error.captureStackTrace(this, this.constructor);
   }
 

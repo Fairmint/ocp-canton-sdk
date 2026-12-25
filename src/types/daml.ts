@@ -1,15 +1,6 @@
 /**
- * Re-exports of DAML-generated types from @fairmint/open-captable-protocol-daml-js.
- *
- * This module provides a clean interface to the DAML types used in the SDK,
- * avoiding deep imports and providing better discoverability.
- *
- * These types represent the DAML contract structures on the Canton ledger.
- * They differ from the native OCF types in native.ts which are the clean
- * TypeScript representations used in the SDK's public API.
- *
- * NOTE: Some names may overlap with manually-defined SDK interfaces. Use the
- * `Pkg*` aliases from this module when you need the exact DAML package types.
+ * Aliases for the generated DAML types in `@fairmint/open-captable-protocol-daml-js`: the on-ledger shapes, as
+ * opposed to the canonical OCF types in `native.ts`. The `Pkg` prefix avoids clashes with SDK types of the same name.
  *
  * @module
  */
@@ -24,7 +15,6 @@ import type { Fairmint as DamlFairmint } from '@fairmint/open-captable-protocol-
 export type PkgConvertibleAcceptanceOcfData =
   DamlFairmint.OpenCapTable.OCF.ConvertibleAcceptance.ConvertibleAcceptanceOcfData;
 
-/** DAML package type for ConvertibleCancellation entity data */
 export type PkgConvertibleCancellationOcfData =
   DamlFairmint.OpenCapTable.OCF.ConvertibleCancellation.ConvertibleCancellationOcfData;
 
@@ -206,7 +196,6 @@ export type PkgStockIssuanceType = DamlFairmint.OpenCapTable.OCF.StockIssuance.O
 /** DAML Monetary type */
 export type DamlMonetary = DamlFairmint.OpenCapTable.Types.Monetary.OcfMonetary;
 
-/** DAML Contact (Email, Phone) types */
 export type DamlEmail = DamlFairmint.OpenCapTable.Types.Contact.OcfEmail;
 export type DamlPhone = DamlFairmint.OpenCapTable.Types.Contact.OcfPhone;
 export type DamlEmailType = DamlFairmint.OpenCapTable.Types.Contact.OcfEmailType;

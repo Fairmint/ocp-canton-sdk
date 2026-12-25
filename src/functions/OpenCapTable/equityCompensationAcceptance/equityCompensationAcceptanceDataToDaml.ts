@@ -3,9 +3,6 @@ import type { OcfEquityCompensationAcceptance } from '../../../types';
 import type { PkgEquityCompensationAcceptanceOcfData } from '../../../types/daml';
 import { cleanComments, damlDateToDateString, dateStringToDAMLDate } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlEquityCompensationAcceptanceData {
   id: string;
   date: string;
@@ -36,12 +33,6 @@ export function equityCompensationAcceptanceDataToDaml(
   };
 }
 
-/**
- * Convert DAML Equity Compensation Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted equity compensation acceptance data
- * @returns The native OCF equity compensation acceptance object
- */
 export function damlEquityCompensationAcceptanceToNative(
   damlData: DamlEquityCompensationAcceptanceData
 ): OcfEquityCompensationAcceptance {

@@ -5,7 +5,6 @@ import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfStockLegendTemplate } from '../../../types/native';
 import { readSingleContract } from '../shared/singleContractRead';
 
-/** Type alias for DAML StockLegendTemplate contract createArgument */
 type StockLegendTemplateCreateArgument = Fairmint.OpenCapTable.OCF.StockLegendTemplate.StockLegendTemplate;
 type DamlStockLegendTemplateOcfData = Fairmint.OpenCapTable.OCF.StockLegendTemplate.StockLegendTemplateOcfData;
 

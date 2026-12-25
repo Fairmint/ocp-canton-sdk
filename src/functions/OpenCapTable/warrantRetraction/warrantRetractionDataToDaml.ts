@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for WarrantRetraction entities.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { OcfWarrantRetraction } from '../../../types';
 import type { PkgWarrantRetractionOcfData } from '../../../types/daml';

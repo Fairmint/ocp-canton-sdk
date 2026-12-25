@@ -8,7 +8,7 @@ import { requireSetupParty, validateFactoryId } from './factoryIdentity';
 export type { CreateFactoryResult } from '../../../types/setup';
 
 export interface CreateFactoryParams extends CommandObservabilityOptions {
-  /** Party that signs the factory: the transaction is submitted as this party. */
+  /** Party that will own the factory; the create is submitted as this party. */
   systemOperator: string;
   /**
    * The factory's `factory_id`: non-empty with no `:`. A cap table's ID is `<factoryId>-<n>-<t>`, `t` the ledger time
@@ -23,13 +23,10 @@ export interface CreateFactoryParams extends CommandObservabilityOptions {
 }
 
 /**
- * Create an `OcpFactory` that gives each cap table its ID from a counter, starting at 1.
+ * Deploy a new OCP Factory contract.
  *
- * Use this when setting up a stack that has no factory yet (LocalNet, staging). Each `OcpFactory_AuthorizeIssuer`
- * consumes the factory and recreates it with the next number, so keep the factory's identity (`factoryId` and
- * `systemOperator`) rather than its contract ID, and find the live contract with `findFactory`.
- *
- * @throws OcpValidationError when the system operator or factory ID is invalid
+ * Only needed on networks without a bundled factory: mainnet and devnet already have one. Pass the result as
+ * `factory` to `new OcpClient({ ledger, factory: result })`.
  */
 export async function createFactory(
   client: LedgerJsonApiClient,

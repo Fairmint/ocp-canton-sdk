@@ -1,12 +1,3 @@
-/**
- * Entity registry and read-side type helpers for the OCF entity kinds.
- *
- * The registry is the single source of truth for per-entity metadata: canonical OCF `object_type`, the generated
- * DAML template identity, and the `OcfRecordData` / `OcfRecordCid` variant tags the register uses for the record. Every
- * v36 OCF template has the shape `{ context, ocf_data }`, so the data field is the one constant {@link OCF_DATA_FIELD}.
- * The generated DAML types stay behind this module; the public entity types live in `./entityTypes`.
- */
-
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfObjectType } from '../../../types/native';
 import type { OcfDataTypeFor, OcfEditableEntityType, OcfEntityDataMap, OcfEntityType } from './entityTypes';
@@ -49,7 +40,7 @@ export type OcfRecordCidTag = DamlOcfRecordCid['tag'];
 export interface OcfEntityRegistryEntry {
   /** Canonical OCF object_type accepted by schema validation. */
   objectType: OcfObjectType;
-  /** Generated DAML template identity required when reading this entity from the ledger. */
+  /** Template identity required when reading this entity from the ledger. */
   templateId: string;
   /** `OcfRecordData` constructor that carries this entity's `<Name>OcfData` payload. */
   recordTag: OcfRecordDataTag;
@@ -68,8 +59,7 @@ type OcfEntityRegistry = {
 /**
  * Single source of truth for entity-level metadata.
  *
- * Schema-supported PlanSecurity objects normalize to the canonical EquityCompensation family
- * before reaching typed conversions.
+ * PlanSecurity objects have no entry: they normalize to the EquityCompensation family before reaching batch operations.
  */
 export const ENTITY_REGISTRY = {
   convertibleAcceptance: {
@@ -414,12 +404,10 @@ function mapRegistryValues<TValue>(
   ) as Record<OcfEntityType, TValue>;
 }
 
-/** Mapping from entity type to its exact canonical OCF object_type. */
 export const ENTITY_OBJECT_TYPE_MAP = mapRegistryValues((entry) => entry.objectType) as {
   readonly [EntityType in OcfEntityType]: OcfEntityDataMap[EntityType]['object_type'];
 };
 
-/** Mapping from entity type to the generated DAML template required at the ledger read boundary. */
 export const ENTITY_TEMPLATE_ID_MAP = mapRegistryValues((entry) => entry.templateId) as {
   readonly [EntityType in OcfEntityType]: (typeof ENTITY_REGISTRY)[EntityType]['templateId'];
 };

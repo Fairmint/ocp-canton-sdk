@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converters for VestingAcceleration entities.
- */
-
 import type { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { OcfVestingAcceleration } from '../../../types';
 import {
@@ -13,18 +9,8 @@ import {
 } from '../../../utils/generatedDamlValidation';
 import { damlDateToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 
-/**
- * DAML VestingAcceleration data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export type DamlVestingAccelerationData = Fairmint.OpenCapTable.OCF.VestingAcceleration.VestingAccelerationOcfData;
 
-/**
- * Convert DAML VestingAcceleration data to native OCF format.
- *
- * @param d - The DAML vesting acceleration data object
- * @returns The native OCF VestingAcceleration object
- */
 export function damlVestingAccelerationToNative(
   d: DamlVestingAccelerationData,
   source = 'vestingAcceleration'

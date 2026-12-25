@@ -46,10 +46,6 @@ function firstLossyGeneratedPath(
   }
 }
 
-/**
- * Internal type for the intermediate stock class data converted from DAML.
- * This represents the data structure before it's transformed to the final OCF output.
- */
 export function damlStockClassDataToNative(input: unknown): OcfStockClass {
   if (input !== null && typeof input === 'object' && !Array.isArray(input)) {
     const raw = input as Record<string, unknown>;
@@ -99,11 +95,10 @@ export function damlStockClassDataToNative(input: unknown): OcfStockClass {
       code: OcpErrorCodes.SCHEMA_MISMATCH,
     });
   }
-  // Access fields via Record type to handle DAML union types that may vary from the SDK definition
+  // Untyped access: ledger payloads can vary from the generated DAML types.
   const damlRecord = damlData as Record<string, unknown>;
   const dataWithId = damlRecord as { id?: string };
 
-  // Validate required fields - fail fast if missing
   if (!dataWithId.id || typeof dataWithId.id !== 'string') {
     throw new OcpValidationError('stockClass.id', 'Required field is missing', {
       code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
@@ -143,7 +138,6 @@ export function damlStockClassDataToNative(input: unknown): OcfStockClass {
     });
   }
 
-  // Parse initial_shares_authorized from various formats
   let initialShares: string;
   const isa = damlRecord.initial_shares_authorized;
   if (isa === undefined || isa === null) {
@@ -243,23 +237,11 @@ export function damlStockClassDataToNative(input: unknown): OcfStockClass {
 export interface GetStockClassAsOcfParams extends GetByContractIdParams {}
 
 export interface GetStockClassAsOcfResult {
-  /** The OCF StockClass object */
   stockClass: OcfStockClass;
-  /** The original contract ID */
   contractId: string;
 }
 
-/**
- * Retrieve a stock class contract by ID and return it as an OCF JSON object
- *
- * This function fetches the stock class contract data from the ledger and transforms it into the Open Cap Table
- * Coalition (OCF) format according to the official schema.
- *
- * @param client - The ledger JSON API client
- * @param params - Parameters for retrieving the stock class
- * @returns Promise resolving to the OCF StockClass object
- * @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/StockClass.schema.json
- */
+/** @see https://schema.opencaptablecoalition.com/v/1.2.0/objects/StockClass.schema.json */
 export async function getStockClassAsOcf(
   client: LedgerJsonApiClient,
   params: GetStockClassAsOcfParams
@@ -269,7 +251,6 @@ export async function getStockClassAsOcf(
     expectedTemplateId: Fairmint.OpenCapTable.OCF.StockClass.StockClass.templateId,
   });
 
-  // Type guard to ensure we have the expected stock class data structure
   function hasStockClassData(
     arg: unknown
   ): arg is { ocf_data: Fairmint.OpenCapTable.OCF.StockClass.StockClassOcfData } {
@@ -286,7 +267,6 @@ export async function getStockClassAsOcf(
 
   const stockClassData = createArgument.ocf_data;
 
-  // Use the shared conversion function from typeConversions.ts
   const nativeStockClassData = damlStockClassDataToNative(stockClassData);
 
   return {

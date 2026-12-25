@@ -9,9 +9,9 @@ import {
 import type { CapTableOperationMeta } from '../../src/types/register';
 
 const METAS: CapTableOperationMeta[] = [
-  { index: 0, kind: 'record', entityType: 'stakeholder', id: 'SH-1' },
+  { index: 0, kind: 'create', entityType: 'stakeholder', id: 'SH-1' },
   { index: 1, kind: 'vestingSnapshot', securityId: 'S-1' },
-  { index: 2, kind: 'record', entityType: 'stakeholder', id: 'SH-2' },
+  { index: 2, kind: 'create', entityType: 'stakeholder', id: 'SH-2' },
 ];
 
 describe('anchor command plumbing', () => {
@@ -20,8 +20,8 @@ describe('anchor command plumbing', () => {
     expect(() => assertJsonSafe(payload, describeOperationAt(METAS))).toThrow(
       'undefined value at "choiceArgument.operations[1].value.vested" (operation 1: vestingSnapshot S-1)'
     );
-    expect(() => assertJsonSafe({ inputs: { states: [undefined] } }, describeOperationAt(METAS))).toThrow(
-      'undefined value at "choiceArgument.inputs.states[0]". '
+    expect(() => assertJsonSafe({ inputs: { lots: [undefined] } }, describeOperationAt(METAS))).toThrow(
+      'undefined value at "choiceArgument.inputs.lots[0]". '
     );
     expect(() =>
       anchorCommand({ capTableContractId: 'anchor-1' }, 'CapTable_Update', { inputs: undefined } as never, 'ta')

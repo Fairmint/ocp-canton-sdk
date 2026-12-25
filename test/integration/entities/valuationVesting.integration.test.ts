@@ -1,20 +1,4 @@
-/**
- * Integration tests for Valuation and Vesting types via `CapTable_Apply`.
- *
- * Tests:
- * - Valuation (409A valuations): requires an existing stock class
- * - VestingStart (when vesting schedule begins)
- * - VestingEvent (milestone-based vesting events)
- * - VestingAcceleration (accelerated vesting due to M&A, etc.)
- *
- * Valuation tests create a real stock class prerequisite, because the ledger validates stock_class_id references.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration -- test/integration/entities/valuationVesting.integration.test.ts
- * ```
- */
+/** Creates valuations and vesting transactions through the batch API. */
 
 import { createIntegrationTestSuite } from '../setup';
 import {
@@ -30,7 +14,7 @@ import {
   TEST_VESTING_START_CONDITION_ID,
 } from '../utils';
 
-createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (getContext) => {
+createIntegrationTestSuite('Valuation and Vesting types via CapTable_Update', (getContext) => {
   /**
    * Test: Create a valuation (409A).
    *
@@ -46,7 +30,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       stock_class_id: stockSecurity.stockClassId,
       price_per_share: { amount: '2.50', currency: 'USD' },
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'valuation', data: valuationData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'valuation', data: valuationData }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.valuation.get({
       contractId: created.get(valuationData.id)?.contractId ?? '',
@@ -77,8 +61,8 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       effective_date: '2024-06-01',
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'valuation', data: valuation1 },
-      { kind: 'record', type: 'valuation', data: valuation2 },
+      { kind: 'create', type: 'valuation', data: valuation1 },
+      { kind: 'create', type: 'valuation', data: valuation2 },
     ]);
 
     expect(created.size).toBe(2);
@@ -113,7 +97,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       date: '2024-01-15',
       comments: ['Employee hire date vesting start'],
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'vestingStart', data: vestingStartData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'vestingStart', data: vestingStartData }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.vestingStart.get({
       contractId: created.get(vestingStartData.id)?.contractId ?? '',
@@ -144,7 +128,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       date: '2024-06-15',
       comments: ['IPO milestone achieved'],
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'vestingEvent', data: vestingEventData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'vestingEvent', data: vestingEventData }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.vestingEvent.get({
       contractId: created.get(vestingEventData.id)?.contractId ?? '',
@@ -176,7 +160,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       comments: ['100% acceleration per employment agreement section 5.2', 'Acquisition by Acquirer Inc.'],
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'vestingAcceleration', data: vestingAccelerationData },
+      { kind: 'create', type: 'vestingAcceleration', data: vestingAccelerationData },
     ]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.vestingAcceleration.get({
@@ -199,7 +183,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
 
     const created = await applyOperations(book, [
       {
-        kind: 'record',
+        kind: 'create',
         type: 'vestingStart',
         data: createTestVestingStartData({
           id: generateTestId('vs-1'),
@@ -208,7 +192,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
         }),
       },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'vestingEvent',
         data: createTestVestingEventData({
           id: generateTestId('ve-1'),
@@ -217,7 +201,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
         }),
       },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'vestingAcceleration',
         data: createTestVestingAccelerationData({
           id: generateTestId('va-1'),
@@ -244,9 +228,9 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
       price_per_share: { amount: '3.00', currency: 'USD' },
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'valuation', data: valuationData },
+      { kind: 'create', type: 'valuation', data: valuationData },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'vestingStart',
         data: createTestVestingStartData({
           id: generateTestId('vesting-start-combined'),
@@ -255,7 +239,7 @@ createIntegrationTestSuite('Valuation and Vesting types via CapTable_Apply', (ge
         }),
       },
       {
-        kind: 'record',
+        kind: 'create',
         type: 'vestingAcceleration',
         data: createTestVestingAccelerationData({
           id: generateTestId('vesting-accel-combined'),

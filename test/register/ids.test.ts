@@ -13,7 +13,7 @@ import {
   utf8Length,
 } from '../../src/register';
 import type { DerivedRole, IdNamespace } from '../../src/types/register';
-import vectors from '../fixtures/register/v35-test-vectors.json';
+import vectors from '../fixtures/register/v36-test-vectors.json';
 
 function asRole(role: string): DerivedRole {
   const found = DERIVED_ROLES.find((candidate) => candidate === role);
@@ -21,21 +21,7 @@ function asRole(role: string): DerivedRole {
   return found;
 }
 
-const NAMESPACES: readonly IdNamespace[] = [
-  'object',
-  'security',
-  'hold_history',
-  'hold_history_end',
-  'settlement_history',
-  'class_settlement_history',
-  'split_scaled',
-  'split_stated',
-  'split_offset',
-  'unwritten_balance',
-  'written_output',
-  'retired_output',
-  'unwritten_output',
-];
+const NAMESPACES: readonly IdNamespace[] = ['object', 'security'];
 
 function asNamespace(namespace: string): IdNamespace {
   const found = NAMESPACES.find((candidate) => candidate === namespace);
@@ -44,25 +30,17 @@ function asNamespace(namespace: string): IdNamespace {
 }
 
 describe('derived IDs (shared vectors)', () => {
-  test.each(vectors.derived_ids)('$role of $security_id at seq $seq, index $index', (vector) => {
+  test.each(vectors.derived_ids)('$role of $security_id at seq $seq', (vector) => {
     const role = asRole(vector.role);
-    expect(
-      encodeFields([
-        roleNamespace(role),
-        vector.cap_table_id,
-        vector.security_id,
-        String(vector.seq),
-        role,
-        String(vector.index),
-      ])
-    ).toBe(vector.encoding);
+    expect(encodeFields([roleNamespace(role), vector.cap_table_id, vector.security_id, String(vector.seq), role])).toBe(
+      vector.encoding
+    );
     expect(
       deriveId({
         capTableId: vector.cap_table_id,
         securityId: vector.security_id,
         seq: vector.seq,
         role,
-        index: vector.index,
       })
     ).toBe(vector.id);
   });
@@ -84,27 +62,26 @@ describe('derived IDs (shared vectors)', () => {
     ]);
   });
 
-  test('rejects a seq or index that is not a non-negative safe integer, and an unknown role', () => {
-    const input = { capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'event' as const, index: 0 };
+  test('rejects a seq that is not a non-negative safe integer, and an unknown role', () => {
+    const input = { capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'transfer' as const };
     expect(() => deriveId({ ...input, seq: -1 })).toThrow(OcpValidationError);
     expect(() => deriveId({ ...input, seq: 1.5 })).toThrow(OcpValidationError);
-    expect(() => deriveId({ ...input, index: Number.MAX_SAFE_INTEGER + 1 })).toThrow(OcpValidationError);
-    expect(() => deriveId({ ...input, role: asRole('event').toUpperCase() as DerivedRole })).toThrow(
+    expect(() => deriveId({ ...input, seq: Number.MAX_SAFE_INTEGER + 1 })).toThrow(OcpValidationError);
+    expect(() => deriveId({ ...input, role: asRole('transfer').toUpperCase() as DerivedRole })).toThrow(
       'Unknown derived-ID role'
     );
   });
 
   test('a derived ID differs in every field it encodes', () => {
-    const base = { capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'event' as const, index: 0 };
+    const base = { capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'transfer' as const };
     const ids = new Set([
       deriveId(base),
       deriveId({ ...base, capTableId: 'test-2' }),
       deriveId({ ...base, securityId: 'S-A2' }),
       deriveId({ ...base, seq: 1 }),
       deriveId({ ...base, role: 'hold' }),
-      deriveId({ ...base, index: 1 }),
     ]);
-    expect(ids.size).toBe(6);
+    expect(ids.size).toBe(5);
   });
 });
 

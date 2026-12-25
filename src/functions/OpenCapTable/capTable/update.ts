@@ -8,26 +8,18 @@
 
 import { OCP_TEMPLATES, type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
-import { assertCorrections } from '../../../register/corrections';
 import { describeMissingInput, resolveUpdateInputs } from '../../../register/inputs';
 import type { RegisterIndex } from '../../../register/registerIndex';
-import { assertSettled } from '../../../register/unsettled';
 import type { SubmitAndWaitForTransactionResponse } from '../../../types/common';
+import type { OcfStockIssuance } from '../../../types/native';
 import type {
   BookInputs,
   BookWriteResult,
   CapTableCommand,
   CapTableOperationMeta,
-  CreateRecordEntityType,
-  CreateStockCancellationOperation,
-  CreateStockConsolidationOperation,
-  CreateStockConversionOperation,
-  CreateStockReissuanceOperation,
-  CreateStockRepurchaseOperation,
-  CreateStockTransferOperation,
-  StateRestatement,
+  LotCorrection,
+  StockEventWithOutputs,
   UpdateOperation,
-  ValuationUnits,
 } from '../../../types/register';
 import { requireExerciseResult } from '../shared/exerciseResult';
 import {
@@ -39,15 +31,22 @@ import {
   type EnvelopeFields,
 } from './anchorCommand';
 import { bookInputsToDaml, updateOperationToDaml } from './choiceArguments';
-import type { OcfDataTypeFor, OcfDeletableEntityType, OcfEditableEntityType, OcfEntityType } from './entityTypes';
+import type {
+  OcfCreatableEntityType,
+  OcfDataTypeFor,
+  OcfDeletableEntityType,
+  OcfEditableEntityType,
+} from './entityTypes';
 import { decodeUpdateResult } from './results';
 
 const UPDATE_CHOICE = 'CapTable_Update';
 
-/** Correlated entity-kind and native-data tuples `CapTableUpdate.create` takes. */
+/** Correlated entity-kind, native-data and output tuples `CapTableUpdate.create` takes. */
 export type CreateRecordArguments = {
-  [EntityType in CreateRecordEntityType]: readonly [type: EntityType, data: OcfDataTypeFor<EntityType>];
-}[CreateRecordEntityType];
+  [EntityType in OcfCreatableEntityType]: EntityType extends StockEventWithOutputs
+    ? readonly [type: EntityType, data: OcfDataTypeFor<EntityType>, outputs?: readonly OcfStockIssuance[]]
+    : readonly [type: EntityType, data: OcfDataTypeFor<EntityType>];
+}[OcfCreatableEntityType];
 
 /** Correlated entity-kind and native-data tuples `CapTableUpdate.edit` takes. */
 export type EditRecordArguments = {
@@ -64,9 +63,7 @@ export interface CapTableUpdateParams extends CapTableAnchorRef {
   inputs?: BookInputs;
   /**
    * The book's key index, current at the update's submission. When `inputs` are omitted, `build()` resolves them from it
-   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold. It also refuses
-   * corrections that do not hold together (`register.findCorrectionProblems`), and to unfreeze a class while its split
-   * has left anything unsettled (`register.findUnsettled`). Without an index both are for the caller to see.
+   * (`register.resolveUpdateInputs`), refusing an operation on something the book does not hold
    */
   index?: RegisterIndex;
 }
@@ -75,29 +72,12 @@ export interface CapTableUpdateParams extends CapTableAnchorRef {
 export type BuildUpdateCommandParams = CapTableUpdateParams;
 
 const UPDATE_ENVELOPES: Readonly<Record<UpdateOperation['kind'], EnvelopeFields>> = {
-  record: { required: ['kind', 'type', 'data'], optional: [] },
-  stockTransfer: { required: ['kind', 'transfer', 'resulting'], optional: ['balance'] },
-  stockCancellation: { required: ['kind', 'cancellation'], optional: ['balance'] },
-  stockRepurchase: { required: ['kind', 'repurchase'], optional: ['balance'] },
-  stockConversion: { required: ['kind', 'conversion', 'resulting'], optional: ['balance'] },
-  stockReissuance: { required: ['kind', 'reissuance', 'resulting'], optional: [] },
-  stockConsolidation: { required: ['kind', 'consolidation', 'resultingIssuance'], optional: [] },
-  vestingSnapshot: { required: ['kind', 'securityId', 'asOf', 'vested'], optional: [] },
-  preSplitShard: { required: ['kind', 'prefix'], optional: [] },
+  create: { required: ['kind', 'type', 'data'], optional: ['outputs'] },
   edit: { required: ['kind', 'type', 'data'], optional: [] },
   delete: { required: ['kind', 'type', 'objectId'], optional: [] },
-  setState: { required: ['kind', 'state'], optional: [] },
-  endState: { required: ['kind', 'securityId'], optional: [] },
-  splitUnitsIssuance: { required: ['kind', 'splitId', 'issuanceId', 'mode'], optional: ['writtenBy'] },
-  splitUnitsEvent: {
-    required: ['kind', 'splitId', 'event', 'originIssuanceIds', 'originOffsets', 'outputIssuanceIds'],
-    optional: [],
-  },
-  splitUnitsHold: { required: ['kind', 'splitId', 'holdId', 'originIssuanceId', 'originOffset'], optional: [] },
-  splitUnitsState: { required: ['kind', 'splitId', 'securityId', 'offset'], optional: [] },
-  freezeClass: { required: ['kind', 'stockClassId'], optional: [] },
-  unfreezeClass: { required: ['kind', 'stockClassId'], optional: ['valuations'] },
-  withdrawSplit: { required: ['kind', 'stockClassId'], optional: [] },
+  correctLot: { required: ['kind', 'lot'], optional: [] },
+  vestingSnapshot: { required: ['kind', 'securityId', 'asOf', 'vested'], optional: [] },
+  splitShard: { required: ['kind', 'prefix'], optional: [] },
 };
 
 function stringField(value: unknown, field: string): string | undefined {
@@ -107,57 +87,28 @@ function stringField(value: unknown, field: string): string | undefined {
 }
 
 function metaOf(index: number, operation: UpdateOperation): CapTableOperationMeta {
-  const meta = (entityType: OcfEntityType | undefined, data: unknown, securityId?: string): CapTableOperationMeta => {
-    const id = stringField(data, 'id');
-    const security = securityId ?? stringField(data, 'security_id');
-    return {
-      index,
-      kind: operation.kind,
-      ...(entityType !== undefined ? { entityType } : {}),
-      ...(id !== undefined ? { id } : {}),
-      ...(security !== undefined ? { securityId: security } : {}),
-    };
-  };
+  const { kind } = operation;
   switch (operation.kind) {
-    case 'record':
-    case 'edit':
-      return meta(operation.type, operation.data);
-    case 'stockTransfer':
-      return meta('stockTransfer', operation.transfer);
-    case 'stockCancellation':
-      return meta('stockCancellation', operation.cancellation);
-    case 'stockRepurchase':
-      return meta('stockRepurchase', operation.repurchase);
-    case 'stockConversion':
-      return meta('stockConversion', operation.conversion);
-    case 'stockReissuance':
-      return meta('stockReissuance', operation.reissuance);
-    case 'stockConsolidation':
-      return meta(
-        'stockConsolidation',
-        operation.consolidation,
-        stringField(operation.resultingIssuance, 'security_id')
-      );
-    case 'preSplitShard':
-      return { index, kind: operation.kind, id: operation.prefix };
+    case 'create':
+    case 'edit': {
+      const id = stringField(operation.data, 'id');
+      const securityId = stringField(operation.data, 'security_id');
+      return {
+        index,
+        kind,
+        entityType: operation.type,
+        ...(id !== undefined ? { id } : {}),
+        ...(securityId !== undefined ? { securityId } : {}),
+      };
+    }
     case 'delete':
-      return { index, kind: operation.kind, entityType: operation.type, id: operation.objectId };
-    case 'setState':
-      return { index, kind: operation.kind, securityId: operation.state.security_id };
+      return { index, kind, entityType: operation.type, id: operation.objectId };
+    case 'correctLot':
+      return { index, kind, securityId: operation.lot.security_id };
     case 'vestingSnapshot':
-    case 'endState':
-    case 'splitUnitsState':
-      return { index, kind: operation.kind, securityId: operation.securityId };
-    case 'splitUnitsIssuance':
-      return { index, kind: operation.kind, id: operation.issuanceId };
-    case 'splitUnitsEvent':
-      return { index, kind: operation.kind, id: operation.event.objectId };
-    case 'splitUnitsHold':
-      return { index, kind: operation.kind, id: operation.holdId };
-    case 'freezeClass':
-    case 'unfreezeClass':
-    case 'withdrawSplit':
-      return { index, kind: operation.kind, id: operation.stockClassId };
+      return { index, kind, securityId: operation.securityId };
+    case 'splitShard':
+      return { index, kind, id: operation.prefix };
   }
 }
 
@@ -172,7 +123,7 @@ function metaOf(index: number, operation: UpdateOperation): CapTableOperationMet
  * const { command, disclosedContracts, actAs } = new CapTableUpdate({ capTableContractId, transferAgent, index })
  *   .create('stakeholder', stakeholder)
  *   .create('stockIssuance', issuance)
- *   .stockTransfer({ transfer, resulting: [toBuyer], balance })
+ *   .create('stockTransfer', transfer, [toBuyer, balance])
  *   .build();
  * ```
  */
@@ -186,41 +137,14 @@ export class CapTableUpdate {
     this.params = params;
   }
 
-  /** Add an OCF record (`ApplyRecord`): any kind but the issuer, the hold pair and the bundled stock events. */
+  /**
+   * Write an OCF record: any kind but the issuer and the hold pair. A stock event ends the lots it is on and takes the
+   * issuances it writes as `outputs`: its resulting ones in its order, then, when shares remain, its balance.
+   */
   create(...args: CreateRecordArguments): this {
-    const [type, data] = args;
+    const [type, data, outputs] = args;
     // The tuple is correlated by construction; the union of tuples cannot be re-correlated by type.
-    return this.add({ kind: 'record', type, data } as UpdateOperation);
-  }
-
-  /** Add a stock transfer with its resulting issuances and, when shares remain, its balance. */
-  stockTransfer(operation: Omit<CreateStockTransferOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockTransfer' });
-  }
-
-  /** Add a stock cancellation with, when shares remain, its balance. */
-  stockCancellation(operation: Omit<CreateStockCancellationOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockCancellation' });
-  }
-
-  /** Add a stock repurchase with, when shares remain, its balance. */
-  stockRepurchase(operation: Omit<CreateStockRepurchaseOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockRepurchase' });
-  }
-
-  /** Add a stock conversion with its resulting issuances and, when shares remain, its balance. */
-  stockConversion(operation: Omit<CreateStockConversionOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockConversion' });
-  }
-
-  /** Add a stock reissuance with its resulting issuances. */
-  stockReissuance(operation: Omit<CreateStockReissuanceOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockReissuance' });
-  }
-
-  /** Add a stock consolidation with its resulting issuance. */
-  stockConsolidation(operation: Omit<CreateStockConsolidationOperation, 'kind'>): this {
-    return this.add({ ...operation, kind: 'stockConsolidation' });
+    return this.add({ kind: 'create', type, data, ...(outputs !== undefined ? { outputs } : {}) } as UpdateOperation);
   }
 
   /** Record the TA's vested quantity of a security on vesting terms as of a date. */
@@ -229,44 +153,24 @@ export class CapTableUpdate {
   }
 
   /** Split an ID shard by its next bit. */
-  preSplitShard(prefix: string): this {
-    return this.add({ kind: 'preSplitShard', prefix });
+  splitShard(prefix: string): this {
+    return this.add({ kind: 'splitShard', prefix });
   }
 
-  /** Replace a record with new data under the same type and OCF ID (`RestateEdit`). */
+  /** Replace a record with new data under the same type and OCF ID. */
   edit(...args: EditRecordArguments): this {
     const [type, data] = args;
     return this.add({ kind: 'edit', type, data } as UpdateOperation);
   }
 
-  /** Delete a record and release its ID (`RestateDelete`). */
+  /** Delete a record and release its IDs. Deleting a stock event reopens the lots it ended. */
   delete(type: OcfDeletableEntityType, objectId: string): this {
     return this.add({ kind: 'delete', type, objectId });
   }
 
-  /** Replace a security's state with its successor, or recreate the state of one whose consuming record goes. */
-  setState(state: StateRestatement): this {
-    return this.add({ kind: 'setState', state });
-  }
-
-  /** End a security's state, with the deletion of its origin issuance in this update. */
-  endState(securityId: string): this {
-    return this.add({ kind: 'endState', securityId });
-  }
-
-  /** Freeze a stock class ahead of recording a split on it. */
-  freezeClass(stockClassId: string): this {
-    return this.add({ kind: 'freezeClass', stockClassId });
-  }
-
-  /** Unfreeze a stock class once every record its split left in pre-split units is settled. */
-  unfreezeClass(stockClassId: string, valuations: ValuationUnits[] = []): this {
-    return this.add({ kind: 'unfreezeClass', stockClassId, valuations });
-  }
-
-  /** Withdraw the split whose window is open on a stock class while nothing was settled for it. */
-  withdrawSplit(stockClassId: string): this {
-    return this.add({ kind: 'withdrawSplit', stockClassId });
+  /** State a lot's vesting and last event date, brought up to its class's splits (`register.withLotCorrections`). */
+  correctLot(lot: LotCorrection): this {
+    return this.add({ kind: 'correctLot', lot });
   }
 
   /** Add a pre-built operation, checked exactly (its kind's fields, nothing else) for untyped callers. */
@@ -302,9 +206,7 @@ export class CapTableUpdate {
    * Build the `CapTable_Update` command without submitting it: submit it as `actAs` (the transfer agent).
    *
    * @throws OcpValidationError for an update without operations, as the ledger refuses it, for a payload that is not
-   * JSON-safe, when neither inputs nor an index are given, as `register.resolveUpdateInputs` refuses an operation on
-   * something the book does not hold, for corrections that do not hold together, and for a class unfrozen before its
-   * split is settled
+   * JSON-safe, when neither inputs nor an index are given, and for an operation on something the book does not hold
    */
   build(): CapTableCommand {
     if (this.encoded.length === 0) {
@@ -312,11 +214,7 @@ export class CapTableUpdate {
         code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
       });
     }
-    const { batchId, index } = this.params;
-    if (index !== undefined) {
-      assertCorrections(index, this.operations);
-      assertSettled(index, this.operations);
-    }
+    const { batchId } = this.params;
     const choiceArgument: Fairmint.OpenCapTable.CapTable.CapTable_Update = {
       batch_id: batchId === undefined || batchId === null ? null : requireText(batchId, 'batchId'),
       inputs: bookInputsToDaml(this.inputs()),

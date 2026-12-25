@@ -15,7 +15,6 @@ import { OcpClient } from '../../../src/OcpClient';
 import type { OcfIssuer } from '../../../src/types/native';
 import type { CreateCapTableResult, OcpFactoryIdentity } from '../../../src/types/setup';
 
-/** Result of deploying the OCP packages. */
 export interface DeploymentResult {
   /** Package IDs present on the ledger after deployment */
   packageIds: string[];

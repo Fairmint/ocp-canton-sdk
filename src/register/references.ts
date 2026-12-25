@@ -1,13 +1,13 @@
 /**
  * What an OCF record points at, as `CapTable_Update` reads it (a port of `Fairmint.OpenCapTable.References`): the
- * references the ledger checks when a record is written, and the securities a stock record is on, consumed or names as
- * its outputs. References the ledger only stores (a document's related objects, a financing's issuances, legends, ...)
- * are not listed.
+ * references the ledger checks when a record is written, what it does to the securities it names, and the securities a
+ * stock event ends and names as its outputs. References the ledger only stores (a document's related objects, a
+ * financing's issuances, legends, ...) are not listed.
  */
 
+import { ENTITY_REGISTRY } from '../functions/OpenCapTable/capTable/batchTypes';
 import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
-import type { OcfStockIssuance } from '../types/native';
-import type { UpdateOperation } from '../types/register';
+import type { OcfObjectKey, UpdateOperation } from '../types/register';
 
 /** The issuance kinds, of every instrument, whose `security_id` names a security. */
 export const ISSUANCE_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
@@ -28,14 +28,6 @@ const CONSUMING_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'stockConsolidation',
 ]);
 
-/** Records on a security that leave it outstanding, and that a lot without a state may still take. */
-export const NON_CONSUMING_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
-  'stockAcceptance',
-  'vestingStart',
-  'vestingEvent',
-  'vestingAcceleration',
-]);
-
 const STOCK_CLASS_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'stockIssuance',
   'equityCompensationIssuance',
@@ -43,8 +35,6 @@ const STOCK_CLASS_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'stockClassConversionRatioAdjustment',
   'stockClassSplit',
 ]);
-
-const INSTRUMENT_EVENT = /^(convertible|warrant|equityCompensation)(?!Issuance$)/;
 
 /** A record named by its entity kind and object ID. */
 export interface RecordName {
@@ -55,8 +45,8 @@ export interface RecordName {
 /** The references of one record that the ledger checks. */
 export interface RecordReferences {
   records: RecordName[];
-  /** Securities whose issuance must exist */
-  securities: string[];
+  /** The security whose issuance must have the conversion or exercise trigger the record names, or `null` */
+  triggerOf: string | null;
 }
 
 function text(data: Record<string, unknown>, field: string): string[] {
@@ -73,7 +63,7 @@ function fieldsOf(data: object): Record<string, unknown> {
   return data as Record<string, unknown>;
 }
 
-/** The records and securities a record names that must exist when it is written. */
+/** What a record names that must exist when it is written, but for the securities it is on ({@link usesOf}). */
 export function referencesOf(entityType: OcfEntityType, record: object): RecordReferences {
   const data = fieldsOf(record);
   const records: RecordName[] = [];
@@ -97,10 +87,81 @@ export function referencesOf(entityType: OcfEntityType, record: object): RecordR
   }
   if (entityType === 'issuerAuthorizedSharesAdjustment') name('issuer', text(data, 'issuer_id'));
   if (entityType === 'stockReissuance') name('stockClassSplit', text(data, 'split_transaction_id'));
-  const securities = INSTRUMENT_EVENT.test(entityType)
-    ? [...text(data, 'security_id'), ...texts(data, 'resulting_security_ids'), ...text(data, 'balance_security_id')]
-    : [];
-  return { records, securities: [...new Set(securities)] };
+  const triggers = entityType === 'convertibleConversion' || entityType === 'warrantExercise';
+  return { records, triggerOf: triggers ? (text(data, 'security_id')[0] ?? null) : null };
+}
+
+/** The key of a record. */
+export function objectKeyOf(entityType: OcfEntityType, objectId: string): OcfObjectKey {
+  return { objectType: ENTITY_REGISTRY[entityType].objectType, objectId };
+}
+
+/**
+ * What a record does to a security it names (`UseKind`): it ends it, creates it (a transfer's result, or an event's
+ * balance), acts on it on a date that may not be after its end, results in it without writing it, or only names it.
+ */
+export type UseKind = 'ends' | 'creates' | 'acts' | 'results' | 'names';
+
+/** One use a record makes of a security. */
+export interface SecurityUse {
+  securityId: string;
+  kind: UseKind;
+}
+
+const INSTRUMENT_EVENT =
+  /^(convertible|warrant|equityCompensation|stock(?=Acceptance))(Acceptance|Cancellation|Conversion|Exercise|Release|Repricing|Retraction|Transfer)$/;
+
+/**
+ * What a record does to the securities it names (`usesOf`). The lots that a stock event ends and writes are its
+ * operation's; {@link stockEventUses} gives the rest.
+ *
+ * A transfer, a retraction and a conversion end the security, and so does a cancellation that names a balance. An
+ * exercise, a release, a repricing and a cancellation without a balance leave it outstanding.
+ */
+export function usesOf(entityType: OcfEntityType, record: object): SecurityUse[] {
+  const data = fieldsOf(record);
+  const uses = (kind: UseKind, ids: readonly string[]): SecurityUse[] =>
+    [...new Set(ids)].map((securityId) => ({ securityId, kind }));
+  const on = text(data, 'security_id');
+  if (entityType === 'vestingStart' || entityType === 'vestingEvent' || entityType === 'vestingAcceleration') {
+    return uses('names', on);
+  }
+  const event = INSTRUMENT_EVENT.exec(entityType)?.[2];
+  if (event === undefined) return [];
+  const balance = text(data, 'balance_security_id');
+  const results = texts(data, 'resulting_security_ids');
+  switch (event) {
+    case 'Acceptance':
+      return uses('names', on);
+    case 'Retraction':
+      return uses('ends', on);
+    case 'Cancellation':
+      return [...uses(balance.length === 0 ? 'acts' : 'ends', on), ...uses('creates', balance)];
+    case 'Transfer':
+      return [
+        ...uses('ends', on),
+        ...uses(
+          'creates',
+          results.filter((id) => !balance.includes(id))
+        ),
+        ...uses('creates', balance),
+      ];
+    case 'Conversion':
+      return [...uses('ends', on), ...uses('results', results), ...uses('creates', balance)];
+    default:
+      return [...uses('acts', on), ...uses('results', results)];
+  }
+}
+
+/** The balance an event on a convertible, warrant or equity compensation security names, with the security it is on. */
+export function nonStockBalanceOf(
+  entityType: OcfEntityType,
+  record: object
+): { source: string; balance: string } | null {
+  if (!INSTRUMENT_EVENT.test(entityType)) return null;
+  const [source] = text(fieldsOf(record), 'security_id');
+  const [balance] = text(fieldsOf(record), 'balance_security_id');
+  return source === undefined || balance === undefined ? null : { source, balance };
 }
 
 /** The stock securities a record ended. */
@@ -136,9 +197,21 @@ export function outputSecurities(entityType: OcfEntityType, record: object): str
   return [...new Set([...resultingSecurities(entityType, record), ...(balance === null ? [] : [balance])])];
 }
 
-/** Whether a stock event may name another instrument's security among its results, without writing it. */
-export function namesAnyInstrument(entityType: OcfEntityType): boolean {
-  return entityType === 'stockConversion' || entityType === 'stockReissuance';
+/**
+ * Whether a stock event may name a result that it does not write: another event's lot or, for a conversion or a
+ * reissuance, another instrument's security.
+ */
+export function sharesResults(entityType: OcfEntityType): boolean {
+  return RESULTING_TYPES.has(entityType);
+}
+
+/** The securities a stock event names without having written them: `wrote` lists those it wrote. */
+export function stockEventUses(entityType: OcfEntityType, record: object, wrote: readonly string[]): SecurityUse[] {
+  const written = new Set(wrote);
+  const results = new Set(resultingSecurities(entityType, record));
+  return outputSecurities(entityType, record)
+    .filter((securityId) => !written.has(securityId))
+    .map((securityId) => ({ securityId, kind: results.has(securityId) ? 'results' : 'names' }));
 }
 
 /** A record's entity kind and native data. */
@@ -147,51 +220,11 @@ export interface NamedRecord {
   data: object;
 }
 
-/** The records an operation creates, in the order the ledger writes them. */
+/** The records an operation creates, in the order the ledger writes them: a stock event's outputs after it. */
 export function createdRecords(operation: UpdateOperation): NamedRecord[] {
-  const issuances = (list: readonly OcfStockIssuance[], balance?: OcfStockIssuance | null): NamedRecord[] =>
-    [...list, ...(balance === undefined || balance === null ? [] : [balance])].map((data) => ({
-      entityType: 'stockIssuance',
-      data,
-    }));
-  switch (operation.kind) {
-    case 'record':
-      return [{ entityType: operation.type, data: operation.data }];
-    case 'stockTransfer':
-      return [
-        { entityType: 'stockTransfer', data: operation.transfer },
-        ...issuances(operation.resulting, operation.balance),
-      ];
-    case 'stockCancellation':
-      return [{ entityType: 'stockCancellation', data: operation.cancellation }, ...issuances([], operation.balance)];
-    case 'stockRepurchase':
-      return [{ entityType: 'stockRepurchase', data: operation.repurchase }, ...issuances([], operation.balance)];
-    case 'stockConversion':
-      return [
-        { entityType: 'stockConversion', data: operation.conversion },
-        ...issuances(operation.resulting, operation.balance),
-      ];
-    case 'stockReissuance':
-      return [{ entityType: 'stockReissuance', data: operation.reissuance }, ...issuances(operation.resulting)];
-    case 'stockConsolidation':
-      return [
-        { entityType: 'stockConsolidation', data: operation.consolidation },
-        ...issuances([operation.resultingIssuance]),
-      ];
-    case 'vestingSnapshot':
-    case 'preSplitShard':
-    case 'edit':
-    case 'delete':
-    case 'setState':
-    case 'endState':
-    case 'splitUnitsIssuance':
-    case 'splitUnitsEvent':
-    case 'splitUnitsHold':
-    case 'splitUnitsState':
-    case 'freezeClass':
-    case 'unfreezeClass':
-    case 'withdrawSplit':
-    default:
-      return [];
-  }
+  if (operation.kind !== 'create') return [];
+  return [
+    { entityType: operation.type, data: operation.data },
+    ...(operation.outputs ?? []).map((data): NamedRecord => ({ entityType: 'stockIssuance', data })),
+  ];
 }

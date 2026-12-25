@@ -76,35 +76,35 @@
     "@daml/types": "3.5.2",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@apidevtools/json-schema-ref-parser": "16.0.2",
+    "@apidevtools/json-schema-ref-parser": "16.1.8",
     "@eslint/eslintrc": "3.3.7",
-    "@fairmint/canton-dev-tools": "0.2.6",
-    "@fairmint/canton-node-sdk": "0.0.316",
-    "@fairmint/open-captable-protocol-daml-js": "0.5.15",
+    "@fairmint/canton-dev-tools": "0.2.9",
+    "@fairmint/canton-node-sdk": "0.0.329",
+    "@fairmint/open-captable-protocol-daml-js": "0.6.0",
     "@types/jest": "30.0.0",
-    "@types/node": "26.5.1",
-    "@typescript-eslint/eslint-plugin": "8.59.0",
-    "@typescript-eslint/parser": "8.59.0",
-    "eslint": "9.39.2",
-    "eslint-config-prettier": "10.1.8",
-    "eslint-import-resolver-typescript": "4.4.5",
+    "@types/node": "26.6.12",
+    "@typescript-eslint/eslint-plugin": "8.77.0",
+    "@typescript-eslint/parser": "8.77.0",
+    "eslint": "9.39.5",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-import-resolver-typescript": "4.4.6",
     "eslint-plugin-import": "2.32.0",
     "eslint-plugin-unused-imports": "4.4.1",
-    "fast-check": "4.10.0",
-    "jest": "30.5.1",
-    "prettier": "3.9.6",
+    "fast-check": "4.11.1",
+    "jest": "30.5.2",
+    "prettier": "3.10.3",
     "prettier-plugin-organize-imports": "4.3.0",
-    "prettier-plugin-packagejson": "3.0.2",
-    "ts-jest": "29.4.12",
+    "prettier-plugin-packagejson": "3.1.0",
+    "ts-jest": "29.4.15",
     "ts-node": "10.9.2",
     "typescript": "6.0.3"
   },
   "peerDependencies": {
     "@fairmint/canton-node-sdk": ">=0.0.275 <0.1.0",
-    "@fairmint/open-captable-protocol-daml-js": ">=0.5.15 <0.6.0"
+    "@fairmint/open-captable-protocol-daml-js": ">=0.6.0 <0.7.0"
   },
   "publishConfig": {
     "access": "public"

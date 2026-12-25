@@ -119,6 +119,10 @@ export const OCF_BOOK_RULES = {
     'prose',
     'An event takes part of a security and names no balance security. OCF allows it, and the remainder stays in the same security.'
   ),
+  stock_partial_without_balance: error(
+    'ledger',
+    'An event takes part of a stock security and names no balance security. OCF allows it, but the register refuses it, because each lot ends with its event.'
+  ),
   balance_on_full_event: warning('prose', 'An event names a balance security although nothing remains.'),
   balance_quantity: error('accounting', 'A balance security does not hold what remains of its source.'),
   transfer_results: error('accounting', 'The results of a transfer do not add up to the quantity transferred.'),

@@ -8,15 +8,11 @@ import {
 } from './OcpError';
 
 export interface OcpContractErrorOptions {
-  /** The contract ID involved in the error */
   contractId?: string;
-  /** The DAML template ID */
   templateId?: string;
-  /** The choice being exercised when the error occurred */
   choice?: string;
-  /** The original error that caused this error */
   cause?: Error;
-  /** Specific contract error code (defaults to CHOICE_FAILED) */
+  /** Defaults to CHOICE_FAILED */
   code?: OcpErrorCode;
   /**
    * Whether resubmitting the same command can succeed (default false). The SDK never resubmits; a caller that
@@ -25,27 +21,14 @@ export interface OcpContractErrorOptions {
   retryable?: boolean;
   /** Structured failure classification override */
   classification?: string;
-  /** Additional structured diagnostics context */
   context?: OcpErrorContext;
 }
 
 /**
- * Errors from Canton/DAML contract interactions.
- *
- * Thrown when contract operations fail, such as exercising a choice,
- * fetching contract data, or when expected results are not found in
- * transactions.
+ * A Canton/DAML contract operation failed, such as exercising a choice, fetching contract data, or finding an expected
+ * result in a transaction.
  *
  * @example
- * ```typescript
- * throw new OcpContractError('CapTable_Apply result not found in transaction', {
- *   contractId: capTableContractId,
- *   choice: 'CapTable_Apply',
- *   code: OcpErrorCodes.RESULT_NOT_FOUND,
- * });
- * ```
- *
- * @example Catching contract errors
  * ```typescript
  * try {
  *   await ocp.OpenCapTable.stakeholder.get({ contractId });
@@ -58,13 +41,10 @@ export interface OcpContractErrorOptions {
  * ```
  */
 export class OcpContractError extends OcpError {
-  /** The contract ID involved in the error */
   readonly contractId?: string;
 
-  /** The DAML template ID */
   readonly templateId?: string;
 
-  /** The choice being exercised when the error occurred */
   readonly choice?: string;
 
   /** Whether resubmitting the same command can succeed. Deterministic failures, such as a rejection, are not. */

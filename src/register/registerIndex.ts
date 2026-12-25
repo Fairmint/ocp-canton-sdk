@@ -2,8 +2,8 @@
  * The key index of one OpenCapTable-v36 book: the keys the Ledger API cannot filter by, kept off the ledger.
  *
  * Contract keys do not help on Canton 3.4 (none) or 3.5 (not unique), so readers keep (cap table, object type and ID) and
- * (cap table, security ID) themselves, key on the full `Context`, and use each state's `seq` and
- * `origin_transaction_id` to check that they hold every record for a security. One index holds one book: the contracts
+ * (cap table, security ID) themselves, key on the full `Context`, and use each lot's `seq` and
+ * `issuance_id` to check that they hold every record for a security. One index holds one book: the contracts
  * whose `Context` is its anchor's.
  */
 
@@ -12,24 +12,27 @@ import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTyp
 import type { CantonRecordIndex, CantonSecurityHolder } from '../functions/OpenCapTable/capTable/types';
 import type {
   AdmittedRegisterContract,
+  OpenHold,
+  RecordedSplit,
   RegisterAnchor,
+  RegisterClassSplits,
   RegisterContext,
-  RegisterEpoch,
   RegisterIndexFlag,
-  RegisterOpenHold,
+  RegisterLot,
+  RegisterNonStock,
   RegisterRecord,
   RegisterRecordOf,
   RegisterRejectedContract,
   RegisterShard,
-  RegisterState,
   RegisterTransaction,
   RegisterTransactionResult,
+  StockLotState,
 } from '../types/register';
 import { admitContract } from './admission';
 import { contextKey, rejectedContract, sameContext } from './admissionRules';
 import { requireDate } from './dates';
 import { coveringShardPrefix } from './ids';
-import { isVoidedHold, scaleQuantityAcross, splitsOnOrBefore } from './splits';
+import { isCurrentLot, scaleQuantityAcross, splitsDatedIn } from './splits';
 
 /** How to build a {@link RegisterIndex}. */
 export interface RegisterIndexOptions {
@@ -39,7 +42,8 @@ export interface RegisterIndexOptions {
   offset: number;
   /**
    * Keep each OCF record's native data (default `true`). A consumer that streams a large book through `onContract`
-   * can set it to `false`: the index then keeps every key, state, epoch and shard, but no record data.
+   * can set it to `false`: the index then keeps every key, lot, other security, split list and shard, but no
+   * record data.
    */
   retainPayloads?: boolean;
 }
@@ -88,8 +92,8 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * The key index of one book (one `Context`): its anchor, records by object ID, issuances by security ID, states by
- * security ID, epochs by class and shards by prefix, kept current by {@link RegisterIndex.applyTransaction}.
+ * The key index of one book (one `Context`): its anchor, records by object ID, issuances by security ID, lots and other
+ * securities by security ID, split lists by class and shards by prefix, kept current by {@link RegisterIndex.applyTransaction}.
  *
  * Accessors return the one contract under a key, or `null`; under a key that holds more than one contract (which
  * {@link RegisterIndex.flags} reports) they throw rather than pick one.
@@ -108,11 +112,13 @@ export class RegisterIndex {
   private readonly recordsByType = new Map<OcfEntityType, Set<string>>();
   private readonly issuancesBySecurityId = new Map<string, Set<string>>();
   private readonly recordsBySecurityId = new Map<string, Set<string>>();
-  private readonly statesById = new Map<string, RegisterState>();
-  private readonly statesBySecurityId = new Map<string, Set<string>>();
-  private readonly statesByClass = new Map<string, Set<string>>();
-  private readonly epochsById = new Map<string, RegisterEpoch>();
-  private readonly epochsByClass = new Map<string, Set<string>>();
+  private readonly lotsById = new Map<string, RegisterLot>();
+  private readonly lotsBySecurityId = new Map<string, Set<string>>();
+  private readonly lotsByClass = new Map<string, Set<string>>();
+  private readonly nonStockById = new Map<string, RegisterNonStock>();
+  private readonly nonStockBySecurityId = new Map<string, Set<string>>();
+  private readonly classSplitsById = new Map<string, RegisterClassSplits>();
+  private readonly classSplitsByClass = new Map<string, Set<string>>();
   private readonly shardsById = new Map<string, RegisterShard>();
   private readonly shardsByPrefix = new Map<string, Set<string>>();
   private readonly unreadable = new Map<string, RegisterRejectedContract>();
@@ -134,12 +140,20 @@ export class RegisterIndex {
   }
 
   /** How many active contracts of each kind the index holds. */
-  counts(): { anchors: number; records: number; states: number; epochs: number; shards: number } {
+  counts(): {
+    anchors: number;
+    records: number;
+    lots: number;
+    nonStock: number;
+    classSplits: number;
+    shards: number;
+  } {
     return {
       anchors: this.anchors.size,
       records: this.recordsById.size,
-      states: this.statesById.size,
-      epochs: this.epochsById.size,
+      lots: this.lotsById.size,
+      nonStock: this.nonStockById.size,
+      classSplits: this.classSplitsById.size,
       shards: this.shardsById.size,
     };
   }
@@ -149,14 +163,19 @@ export class RegisterIndex {
     return this.recordsById.values();
   }
 
-  /** Every active stock security state. */
-  states(): IterableIterator<RegisterState> {
-    return this.statesById.values();
+  /** Every stock lot, outstanding or ended. */
+  lots(): IterableIterator<RegisterLot> {
+    return this.lotsById.values();
   }
 
-  /** Every active stock class epoch. */
-  epochs(): IterableIterator<RegisterEpoch> {
-    return this.epochsById.values();
+  /** Every convertible, warrant and equity compensation security, outstanding or ended. */
+  nonStock(): IterableIterator<RegisterNonStock> {
+    return this.nonStockById.values();
+  }
+
+  /** Every stock class's recorded splits. */
+  classSplits(): IterableIterator<RegisterClassSplits> {
+    return this.classSplitsById.values();
   }
 
   /** Every active ID shard. */
@@ -178,28 +197,33 @@ export class RegisterIndex {
     return this.collect(this.recordsBySecurityId.get(securityId), this.recordsById);
   }
 
-  /** Every active stock state of a class. */
-  statesOfClass(stockClassId: string): RegisterState[] {
-    return this.collect(this.statesByClass.get(stockClassId), this.statesById);
+  /** Every stock lot of a class, outstanding or ended. */
+  lotsOfClass(stockClassId: string): RegisterLot[] {
+    return this.collect(this.lotsByClass.get(stockClassId), this.lotsById);
   }
 
-  /** Whether the index holds this contract active (an anchor, record, state, epoch or shard of the book). */
+  /** Whether the index holds this contract active (any contract of the book). */
   contains(contractId: string): boolean {
     return (
       this.anchors.has(contractId) ||
       this.recordsById.has(contractId) ||
-      this.statesById.has(contractId) ||
-      this.epochsById.has(contractId) ||
+      this.lotsById.has(contractId) ||
+      this.nonStockById.has(contractId) ||
+      this.classSplitsById.has(contractId) ||
       this.shardsById.has(contractId)
     );
   }
 
-  /** The data of an active record, state or epoch by its contract ID; `null` for any other, and for a record kept without */
+  /**
+   * The data of an active record, lot, other security or split list by its contract ID; `null` for any other, and for a
+   * record kept without
+   */
   payloadOf(contractId: string): object | null {
     return (
       this.recordsById.get(contractId)?.data ??
-      this.statesById.get(contractId)?.state ??
-      this.epochsById.get(contractId)?.epoch ??
+      this.lotsById.get(contractId)?.lot ??
+      this.nonStockById.get(contractId)?.security ??
+      this.classSplitsById.get(contractId)?.classSplits ??
       null
     );
   }
@@ -228,14 +252,23 @@ export class RegisterIndex {
     return this.single(this.issuancesBySecurityId.get(securityId), this.recordsById, `issuance of ${securityId}`);
   }
 
-  /** The active state of a stock security, or `null` when the security is not outstanding. */
-  stateOf(securityId: string): RegisterState | null {
-    return this.single(this.statesBySecurityId.get(securityId), this.statesById, `state of ${securityId}`);
+  /** A stock security's lot, outstanding or ended (`lot.ended`), or `null` when no stock issuance carries the security. */
+  lotOf(securityId: string): RegisterLot | null {
+    return this.single(this.lotsBySecurityId.get(securityId), this.lotsById, `lot of ${securityId}`);
   }
 
-  /** A stock class's epoch, or `null`. */
-  epochOf(stockClassId: string): RegisterEpoch | null {
-    return this.single(this.epochsByClass.get(stockClassId), this.epochsById, `epoch of class ${stockClassId}`);
+  /** A convertible, warrant or equity compensation security, outstanding or ended, or `null`. */
+  nonStockOf(securityId: string): RegisterNonStock | null {
+    return this.single(this.nonStockBySecurityId.get(securityId), this.nonStockById, `contract of ${securityId}`);
+  }
+
+  /** A stock class's recorded splits, or `null` when the book has no such class. */
+  classSplitsOf(stockClassId: string): RegisterClassSplits | null {
+    return this.single(
+      this.classSplitsByClass.get(stockClassId),
+      this.classSplitsById,
+      `splits of class ${stockClassId}`
+    );
   }
 
   /** The shard whose prefix covers a claim hash (64 lowercase hex characters), or `null` when none does. */
@@ -244,42 +277,50 @@ export class RegisterIndex {
     return prefix === null ? null : this.single(this.shardsByPrefix.get(prefix), this.shardsById, `shard ${prefix}`);
   }
 
-  /** The shard with exactly this prefix, or `null` (a pre-split names its shard by prefix). */
+  /** The shard with exactly this prefix, or `null` (a `splitShard` names its shard by prefix). */
   shardAt(prefix: string): RegisterShard | null {
     return this.single(this.shardsByPrefix.get(prefix), this.shardsById, `shard ${prefix}`);
   }
 
   /**
-   * A stock security's quantity in the units of `asOf`: its state's quantity, in the units of its last event date,
+   * A stock security's quantity in the units of `asOf`: its lot's quantity, in the units of its last event date,
    * stepped through each split of its class dated after that and on or before `asOf`, with the shared floor function
-   * (the ledger applies them the same way at the state's next event).
+   * (the ledger applies them the same way at the lot's next event).
    *
-   * @throws OcpContractError when the security has no active state or its class no epoch
-   * @throws OcpValidationError when `asOf` is before the state's last event date
+   * @throws OcpContractError when the security has no outstanding lot
+   * @throws OcpValidationError when `asOf` is before the lot's last event date
    */
   currentQuantity(securityId: string, asOf: string): string {
-    const { state, splits } = this.stateWithSplits(securityId);
+    const { lot, splits } = this.lotWithSplits(securityId);
+    if (lot.ended !== null) {
+      throw new OcpContractError(`Security ${securityId} was ended by ${lot.ended.ended_by.objectId}`, {
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        classification: 'register_lot_ended',
+        context: { capTableId: this.context.cap_table_id, securityId },
+      });
+    }
     requireDate(asOf, 'asOf');
-    if (asOf < state.last_event_date) {
+    if (asOf < lot.last_event_date) {
       throw new OcpValidationError(
         'asOf',
-        `Security ${securityId} is in the units of its last event date ${state.last_event_date}`,
+        `Security ${securityId} is in the units of its last event date ${lot.last_event_date}`,
         { code: OcpErrorCodes.OUT_OF_RANGE, receivedValue: asOf }
       );
     }
-    return scaleQuantityAcross(state.quantity, splits, state.last_event_date, asOf);
+    return scaleQuantityAcross(lot.quantity, splits, lot.last_event_date, asOf);
   }
 
   /**
-   * The holds open on a stock security, each flagged `voided` when a split of its class dated on or before `asOf`
-   * voids it (a settlement hold drawn on `asOf` must carry the split epoch of that date; a stop is never voided).
+   * The holds open on a stock security, as an event on it dated `asOf` finds them: a settlement hold is void when it
+   * already was, or when a split of its class that the lot has yet to apply is dated on or before `asOf`.
    *
-   * @throws OcpContractError when the security has no active state or its class no epoch
+   * @throws OcpContractError when no stock issuance carries the security
    */
-  openHolds(securityId: string, asOf: string): RegisterOpenHold[] {
-    const { state, splits } = this.stateWithSplits(securityId);
+  openHolds(securityId: string, asOf: string): OpenHold[] {
+    const { lot, splits } = this.lotWithSplits(securityId);
     requireDate(asOf, 'asOf');
-    return state.holds.map((hold) => ({ ...hold, voided: isVoidedHold(hold, splits, asOf) }));
+    const due = splitsDatedIn(splits, lot.last_event_date, asOf).length > 0;
+    return lot.holds.map((hold) => ({ ...hold, void: hold.void || (due && hold.hold_type === 'REGISTER_SETTLEMENT') }));
   }
 
   /** The book's records as the minimal {@link CantonRecordIndex} that replication diffing and extraction consume. */
@@ -345,14 +386,18 @@ export class RegisterIndex {
         for (const securityId of record.securityIds) addKey(this.recordsBySecurityId, securityId, contractId);
         return;
       }
-      case 'state':
-        this.statesById.set(contractId, admitted.contract);
-        addKey(this.statesBySecurityId, admitted.contract.state.security_id, contractId);
-        addKey(this.statesByClass, admitted.contract.state.stock_class_id, contractId);
+      case 'lot':
+        this.lotsById.set(contractId, admitted.contract);
+        addKey(this.lotsBySecurityId, admitted.contract.lot.security_id, contractId);
+        addKey(this.lotsByClass, admitted.contract.lot.stock_class_id, contractId);
         return;
-      case 'epoch':
-        this.epochsById.set(contractId, admitted.contract);
-        addKey(this.epochsByClass, admitted.contract.epoch.stock_class_id, contractId);
+      case 'nonStock':
+        this.nonStockById.set(contractId, admitted.contract);
+        addKey(this.nonStockBySecurityId, admitted.contract.security.security_id, contractId);
+        return;
+      case 'classSplits':
+        this.classSplitsById.set(contractId, admitted.contract);
+        addKey(this.classSplitsByClass, admitted.contract.classSplits.stock_class_id, contractId);
         return;
       case 'shard':
         this.shardsById.set(contractId, admitted.contract);
@@ -388,17 +433,23 @@ export class RegisterIndex {
       for (const securityId of record.securityIds) removeKey(this.recordsBySecurityId, securityId, contractId);
       return true;
     }
-    const state = this.statesById.get(contractId);
-    if (state !== undefined) {
-      this.statesById.delete(contractId);
-      removeKey(this.statesBySecurityId, state.state.security_id, contractId);
-      removeKey(this.statesByClass, state.state.stock_class_id, contractId);
+    const lot = this.lotsById.get(contractId);
+    if (lot !== undefined) {
+      this.lotsById.delete(contractId);
+      removeKey(this.lotsBySecurityId, lot.lot.security_id, contractId);
+      removeKey(this.lotsByClass, lot.lot.stock_class_id, contractId);
       return true;
     }
-    const epoch = this.epochsById.get(contractId);
-    if (epoch !== undefined) {
-      this.epochsById.delete(contractId);
-      removeKey(this.epochsByClass, epoch.epoch.stock_class_id, contractId);
+    const nonStock = this.nonStockById.get(contractId);
+    if (nonStock !== undefined) {
+      this.nonStockById.delete(contractId);
+      removeKey(this.nonStockBySecurityId, nonStock.security.security_id, contractId);
+      return true;
+    }
+    const classSplits = this.classSplitsById.get(contractId);
+    if (classSplits !== undefined) {
+      this.classSplitsById.delete(contractId);
+      removeKey(this.classSplitsByClass, classSplits.classSplits.stock_class_id, contractId);
       return true;
     }
     const shard = this.shardsById.get(contractId);
@@ -509,7 +560,7 @@ export class RegisterIndex {
 
   /**
    * What is wrong with the book, computed from the contracts the index holds now. A genuine, completely read book has
-   * no flags, except a `stale_split_epoch` for each lot that an open split window has yet to settle.
+   * no flags, except a `stale_lot` for each lot that a split recorded or corrected behind it has yet to reach.
    */
   flags(): RegisterIndexFlag[] {
     const flags: RegisterIndexFlag[] = [];
@@ -525,50 +576,52 @@ export class RegisterIndex {
     for (const [securityId, ids] of this.issuancesBySecurityId) {
       if (ids.size > 1) flags.push({ kind: 'duplicate_security_id', securityId, contractIds: [...ids] });
     }
-    for (const [securityId, ids] of this.statesBySecurityId) {
-      if (ids.size > 1) flags.push({ kind: 'duplicate_state', securityId, contractIds: [...ids] });
+    const securities = new Set([...this.lotsBySecurityId.keys(), ...this.nonStockBySecurityId.keys()]);
+    for (const securityId of securities) {
+      const contractIds = [
+        ...(this.lotsBySecurityId.get(securityId) ?? []),
+        ...(this.nonStockBySecurityId.get(securityId) ?? []),
+      ];
+      if (contractIds.length > 1) flags.push({ kind: 'duplicate_security', securityId, contractIds });
     }
-    for (const [stockClassId, ids] of this.epochsByClass) {
-      if (ids.size > 1) flags.push({ kind: 'duplicate_epoch', stockClassId, contractIds: [...ids] });
+    for (const [stockClassId, ids] of this.classSplitsByClass) {
+      if (ids.size > 1) flags.push({ kind: 'duplicate_class_splits', stockClassId, contractIds: [...ids] });
     }
     flags.push(...this.shardFlags());
 
-    // Only an active state takes a hold, which raises its `seq` by one, and no hold record is ever deleted. A hold's
-    // cancellation does not count, as a stop cancels a settlement hold in the event that places the stop. Nor do
-    // acceptances and vesting records: written after the lot ended, they raise no `seq` of a state recreated since.
+    // Each issuance has one contract for its security, a lot or the other instruments' own, from its write to its deletion.
+    for (const [securityId, ids] of this.issuancesBySecurityId) {
+      for (const { entityType, objectId, contractId } of this.collect(ids, this.recordsById)) {
+        const contracts = entityType === 'stockIssuance' ? this.lotsBySecurityId : this.nonStockBySecurityId;
+        if (!contracts.has(securityId)) {
+          flags.push({ kind: 'missing_security', securityId, issuanceId: objectId, contractId });
+        }
+      }
+    }
+    for (const { contractId, security } of this.nonStockById.values()) {
+      const { security_id: securityId, issuance } = security;
+      if (!this.issuesSecurity(securityId, issuance.objectId)) {
+        flags.push({ kind: 'missing_issuance', securityId, issuanceId: issuance.objectId, contractId });
+      }
+    }
+    // A hold raises its lot's `seq` by one, and no hold record is ever deleted. A hold's cancellation does not count, as
+    // a stop cancels a settlement hold in the event that places the stop.
     const holdRecords = new Map<string, number>();
     for (const record of this.recordsOf('stockHold')) {
       for (const securityId of record.securityIds) holdRecords.set(securityId, (holdRecords.get(securityId) ?? 0) + 1);
     }
-    for (const { contractId, state } of this.statesById.values()) {
-      if (!this.recordsByKey.has(recordKey('stockIssuance', state.origin_transaction_id))) {
-        flags.push({
-          kind: 'missing_origin',
-          securityId: state.security_id,
-          originTransactionId: state.origin_transaction_id,
-          contractId,
-        });
+    for (const { contractId, lot } of this.lotsById.values()) {
+      const { security_id: securityId, issuance_id: issuanceId, seq } = lot;
+      if (!this.issuesSecurity(securityId, issuanceId)) {
+        flags.push({ kind: 'missing_issuance', securityId, issuanceId, contractId });
       }
-      const count = holdRecords.get(state.security_id) ?? 0;
-      if (state.seq < count) {
-        flags.push({
-          kind: 'seq_below_hold_records',
-          securityId: state.security_id,
-          seq: state.seq,
-          holdRecords: count,
-          contractId,
-        });
+      const count = holdRecords.get(securityId) ?? 0;
+      if (seq < count) {
+        flags.push({ kind: 'seq_below_hold_records', securityId, seq, holdRecords: count, contractId });
       }
-    }
-    for (const ids of this.epochsByClass.values()) {
-      const [entry] = this.collect(ids, this.epochsById);
-      if (ids.size !== 1 || entry === undefined || entry.epoch.splits.length === 0) continue;
-      const { splits, stock_class_id: stockClassId } = entry.epoch;
-      for (const { contractId, state } of this.statesOfClass(stockClassId)) {
-        const expectedSplitEpoch = splitsOnOrBefore(splits, state.last_event_date);
-        const { security_id: securityId, split_epoch: splitEpoch } = state;
-        if (splitEpoch === expectedSplitEpoch) continue;
-        flags.push({ kind: 'stale_split_epoch', securityId, splitEpoch, expectedSplitEpoch, contractId });
+      const [classSplits] = this.collect(this.classSplitsByClass.get(lot.stock_class_id), this.classSplitsById);
+      if (lot.ended === null && classSplits !== undefined && !isCurrentLot(classSplits.classSplits.splits, lot)) {
+        flags.push({ kind: 'stale_lot', securityId, contractId });
       }
     }
     for (const rejection of this.unreadable.values()) {
@@ -616,33 +669,33 @@ export class RegisterIndex {
     return flags;
   }
 
-  private stateWithSplits(securityId: string): {
-    state: RegisterState['state'];
-    splits: RegisterEpoch['epoch']['splits'];
-  } {
-    const entry = this.stateOf(securityId);
+  private issuesSecurity(securityId: string, issuanceId: string): boolean {
+    return this.collect(this.issuancesBySecurityId.get(securityId), this.recordsById).some(
+      (issuance) => issuance.objectId === issuanceId
+    );
+  }
+
+  private lotWithSplits(securityId: string): { lot: StockLotState; splits: readonly RecordedSplit[] } {
+    const entry = this.lotOf(securityId);
     if (entry === null) {
+      throw new OcpContractError(`Security ${securityId} has no lot in cap table ${this.context.cap_table_id}`, {
+        code: OcpErrorCodes.CONTRACT_NOT_FOUND,
+        classification: 'register_lot_not_found',
+        context: { capTableId: this.context.cap_table_id, securityId },
+      });
+    }
+    const classSplits = this.classSplitsOf(entry.lot.stock_class_id);
+    if (classSplits === null) {
       throw new OcpContractError(
-        `Security ${securityId} has no active state in cap table ${this.context.cap_table_id}`,
+        `Stock class ${entry.lot.stock_class_id} has no split list in cap table ${this.context.cap_table_id}`,
         {
           code: OcpErrorCodes.CONTRACT_NOT_FOUND,
-          classification: 'register_state_not_found',
-          context: { capTableId: this.context.cap_table_id, securityId },
+          classification: 'register_class_splits_not_found',
+          context: { capTableId: this.context.cap_table_id, stockClassId: entry.lot.stock_class_id },
         }
       );
     }
-    const epoch = this.epochOf(entry.state.stock_class_id);
-    if (epoch === null) {
-      throw new OcpContractError(
-        `Stock class ${entry.state.stock_class_id} has no epoch in cap table ${this.context.cap_table_id}`,
-        {
-          code: OcpErrorCodes.CONTRACT_NOT_FOUND,
-          classification: 'register_epoch_not_found',
-          context: { capTableId: this.context.cap_table_id, stockClassId: entry.state.stock_class_id },
-        }
-      );
-    }
-    return { state: entry.state, splits: epoch.epoch.splits };
+    return { lot: entry.lot, splits: classSplits.classSplits.splits };
   }
 
   private collect<T>(ids: ReadonlySet<string> | undefined, from: ReadonlyMap<string, T>): T[] {

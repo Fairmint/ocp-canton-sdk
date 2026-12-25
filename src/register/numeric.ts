@@ -16,7 +16,7 @@ import type { SplitRatio } from '../types/register';
 /** Units per 1 at Daml `Decimal` scale. */
 const UNIT = 10n ** 10n;
 /** The largest magnitude 38 digits hold: the bound on every Daml `Numeric` value, in units of its scale. */
-const MAX_NUMERIC = 10n ** 38n - 1n;
+export const MAX_NUMERIC = 10n ** 38n - 1n;
 /** An OCF Numeric's sign is optional and may be an explicit `+` (`^[+-]?[0-9]+(\.[0-9]{1,10})?$`). */
 const DECIMAL_PATTERN = /^([+-]?)(\d+)(?:\.(\d+))?$/;
 const DECIMAL_EXPECTED_TYPE = 'decimal string with at most 28 integer and 10 fractional digits';
@@ -159,53 +159,6 @@ export function floorMulDiv(x: string, a: string, b: string, fieldPath = 'floorM
     ),
     fieldPath
   );
-}
-
-/**
- * ⌊(o + x) · a / b⌋ − ⌊o · a / b⌋ at scale 10, exactly: the shares from `o` to `o + x` of a quantity scaled by a / b, so
- * the pieces of one quantity sum to the scaled whole.
- *
- * @throws OcpValidationError where the ledger's `floorMulDivAt` aborts, or when an operand is not a Daml `Decimal`
- */
-export function floorMulDivAt(o: string, x: string, a: string, b: string, fieldPath = 'floorMulDivAt'): string {
-  const [offset, quantity, numerator, denominator] = [
-    toUnits(o, `${fieldPath}.o`),
-    toUnits(x, `${fieldPath}.x`),
-    toUnits(a, `${fieldPath}.a`),
-    toUnits(b, `${fieldPath}.b`),
-  ];
-  requireOperands('floorMulDivAt', [offset, quantity, numerator], denominator, fieldPath);
-  const scaled = ((offset + quantity) * numerator) / denominator - (offset * numerator) / denominator;
-  return fromUnits(checked(scaled, 'MUL_NUMERIC', fieldPath), fieldPath);
-}
-
-/**
- * (o + x) modulo `b`, in [0, b): an offset {@link floorMulDivAt} reads the same as o + x.
- *
- * @throws OcpValidationError where the ledger's `addOffsetMod` aborts, or when an operand is not a Daml `Decimal`
- */
-export function addOffsetMod(b: string, o: string, x: string, fieldPath = 'addOffsetMod'): string {
-  const [divisor, offset, quantity] = [
-    toUnits(b, `${fieldPath}.b`),
-    toUnits(o, `${fieldPath}.o`),
-    toUnits(x, `${fieldPath}.x`),
-  ];
-  requireOperands('addOffsetMod', [offset, quantity], divisor, fieldPath);
-  return fromUnits((offset + quantity) % divisor, fieldPath);
-}
-
-/** Whether a ratio is a whole number, so that scaling by it never floors. A non-positive ratio is not whole. */
-export function wholeRatio(ratio: SplitRatio): boolean {
-  const numerator = toUnits(ratio.numerator, 'ratio.numerator');
-  const denominator = toUnits(ratio.denominator, 'ratio.denominator');
-  return numerator > 0n && denominator > 0n && numerator % denominator === 0n;
-}
-
-/** Whether two ratios are the same whole number, so that dividing by one and then the other rounds alike either way. */
-export function sameWholeRatio(first: SplitRatio, second: SplitRatio): boolean {
-  if (!wholeRatio(first) || !wholeRatio(second)) return false;
-  const [a, b] = [first, second].map(({ numerator, denominator }) => toUnits(numerator) / toUnits(denominator));
-  return a === b;
 }
 
 /**

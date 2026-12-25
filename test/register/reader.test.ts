@@ -76,7 +76,7 @@ describe('readRegister', () => {
     if (book === undefined) throw new Error('no book');
     expect(book.context).toEqual(CONTEXT);
     expect(book.offset).toBe(42);
-    expect(book.counts()).toEqual({ anchors: 1, records: 6, states: 1, epochs: 1, shards: 256 });
+    expect(book.counts()).toEqual({ anchors: 1, records: 6, lots: 1, nonStock: 0, classSplits: 1, shards: 256 });
     expect(book.anchor).toMatchObject({ contractId: 'cid-anchor', status: 'ACTIVE', createdOffset: 1 });
     expect(book.record('stakeholder', STAKEHOLDER_ID)).toMatchObject({
       entityType: 'stakeholder',
@@ -91,13 +91,15 @@ describe('readRegister', () => {
       objectId: 'test-stock-issuance-founders-001',
       securityIds: [FOUNDERS_SECURITY_ID],
     });
-    expect(book.stateOf(FOUNDERS_SECURITY_ID)?.state).toMatchObject({ seq: 2, quantity: '5000000', derived_ids: true });
-    expect(book.epochOf(COMMON_CLASS_ID)?.epoch).toEqual({
+    expect(book.lotOf(FOUNDERS_SECURITY_ID)?.lot).toMatchObject({
+      seq: 1,
+      quantity: '5000000',
+      settlement_history: true,
+    });
+    expect(book.classSplitsOf(COMMON_CLASS_ID)?.classSplits).toEqual({
       context: CONTEXT,
       stock_class_id: COMMON_CLASS_ID,
-      frozen: false,
       splits: [],
-      split_window: null,
     });
     expect(book.shardFor(STAKEHOLDER_CLAIM)?.shard).toEqual({
       context: CONTEXT,
@@ -383,7 +385,7 @@ describe('readRegister', () => {
       const [book] = snapshot.books;
       expect(book?.retainsPayloads).toBe(false);
       expect([...(book?.records() ?? [])].every((record) => record.data === null)).toBe(true);
-      expect(book?.stateOf(FOUNDERS_SECURITY_ID)?.state.quantity).toBe('5000000');
+      expect(book?.lotOf(FOUNDERS_SECURITY_ID)?.lot.quantity).toBe('5000000');
       // No index entry is the event object the stream delivered.
       expect(book?.record('stakeholder', STAKEHOLDER_ID)).not.toBe(events[2]);
     });

@@ -1,30 +1,12 @@
-/**
- * Shared test harness for integration tests.
- *
- * This module provides a comprehensive setup for all integration tests, including:
- *
- * - DAML package deployment (uploads both OpenCapTable DARs to LocalNet, interfaces first)
- * - Allocation of the issuer, system operator and transfer agent parties of a book
- * - Creation of the OcpFactory that gives each cap table its ID
- *
- * The harness ensures tests run against a fully configured environment with the OCP packages deployed and a factory
- * ready for the three-step setup (see `setupTestBook`). Use createIntegrationTestSuite() to wrap your test describe
- * block.
- */
-
 import { buildIntegrationTestClientConfig } from '@fairmint/canton-dev-tools/testing';
 import type { OcpClient } from '../../../src/OcpClient';
 import type { OcpFactoryIdentity } from '../../../src/types/setup';
 import { createLedgerJsonApiClient } from '../../utils/cantonNodeSdkCompat';
 import { allocateTestParties, createTestFactory, deployOcpPackages, type DeploymentResult } from './contractDeployment';
 
-/** Shared context available to all integration tests. */
 export interface IntegrationTestContext {
-  /** The OCP client instance for interacting with Canton, configured with the harness's factory identity. */
   ocp: OcpClient;
-  /** The party that owns the cap tables the tests create. */
   issuerParty: string;
-  /** The system operator party (signs the factory and the authorizations). */
   systemOperatorParty: string;
   /** The transfer agent party: the only party that writes a book. */
   transferAgentParty: string;
@@ -36,15 +18,13 @@ export interface IntegrationTestContext {
   deployment: DeploymentResult;
 }
 
-/** Internal state managed by the harness. */
 interface HarnessState {
   context: IntegrationTestContext | null;
   initialized: boolean;
   initError: Error | null;
 }
 
-// Use global object to persist state across Jest's module isolation
-// This ensures the harness only initializes once even when running multiple test suites
+// Held on the global object because Jest isolates modules per suite: the harness must initialize only once.
 declare global {
   var __integrationTestHarnessState: HarnessState | undefined;
 }
@@ -55,19 +35,8 @@ const state: HarnessState = global.__integrationTestHarnessState ?? {
   initError: null,
 };
 
-// Store reference in global for persistence across module reloads
 global.__integrationTestHarnessState = state;
 
-/**
- * Initialize the test harness. Called once before all tests.
- *
- * This performs the full setup:
- *
- * 1. Creates the ledger client
- * 2. Deploys the OCP DAML packages (if needed)
- * 3. Allocates distinct issuer, system operator and transfer agent parties
- * 4. Creates the OcpFactory of the run
- */
 async function initializeHarness(): Promise<void> {
   if (state.initialized) {
     if (state.initError) throw state.initError;
@@ -114,11 +83,7 @@ async function initializeHarness(): Promise<void> {
   }
 }
 
-/**
- * Get the current test context.
- *
- * @throws Error if the harness has not been initialized or failed to initialize.
- */
+/** @throws Error if the harness has not been initialized or failed to initialize */
 export function getTestContext(): IntegrationTestContext {
   if (!state.initialized) {
     throw new Error('Test harness not initialized. Call initializeHarness() first.');
@@ -136,41 +101,26 @@ export function getTestContext(): IntegrationTestContext {
 }
 
 /**
- * Create an integration test suite with shared setup.
+ * Define an integration suite that shares one harness. A suite fails, rather than skips, when LocalNet is not running.
  *
- * This is the main entry point for creating integration tests. It handles:
- *
- * - Initializing the test harness before all tests (includes package deployment)
- * - Setting a longer timeout for integration tests
- *
- * Note: If LocalNet is not running, tests will fail (not skip). This is intentional - integration tests should fail
- * clearly when infrastructure is unavailable.
- *
- * @param name - The name of the test suite
- * @param testFn - A function that defines the tests, receives the test context getter
+ * @param testFn - Defines the tests; call the getter it receives inside a test, after setup has run
  */
 export function createIntegrationTestSuite(
   name: string,
   testFn: (getContext: () => IntegrationTestContext) => void
 ): void {
   describe(name, () => {
-    // Set longer timeout for integration tests (5 minutes for deployment)
     jest.setTimeout(300_000);
 
     beforeAll(async () => {
       await initializeHarness();
     });
 
-    // Provide a function to get context (deferred to allow beforeAll to run first)
     testFn(() => getTestContext());
   });
 }
 
-/**
- * Reset the harness state. Useful for testing the harness itself.
- *
- * @internal
- */
+/** @internal */
 export function resetHarnessState(): void {
   state.context = null;
   state.initialized = false;

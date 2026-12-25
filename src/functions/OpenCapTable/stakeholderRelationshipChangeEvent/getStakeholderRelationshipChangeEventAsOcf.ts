@@ -1,7 +1,3 @@
-/**
- * DAML to OCF converter for StakeholderRelationshipChangeEvent.
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
@@ -20,24 +16,13 @@ import {
   type DamlStakeholderRelationshipChangeData,
 } from './damlToOcf';
 
-/** Parameters for getting a stakeholder relationship change event as OCF */
 export type GetStakeholderRelationshipChangeEventAsOcfParams = GetByContractIdParams;
 
-/** Result of getting a stakeholder relationship change event as OCF */
 export interface GetStakeholderRelationshipChangeEventAsOcfResult {
-  /** The OCF-formatted stakeholder relationship change event */
   event: OcfStakeholderRelationshipChangeEvent;
-  /** The contract ID */
   contractId: string;
 }
 
-/**
- * Read a StakeholderRelationshipChangeEvent contract from the ledger and convert to OCF format.
- *
- * @param client - The LedgerJsonApiClient for ledger access
- * @param params - Parameters including the contract ID
- * @returns The OCF-formatted event and contract ID
- */
 export async function getStakeholderRelationshipChangeEventAsOcf(
   client: LedgerJsonApiClient,
   params: GetStakeholderRelationshipChangeEventAsOcfParams

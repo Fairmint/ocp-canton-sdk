@@ -38,26 +38,26 @@ import {
   type IssuerDataInput,
   type LedgerJsonApiClient,
   type LiveOcpFactory,
+  type LotCorrection,
   type OcfEntityDataMap,
   type OcfEntityType,
   type OcfIssuer,
   type OcfObject,
   type OcfStockAcceptance,
   type OcpFactoryIdentity,
+  type OpenHold,
   type PlaceHoldsResult,
   type PlannedDraw,
   type RatioConversionMechanism,
   type RecordedSplit,
   type RegisterIndexFlag,
-  type RegisterOpenHold,
   type RegisterRecord,
   type RegisterRejectedContract,
   type RegisterResult,
   type RegisterTransactionResult,
   type SettlementInTransaction,
-  type StateRestatement,
   type StockClassConversionRight,
-  type StockSecurityState,
+  type StockLotState,
   type SubmitAndWaitForTransactionResponse,
   type UpdateOperation,
   type WarrantExerciseTrigger,
@@ -290,7 +290,7 @@ void publishedInvalidScalarTrigger;
 
 // ── Register primitives (the `register` namespace) and the native ledger-state types ─────────────────────────────
 
-declare const publishedState: StockSecurityState;
+declare const publishedState: StockLotState;
 declare const publishedSplits: RecordedSplit[];
 
 const publishedDerivedId: string = register.deriveId({
@@ -298,11 +298,10 @@ const publishedDerivedId: string = register.deriveId({
   securityId: 'S-A1',
   seq: 0,
   role: 'resulting_security',
-  index: 0,
 });
 // @ts-expect-error derived-ID roles are a fixed vocabulary
-register.deriveId({ capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'issuance', index: 0 });
-const publishedApplied: RegisterResult<StockSecurityState> = register.applySplits(
+register.deriveId({ capTableId: 'test-1', securityId: 'S-A1', seq: 0, role: 'issuance' });
+const publishedApplied: RegisterResult<StockLotState> = register.applySplits(
   publishedSplits,
   '2025-01-10',
   publishedState
@@ -310,9 +309,9 @@ const publishedApplied: RegisterResult<StockSecurityState> = register.applySplit
 const publishedFloor: string = register.floorMulDiv('1000', '250', '1000');
 const publishedUnits: bigint = register.floorMulDivUnits(1n, 1n, 3n);
 const publishedCap: number = register.MAX_CONTRACTS_PER_PURGE;
-const publishedVestingIsTagged: StockSecurityState['vesting'] = { kind: 'on_terms', vesting_terms_id: 'VT-1' };
+const publishedVestingIsTagged: StockLotState['vesting'] = { kind: 'on_terms', vesting_terms_id: 'VT-1' };
 // @ts-expect-error vesting on terms names its vesting terms
-const publishedVestingMissingTerms: StockSecurityState['vesting'] = { kind: 'on_terms' };
+const publishedVestingMissingTerms: StockLotState['vesting'] = { kind: 'on_terms' };
 if (publishedApplied.ok) {
   const appliedQuantity: string = publishedApplied.value.quantity;
   void appliedQuantity;
@@ -360,7 +359,7 @@ const publishedStakeholderType: string | undefined = publishedIndex.record('stak
 // @ts-expect-error an ID alone names no record
 publishedIndex.record('ID-1');
 const publishedFlags: RegisterIndexFlag[] = publishedIndex.flags();
-const publishedHolds: RegisterOpenHold[] = publishedIndex.openHolds('S-A1', '2025-01-10');
+const publishedHolds: OpenHold[] = publishedIndex.openHolds('S-A1', '2025-01-10');
 const publishedQuantity: string = publishedIndex.currentQuantity('S-A1', '2025-01-10');
 // A ledger-effects transaction from the Ledger API client applies as it is.
 const publishedApplyResult: RegisterTransactionResult = publishedIndex.applyTransaction(publishedResponse.transaction);
@@ -456,31 +455,32 @@ declare const publishedStakeholder: OcfEntityDataMap['stakeholder'];
 declare const publishedIssuance: OcfEntityDataMap['stockIssuance'];
 declare const publishedTransfer: OcfEntityDataMap['stockTransfer'];
 declare const publishedIssuer: OcfIssuer;
-declare const publishedRestated: StateRestatement;
+declare const publishedCorrection: LotCorrection;
 
 const publishedInputs: BookInputs = {
-  states: ['state-1'],
-  epochs: ['epoch-1'],
+  lots: ['lot-1'],
+  nonStock: ['non-stock-1'],
+  classSplits: ['splits-1'],
   shards: ['shard-1'],
   records: [{ entityType: 'stakeholder', contractId: 'cid-1' }],
 };
 const publishedAnchor = { capTableContractId: 'anchor-1', transferAgent: 'ta::1220', inputs: publishedInputs };
 const publishedUpdate: CapTableCommand = new CapTableUpdate(publishedAnchor)
   .create('stakeholder', publishedStakeholder)
-  .stockTransfer({ transfer: publishedTransfer, resulting: [publishedIssuance], balance: null })
+  .create('stockTransfer', publishedTransfer, [publishedIssuance])
   .vestingSnapshot({ securityId: 'S-1', asOf: '2025-01-01', vested: '10' })
   .edit('issuer', publishedIssuer)
   .delete('stakeholder', 'SH-1')
-  .setState(publishedRestated)
+  .correctLot(publishedCorrection)
   .build();
 // @ts-expect-error the issuer is written with the cap table, and only edited
 new CapTableUpdate(publishedAnchor).create('issuer', publishedIssuer);
-// @ts-expect-error a bundled stock event is written with its output issuances, never as a plain record
-const publishedPlainTransfer: UpdateOperation = { kind: 'record', type: 'stockTransfer', data: publishedTransfer };
+// @ts-expect-error only a stock event writes issuances with it
+new CapTableUpdate(publishedAnchor).create('stakeholder', publishedStakeholder, [publishedIssuance]);
 const publishedOperations: UpdateOperation[] = [
-  { kind: 'freezeClass', stockClassId: 'CLS-A' },
-  { kind: 'splitUnitsIssuance', splitId: 'SPLIT-1', issuanceId: 'ISS-1', mode: 'stated' },
-  { kind: 'unfreezeClass', stockClassId: 'CLS-A' },
+  { kind: 'create', type: 'stockTransfer', data: publishedTransfer, outputs: [publishedIssuance] },
+  { kind: 'correctLot', lot: publishedCorrection },
+  { kind: 'splitShard', prefix: '00000000' },
 ];
 const publishedBuilt: CapTableCommand = buildUpdateCommand(
   { ...publishedAnchor, batchId: 'batch-1' },
@@ -489,18 +489,16 @@ const publishedBuilt: CapTableCommand = buildUpdateCommand(
 const publishedWritten: BookWriteResult = readUpdateResult(publishedResponse, { capTableContractId: 'anchor-1' });
 const publishedRecordRef: string | undefined = publishedWritten.records[0]?.entityType;
 // @ts-expect-error a builder only builds: the register writer submits, under its lock and checks
-void new CapTableUpdate(publishedAnchor).preSplitShard('00000000').execute();
-// @ts-expect-error a restated state always states accelerated_since_snapshot
-const publishedUnstated: StateRestatement = { ...publishedRestated, accelerated_since_snapshot: undefined };
-// @ts-expect-error and whether the register ever chose an ID under its security
-const publishedUnsure: StateRestatement = { ...publishedRestated, derived_ids: undefined };
+void new CapTableUpdate(publishedAnchor).splitShard('00000000').execute();
+// @ts-expect-error a corrected lot always states its snapshot, `null` for none
+const publishedUnstated: LotCorrection = { ...publishedCorrection, snapshot: undefined };
 const publishedPlaceHolds: CapTableCommand = buildPlaceHoldsCommand({
   ...publishedAnchor,
   holdType: 'REGISTER_SETTLEMENT',
   reference: 'T-1',
   date: '2025-06-02',
   reasonText: 'Trade T-1',
-  lots: [{ security_id: 'S-1', quantity: '100', origin_issuance: 'cid-ISS' }],
+  lots: [{ security_id: 'S-1', quantity: '100', issuance_cid: 'cid-ISS' }],
 });
 const publishedHoldResults: PlaceHoldsResult = readPlaceHoldsResult(publishedResponse);
 const publishedCancel: CapTableCommand = buildCancelHoldsCommand({
@@ -517,16 +515,16 @@ const publishedPurge: CapTableCommand = buildPurgeCommand({
   ],
 });
 
-declare const publishedPlanState: StockSecurityState;
+declare const publishedPlanLot: StockLotState;
 const publishedPlanned: PlannedDraw = register.planDraw({
-  state: publishedPlanState,
-  epochSplits: publishedSplits,
+  lot: publishedPlanLot,
+  splits: publishedSplits,
   settlementId: 'T-1',
   holdId: 'H-1',
   quantity: '750',
   sharePrice: { amount: '2', currency: 'USD' },
   customId: 'BUY-1',
-  originIssuance: { contractId: 'cid-ISS', data: publishedIssuance },
+  issuance: { contractId: 'cid-ISS', data: publishedIssuance },
   date: '2025-06-02',
   capTableId: 'test-1',
 });
@@ -544,21 +542,19 @@ const publishedTerms: DeliveredTerms = readSettleResult(publishedResponse);
 const publishedFound: SettlementInTransaction[] = findSettleResults(publishedResponse.transaction);
 const publishedFirstLot = publishedTerms.lots[0];
 if (publishedFirstLot?.kind === 'draw') {
-  const buyerState: string = publishedFirstLot.buyer_state;
-  const balanceState: string | null = publishedFirstLot.balance_state;
-  void buyerState;
-  void balanceState;
+  const buyerLot: string = publishedFirstLot.buyer_lot;
+  const balanceLot: string | null = publishedFirstLot.balance_lot;
+  void buyerLot;
+  void balanceLot;
 }
 const publishedViaClientUpdate: CapTableUpdate = new OcpClient({
   ledger: publishedLedger,
 }).OpenCapTable.capTable.update(publishedAnchor);
 
 void publishedUpdate;
-void publishedPlainTransfer;
 void publishedBuilt;
 void publishedRecordRef;
 void publishedUnstated;
-void publishedUnsure;
 void publishedPlaceHolds;
 void publishedHoldResults;
 void publishedCancel;
@@ -569,7 +565,7 @@ void publishedViaClientUpdate;
 
 // ── Inputs, the writer, its check and the plan of a whole book ───────────────────────────────────────────────────
 
-const publishedOperation: UpdateOperation = { kind: 'record', type: 'stakeholder', data: publishedStakeholder };
+const publishedOperation: UpdateOperation = { kind: 'create', type: 'stakeholder', data: publishedStakeholder };
 const publishedResolved: register.ResolvedInputs = register.resolveUpdateInputs(publishedIndex, [publishedOperation]);
 const publishedResolvedInputs: BookInputs = publishedResolved.inputs;
 const publishedMissing: register.MissingInput[] = publishedResolved.missing;
@@ -609,7 +605,9 @@ const publishedPlan: register.BookPlan = register.planBook([publishedIssuer, pub
 });
 const publishedPlannedUpdates: UpdateOperation[][] = publishedPlan.updates;
 const publishedNaming: RegisterRecord[] = publishedIndex.recordsNaming('S-A1');
-const publishedClassStates: number = publishedIndex.statesOfClass('CLS-A').length;
+const publishedClassLots: number = publishedIndex.lotsOfClass('CLS-A').length;
+const publishedCorrected: UpdateOperation[] = register.withLotCorrections(publishedIndex, [publishedOperation]);
+const publishedToReview: RegisterRecord[] = register.recordsToReviewForSplit(publishedIndex, 'CLS-A', '2025-01-10');
 
 void publishedResolvedInputs;
 void publishedMissing;
@@ -623,4 +621,6 @@ void publishedOutcomeCode;
 void publishedCheckRule;
 void publishedPlannedUpdates;
 void publishedNaming;
-void publishedClassStates;
+void publishedClassLots;
+void publishedCorrected;
+void publishedToReview;

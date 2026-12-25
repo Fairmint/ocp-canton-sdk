@@ -1,19 +1,3 @@
-/**
- * Integration tests for Issuer operations.
- *
- * Tests the full lifecycle of Issuer entities:
- *
- * - Create issuer (with the cap table) and read back as valid OCF
- * - Data round-trip verification
- * - Edit through `CapTable_Restate`
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
-
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
 import { applyOperations, createTestIssuerData, generateTestId, setupTestBook } from '../utils';
@@ -27,17 +11,14 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
       legal_name: 'Integration Test Corp',
     });
 
-    // Read back the issuer as OCF using the Issuer record's contract ID
     const ocfResult = await ctx.ocp.OpenCapTable.issuer.get({
       contractId: book.issuerContractId,
       readAs: [ctx.transferAgentParty],
     });
 
-    // Validate OCF structure
     expect(ocfResult.data.object_type).toBe('ISSUER');
     expect(ocfResult.data.legal_name).toBe('Integration Test Corp');
 
-    // Validate against official OCF schema
     await validateOcfObject(ocfResult.data);
   });
 
@@ -62,7 +43,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
       readAs: [ctx.transferAgentParty],
     });
 
-    // Verify data round-trip
     expect(ocfResult.data.id).toBe(originalData.id);
     expect(ocfResult.data.legal_name).toBe(originalData.legal_name);
     expect(ocfResult.data.formation_date).toBe(originalData.formation_date);
@@ -76,7 +56,6 @@ createIntegrationTestSuite('Issuer operations', (getContext) => {
   test('edits issuer via CapTable_Restate', async () => {
     const ctx = getContext();
 
-    // Create issuer with initial data
     const originalData = createTestIssuerData({
       id: generateTestId('issuer-restate'),
       legal_name: 'Original Corp Name',

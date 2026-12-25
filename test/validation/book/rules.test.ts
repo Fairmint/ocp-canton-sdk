@@ -486,6 +486,14 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     ],
     [option('o'), optionCancellation('x', 'o', '40')]
   ),
+  stock_partial_without_balance: book(
+    [
+      stock('s'),
+      stockCancellation('x', 's', '40', { balance_security_id: 'b' }),
+      stock('b', { date: D, quantity: '60' }),
+    ],
+    [stock('s'), stockCancellation('x', 's', '40')]
+  ),
   balance_on_full_event: book(
     // A database writes the all-zero UUID where nothing is referenced.
     [stock('s'), stockCancellation('x', 's', '100', { balance_security_id: '00000000-0000-0000-0000-000000000000' })],

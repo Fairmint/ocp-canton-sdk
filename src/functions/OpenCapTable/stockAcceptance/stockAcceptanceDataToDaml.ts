@@ -3,9 +3,6 @@ import type { OcfStockAcceptance } from '../../../types';
 import type { PkgStockAcceptanceOcfData } from '../../../types/daml';
 import { cleanComments, damlDateToDateString, dateStringToDAMLDate } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlStockAcceptanceData {
   id: string;
   date: string;
@@ -34,12 +31,6 @@ export function stockAcceptanceDataToDaml(d: OcfStockAcceptance): PkgStockAccept
   };
 }
 
-/**
- * Convert DAML Stock Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted stock acceptance data
- * @returns The native OCF stock acceptance object
- */
 export function damlStockAcceptanceToNative(damlData: DamlStockAcceptanceData): OcfStockAcceptance {
   return {
     object_type: 'TX_STOCK_ACCEPTANCE',

@@ -1,6 +1,6 @@
 /**
  * The OpenCapTable-v36 register's templates, by module and entity: the 51 OCF record templates of `ENTITY_REGISTRY`,
- * the `CapTable` anchor and the three state templates (`StockSecurity`, `StockClassEpoch`, `OcfIdShard`).
+ * the `CapTable` anchor, `StockLot`, `NonStockSecurity`, `StockClassSplits` and `OcfIdShard`.
  *
  * A reader recognises a contract by its package name and its template's module and entity, in either template-ID form
  * the Ledger API uses (`#OpenCapTable-v36:Module:Entity` or `<package-id>:Module:Entity`): an upgrade of the package
@@ -20,8 +20,9 @@ export const BUNDLED_OPEN_CAP_TABLE_PACKAGE_ID = packageRefOf(
   Fairmint.OpenCapTable.CapTable.CapTable.templateIdWithPackageId
 );
 
-/** The `RegisterContractView.kind` of each register state template. */
-export type RegisterContractViewKind = 'CAP_TABLE' | 'STOCK_SECURITY' | 'STOCK_CLASS_EPOCH' | 'OCF_ID_SHARD';
+/** The `RegisterContractView.kind` of each register template that is no OCF record. */
+export type RegisterContractViewKind =
+  'CAP_TABLE' | 'STOCK_SECURITY' | 'NON_STOCK_SECURITY' | 'STOCK_CLASS_EPOCH' | 'OCF_ID_SHARD';
 
 /** A register template, as a reader recognises it. */
 export type RegisterTemplate =
@@ -32,8 +33,9 @@ export type RegisterTemplate =
       readonly objectType: OcfObjectType;
     }
   | { readonly kind: 'anchor'; readonly moduleEntity: string; readonly viewKind: 'CAP_TABLE' }
-  | { readonly kind: 'state'; readonly moduleEntity: string; readonly viewKind: 'STOCK_SECURITY' }
-  | { readonly kind: 'epoch'; readonly moduleEntity: string; readonly viewKind: 'STOCK_CLASS_EPOCH' }
+  | { readonly kind: 'lot'; readonly moduleEntity: string; readonly viewKind: 'STOCK_SECURITY' }
+  | { readonly kind: 'nonStock'; readonly moduleEntity: string; readonly viewKind: 'NON_STOCK_SECURITY' }
+  | { readonly kind: 'classSplits'; readonly moduleEntity: string; readonly viewKind: 'STOCK_CLASS_EPOCH' }
   | { readonly kind: 'shard'; readonly moduleEntity: string; readonly viewKind: 'OCF_ID_SHARD' };
 
 /** The `Module:Entity` of an interface or template ID, after its first `:`. */
@@ -71,21 +73,26 @@ function buildRegisterTemplates(): ReadonlyMap<string, RegisterTemplate> {
     });
   }
   add({ kind: 'anchor', moduleEntity: requireModuleEntity(OCP_TEMPLATES.capTable), viewKind: 'CAP_TABLE' });
-  add({ kind: 'state', moduleEntity: requireModuleEntity(OCP_TEMPLATES.stockSecurity), viewKind: 'STOCK_SECURITY' });
+  add({ kind: 'lot', moduleEntity: requireModuleEntity(OCP_TEMPLATES.stockLot), viewKind: 'STOCK_SECURITY' });
   add({
-    kind: 'epoch',
-    moduleEntity: requireModuleEntity(OCP_TEMPLATES.stockClassEpoch),
+    kind: 'nonStock',
+    moduleEntity: requireModuleEntity(OCP_TEMPLATES.nonStockSecurity),
+    viewKind: 'NON_STOCK_SECURITY',
+  });
+  add({
+    kind: 'classSplits',
+    moduleEntity: requireModuleEntity(OCP_TEMPLATES.stockClassSplits),
     viewKind: 'STOCK_CLASS_EPOCH',
   });
   add({ kind: 'shard', moduleEntity: requireModuleEntity(OCP_TEMPLATES.ocfIdShard), viewKind: 'OCF_ID_SHARD' });
   return templates;
 }
 
-/** The register's 55 templates by `Module:Entity`. */
+/** The register's 56 templates by `Module:Entity`. */
 export const REGISTER_TEMPLATES: ReadonlyMap<string, RegisterTemplate> = buildRegisterTemplates();
 
 /** The `Module:Entity` of the `OcfObject` interface, which every OCF record template implements. */
 export const OCF_OBJECT_INTERFACE = requireModuleEntity(OCP_INTERFACES.ocfObject);
 
-/** The `Module:Entity` of the `RegisterContract` interface, which the anchor and the state templates implement. */
+/** The `Module:Entity` of the `RegisterContract` interface, which the anchor and the register's other own templates implement. */
 export const REGISTER_CONTRACT_INTERFACE = requireModuleEntity(OCP_INTERFACES.registerContract);

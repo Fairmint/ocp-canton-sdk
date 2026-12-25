@@ -1,4 +1,4 @@
-// Minimal mock of @fairmint/canton-node-sdk to avoid real network
+// Minimal mock of @fairmint/canton-node-sdk; requests without a configured fixture or override throw.
 
 import type { ClientConfig, SubmitAndWaitForTransactionResponse } from '@fairmint/canton-node-sdk';
 import nodePath from 'node:path';
@@ -40,7 +40,6 @@ export class LedgerJsonApiClient {
       const tok = await provider();
       this.lastAuthToken = typeof tok === 'string' ? tok : String(tok);
     }
-    // Check if there's a fixture configured and validate request matches
     const { getCurrentFixture, validateRequestMatchesFixture } = require('../utils/fixtureHelpers');
     const fixture = getCurrentFixture();
     if (fixture) {
@@ -48,7 +47,6 @@ export class LedgerJsonApiClient {
       return fixture.response;
     }
 
-    // No fixture configured - this is an error
     throw new Error(
       `No transaction fixture configured. Use setTransactionFixtureData() in your test setup. ` +
         `Request: ${JSON.stringify(req, null, 2)}`
@@ -56,18 +54,15 @@ export class LedgerJsonApiClient {
   });
 
   public getEventsByContractId = jest.fn((req: { contractId: string }) => {
-    // Allow tests to override via helper
     const override = (this as any).__eventsResponseOverride;
     if (override) return override;
 
-    // Check if there's an events fixture configured
     const { getCurrentEventsFixture } = require('../utils/fixtureHelpers');
     const eventsFixture = getCurrentEventsFixture();
     if (eventsFixture) {
       return eventsFixture;
     }
 
-    // No fixture configured - this is an error
     const error: any = new Error(
       `No events fixture configured. Use setEventsFixtureData() in your test setup. ` + `Contract ID: ${req.contractId}`
     );
@@ -77,11 +72,9 @@ export class LedgerJsonApiClient {
   });
 
   public getActiveContracts = jest.fn(async () => {
-    // Allow tests to override via helper
     const override = (this as any).__activeContractsResponseOverride;
     if (override !== undefined) return Promise.resolve(override);
 
-    // No fixture configured - this is an error (consistent with other mock methods)
     throw new Error(
       `No active contracts fixture configured. Use __setActiveContractsResponse() in your test setup ` +
         `or mock getActiveContracts directly.`
@@ -115,7 +108,6 @@ export class LedgerJsonApiClient {
 export class AuthenticationManager {
   constructor(_config?: ClientConfig) {}
   async getAuthToken(): Promise<string | undefined> {
-    // Mock implementation - returns undefined
     return Promise.resolve(undefined);
   }
 }
@@ -141,21 +133,6 @@ export class BaseClient {
 
 export class ValidatorApiClient extends BaseClient {
   public static __instances: ValidatorApiClient[] = [];
-  public lookupFeaturedAppRight = jest.fn(() => {
-    const path = require('path');
-    const fs = require('fs');
-    const fixturePath = path.join(__dirname, '..', 'fixtures', 'validatorApi', 'featured-app-right.json');
-    const data = JSON.parse(fs.readFileSync(fixturePath, 'utf-8'));
-    return data;
-  });
-  public getAmuletRules = jest.fn(() => {
-    const path = require('path');
-    const fs = require('fs');
-    const fixturePath = path.join(__dirname, '..', 'fixtures', 'validatorApi', 'amulet-rules.json');
-    const data = JSON.parse(fs.readFileSync(fixturePath, 'utf-8'));
-    return data;
-  });
-
   constructor(config: ClientConfig) {
     super('VALIDATOR_API', config);
     (ValidatorApiClient.__instances as any).push(this);
@@ -198,29 +175,10 @@ export class Canton {
   }
 }
 
-// Export the getFeaturedAppRightContractDetails function
-export async function getFeaturedAppRightContractDetails(validatorApi: ValidatorApiClient): Promise<any> {
-  const featuredAppRight = await validatorApi.lookupFeaturedAppRight();
-  if (!featuredAppRight?.featured_app_right) {
-    throw new Error(`No featured app right found for party ${validatorApi.getPartyId()}`);
-  }
-  // The featured-apps endpoint may not include the synchronizer/domain id.
-  // Fallback to amulet rules which reliably expose the domain_id to use as synchronizerId.
-  const amuletRules = await validatorApi.getAmuletRules();
-  const synchronizerIdFromRules = amuletRules?.amulet_rules?.domain_id ?? '';
-  return {
-    contractId: featuredAppRight.featured_app_right.contract_id,
-    createdEventBlob: featuredAppRight.featured_app_right.created_event_blob,
-    synchronizerId: featuredAppRight?.featured_app_right?.domain_id ?? synchronizerIdFromRules,
-    templateId: featuredAppRight.featured_app_right.template_id,
-  };
-}
-
 function templateIdSuffix(templateId: string): string {
   return templateId.includes(':') ? templateId.substring(templateId.indexOf(':') + 1) : templateId;
 }
 
-/** Matches the real SDK helper: returns the flat CreatedEvent payload, or undefined. */
 export function findCreatedEventByTemplateId(response: any, templateId: string): any {
   const events = response?.transaction?.events;
   if (!Array.isArray(events)) return undefined;

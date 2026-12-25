@@ -1,7 +1,3 @@
-/**
- * OCF to DAML converter for StockConsolidation.
- */
-
 import { OcpValidationError } from '../../../errors';
 import type { PkgStockConsolidationOcfData } from '../../../types/daml';
 import type { OcfStockConsolidation } from '../../../types/native';

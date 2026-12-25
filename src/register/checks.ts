@@ -58,7 +58,7 @@ function bookRecords(index: RegisterIndex): Map<string, unknown> {
   return records;
 }
 
-function applyOperation(records: Map<string, unknown>, operation: UpdateOperation, place: number): void {
+function applyOperation(records: Map<string, unknown>, operation: UpdateOperation): void {
   if (operation.kind === 'edit') {
     records.set(recordKey(operation.type, operation.data.id), operation.data);
     return;
@@ -66,14 +66,6 @@ function applyOperation(records: Map<string, unknown>, operation: UpdateOperatio
   if (operation.kind === 'delete') {
     records.delete(recordKey(operation.type, operation.objectId));
     return;
-  }
-  if (operation.kind.startsWith('splitUnits')) {
-    throw new OcpValidationError(
-      `operations[${place}]`,
-      "The check does not compute what settling a split's units changes: validate the book from its source instead, " +
-        'and write the update with `checks: false`',
-      { code: OcpErrorCodes.INVALID_FORMAT, receivedValue: operation.kind }
-    );
   }
   for (const { entityType, data } of createdRecords(operation)) {
     const key = recordKey(entityType, (data as { id: string }).id);
@@ -109,7 +101,7 @@ function writtenIds(operations: readonly UpdateOperation[]): { records: Set<stri
  * The errors an update would add to its book, and the warnings about what it writes, in the order `validateOcfBook`
  * reports them.
  *
- * @throws OcpValidationError when the index holds no payloads, or the update settles a split's units
+ * @throws OcpValidationError when the index holds no payloads
  */
 export function reviewUpdate(
   index: RegisterIndex,
@@ -120,7 +112,7 @@ export function reviewUpdate(
     validateOcfBook([...records.values()], options).violations.filter(({ acknowledged }) => acknowledged === undefined);
   const records = bookRecords(index);
   const before = new Map(records);
-  operations.forEach((operation, place) => applyOperation(records, operation, place));
+  for (const operation of operations) applyOperation(records, operation);
   const after = findingsOf(records);
   const written = writtenIds(operations);
   const warnings = after.filter(
@@ -138,7 +130,7 @@ export function reviewUpdate(
  * The errors an update would add to its book, in the order `validateOcfBook` reports them. An error the book already
  * has, by rule and subject, is not among them; nor is a warning.
  *
- * @throws OcpValidationError when the index holds no payloads, or the update settles a split's units
+ * @throws OcpValidationError when the index holds no payloads
  */
 export function findUpdateViolations(
   index: RegisterIndex,

@@ -21,10 +21,6 @@ export function damlValuationTypeToNative(damlType: string): ValuationType {
   return ocfEnumValue('OcfValuationType', damlType, 'valuation.valuation_type');
 }
 
-/**
- * DAML Valuation data structure.
- * This matches the shape of data returned from DAML contracts.
- */
 export interface DamlValuationData {
   id: string;
   stock_class_id: string;
@@ -37,12 +33,6 @@ export interface DamlValuationData {
   comments: string[];
 }
 
-/**
- * Convert DAML Valuation data to native OCF format.
- *
- * @param d - The DAML valuation data object
- * @returns The native OCF Valuation object
- */
 export function damlValuationToNative(d: DamlValuationData): OcfValuation {
   const boardApprovalDate = optionalDamlDateToDateString(d.board_approval_date, 'valuation.board_approval_date');
   const stockholderApprovalDate = optionalDamlDateToDateString(

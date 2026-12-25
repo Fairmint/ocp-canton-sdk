@@ -3,8 +3,8 @@
  * ledger-effects transactions deliver them (package-id template IDs, package name, signatories, interface views), for
  * one small but consistent OpenCapTable-v36 book.
  *
- * The book (`CONTEXT`, cap table `test-1`) holds an issuer, a stakeholder, a stock class and its epoch, a stock
- * issuance with its state, an acceptance and a settlement hold on that security, and the 256 initial shards, one of
+ * The book (`CONTEXT`, cap table `test-1`) holds an issuer, a stakeholder, a stock class and its splits, a stock
+ * issuance with its lot, an acceptance and a settlement hold on that security, and the 256 initial shards, one of
  * which holds the stakeholder ID's claim.
  */
 
@@ -141,88 +141,124 @@ export function anchorEvent(
   );
 }
 
-export interface StockSecurityPayload {
+export interface StockLotPayload {
   security_id: string;
-  issue_date: string;
-  last_event_date: string;
-  origin_transaction_id: string;
-  quantity: string;
-  seq: string;
-  split_epoch: string;
+  issuance_id: string;
+  written_by: unknown;
   stakeholder_id: string;
   stock_class_id: string;
+  quantity: string;
   vesting: unknown;
-  holds: unknown[];
-  delivery: unknown;
   snapshot: unknown;
-  accelerated_since_snapshot: string | null;
-  derived_ids: boolean;
+  last_event_date: string;
+  splits_applied: unknown[];
+  holds: unknown[];
   hold_events_through: string | null;
   settlement_history: boolean;
+  delivery: unknown;
+  seq: string;
+  references: string;
+  also_from: unknown[];
+  ended: unknown;
 }
 
-export function stateEvent(
+export function lotEvent(
   contractId: string,
-  payload: Partial<StockSecurityPayload> = {},
+  payload: Partial<StockLotPayload> = {},
   options: { context?: RegisterContext } & CreatedEventOverrides = {}
 ): Record<string, unknown> {
   const context = options.context ?? CONTEXT;
-  const state: StockSecurityPayload = {
+  const lot: StockLotPayload = {
     security_id: FOUNDERS_SECURITY_ID,
-    issue_date: '2024-01-15',
-    last_event_date: '2024-02-01',
-    origin_transaction_id: 'test-stock-issuance-founders-001',
-    quantity: '5000000.0000000000',
-    seq: '2',
-    split_epoch: '0',
+    issuance_id: 'test-stock-issuance-founders-001',
+    written_by: null,
     stakeholder_id: 'test-stakeholder-individual-001',
     stock_class_id: COMMON_CLASS_ID,
-    vesting: { tag: 'StockVestingNone', value: {} },
+    quantity: '5000000.0000000000',
+    vesting: { tag: 'LotVestingNone', value: {} },
+    snapshot: null,
+    last_event_date: '2024-02-01',
+    splits_applied: [],
     holds: [
       {
         hold_id: 'hold-1',
         hold_type: 'OcfHoldTypeRegisterSettlement',
         reference: 'settlement-1',
-        split_epoch: '0',
         date: '2024-02-01',
         quantity: '1500.0000000000',
+        void: false,
       },
     ],
-    delivery: null,
-    snapshot: null,
-    accelerated_since_snapshot: null,
-    derived_ids: true,
     hold_events_through: '2024-02-01',
     settlement_history: true,
+    delivery: null,
+    seq: '1',
+    references: '2',
+    also_from: [{ object_type: 'OcfObjectTypeTxStockTransfer', object_id: 'TR-2' }],
+    ended: null,
     ...payload,
   };
   return createdEvent(
     contractId,
-    Fairmint.OpenCapTable.State.StockSecurity.templateId,
-    { context, ...state },
-    [registerContractView({ cap_table_id: context.cap_table_id, kind: 'STOCK_SECURITY', key: state.security_id })],
+    Fairmint.OpenCapTable.StockLot.StockLot.templateId,
+    { context, ...lot },
+    [registerContractView({ cap_table_id: context.cap_table_id, kind: 'STOCK_SECURITY', key: lot.security_id })],
     context,
     options
   );
 }
 
-export function epochEvent(
+export interface NonStockSecurityPayload {
+  security_id: string;
+  issuance: unknown;
+  stakeholder_id: string;
+  written_by: unknown;
+  ended: unknown;
+  references: string;
+}
+
+export function nonStockEvent(
+  contractId: string,
+  payload: Partial<NonStockSecurityPayload> = {},
+  options: { context?: RegisterContext } & CreatedEventOverrides = {}
+): Record<string, unknown> {
+  const context = options.context ?? CONTEXT;
+  const security: NonStockSecurityPayload = {
+    security_id: 'warrant-security-1',
+    issuance: { object_type: 'OcfObjectTypeTxWarrantIssuance', object_id: 'warrant-1' },
+    stakeholder_id: STAKEHOLDER_ID,
+    written_by: null,
+    ended: null,
+    references: '0',
+    ...payload,
+  };
+  return createdEvent(
+    contractId,
+    Fairmint.OpenCapTable.NonStockSecurity.NonStockSecurity.templateId,
+    { context, ...security },
+    [
+      registerContractView({
+        cap_table_id: context.cap_table_id,
+        kind: 'NON_STOCK_SECURITY',
+        key: security.security_id,
+      }),
+    ],
+    context,
+    options
+  );
+}
+
+export function classSplitsEvent(
   contractId: string,
   stockClassId: string,
   splits: unknown[] = [],
-  options: { context?: RegisterContext; frozen?: boolean; splitWindow?: unknown } & CreatedEventOverrides = {}
+  options: { context?: RegisterContext } & CreatedEventOverrides = {}
 ): Record<string, unknown> {
   const context = options.context ?? CONTEXT;
   return createdEvent(
     contractId,
-    Fairmint.OpenCapTable.State.StockClassEpoch.templateId,
-    {
-      context,
-      stock_class_id: stockClassId,
-      frozen: options.frozen ?? false,
-      splits,
-      split_window: options.splitWindow ?? null,
-    },
+    Fairmint.OpenCapTable.StockClassSplits.StockClassSplits.templateId,
+    { context, stock_class_id: stockClassId, splits },
     [registerContractView({ cap_table_id: context.cap_table_id, kind: 'STOCK_CLASS_EPOCH', key: stockClassId })],
     context,
     options
@@ -238,7 +274,7 @@ export function shardEvent(
   const context = options.context ?? CONTEXT;
   return createdEvent(
     contractId,
-    Fairmint.OpenCapTable.State.OcfIdShard.templateId,
+    Fairmint.OpenCapTable.OcfIdShard.OcfIdShard.templateId,
     { context, prefix, claimed: { map: claimed.map((hash) => [hash, {}]) } },
     [registerContractView({ cap_table_id: context.cap_table_id, kind: 'OCF_ID_SHARD', key: prefix })],
     context,
@@ -295,11 +331,11 @@ export function bookEvents(context: RegisterContext = CONTEXT): Array<Record<str
     recordEvent('cid-issuer', 'issuer', issuer, { context, offset: 1 }),
     recordEvent('cid-stakeholder', 'stakeholder', stakeholder, { context, offset: 2 }),
     recordEvent('cid-class', 'stockClass', stockClass, { context, offset: 3 }),
-    epochEvent('cid-epoch', COMMON_CLASS_ID, [], { context, offset: 3 }),
+    classSplitsEvent('cid-splits', COMMON_CLASS_ID, [], { context, offset: 3 }),
     recordEvent('cid-issuance', 'stockIssuance', issuance, { context, offset: 4 }),
     recordEvent('cid-acceptance', 'stockAcceptance', acceptance, { context, offset: 5 }),
     recordEvent('cid-hold', 'stockHold', HOLD_DATA, { context, offset: 6 }),
-    stateEvent('cid-state', {}, { context, offset: 6 }),
+    lotEvent('cid-lot', {}, { context, offset: 6 }),
     ...INITIAL_SHARD_PREFIXES.map((prefix) =>
       shardEvent(`cid-shard-${prefix}`, prefix, prefix === STAKEHOLDER_SHARD_PREFIX ? [STAKEHOLDER_CLAIM] : [], {
         context,

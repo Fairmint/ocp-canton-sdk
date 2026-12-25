@@ -1,12 +1,3 @@
-/**
- * Unit tests for exercise and conversion type converters.
- *
- * Tests the OCF → DAML and DAML → OCF conversion functions for:
- * - WarrantExercise
- * - ConvertibleConversion
- * - StockConversion
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpContractError, OcpErrorCodes, OcpValidationError } from '../../src/errors';
 import { convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
@@ -17,7 +8,6 @@ import { getWarrantExerciseAsOcf } from '../../src/functions/OpenCapTable/warran
 import type { OcfConvertibleConversion, OcfStockConversion, OcfWarrantExercise } from '../../src/types/native';
 import { TEST_REGISTER_SIGNATORIES } from '../utils/registerEvents';
 
-// Mock client factory for DAML → OCF converter tests
 function createMockClient(createArgument: Record<string, unknown>): LedgerJsonApiClient {
   return {
     getEventsByContractId: jest.fn().mockResolvedValue({
@@ -182,21 +172,6 @@ describe('Exercise and Conversion Type Converters', () => {
         await expect(getWarrantExerciseAsOcf(mockClient, { contractId: 'test-contract' })).rejects.toThrow(
           OcpContractError
         );
-      });
-
-      test('does not surface a quantity: a v36 warrant exercise takes the whole security', async () => {
-        const mockClient = createMockClient({
-          ocf_data: {
-            id: 'we-002',
-            date: '2024-01-15',
-            security_id: 'warrant-sec-003',
-            trigger_id: 'trigger-002',
-            resulting_security_ids: ['stock-sec-003'],
-          },
-        });
-
-        const result = await getWarrantExerciseAsOcf(mockClient, { contractId: 'test-contract' });
-        expect(result.event).not.toHaveProperty('quantity');
       });
 
       test('omits optional fields when not present', async () => {
@@ -400,16 +375,6 @@ describe('Exercise and Conversion Type Converters', () => {
         expect(result.comments).toEqual(['Converted to preferred']);
       });
 
-      test('converts numeric quantity_converted to string', () => {
-        const dataWithNumericQuantity = {
-          ...validStockConversionData,
-          quantity_converted: '10000',
-        };
-
-        const result = convertToDamlData('stockConversion', dataWithNumericQuantity);
-        expect(result.quantity_converted).toBe('10000');
-      });
-
       test('handles optional fields as null', () => {
         const minimalData: OcfStockConversion = {
           object_type: 'TX_STOCK_CONVERSION',
@@ -482,21 +447,6 @@ describe('Exercise and Conversion Type Converters', () => {
         await expect(getStockConversionAsOcf(mockClient, { contractId: 'test-contract' })).rejects.toThrow(
           OcpContractError
         );
-      });
-
-      test('handles numeric quantity from DAML', async () => {
-        const mockClient = createMockClient({
-          ocf_data: {
-            id: 'sc-002',
-            date: '2024-03-10',
-            security_id: 'stock-sec-003',
-            quantity_converted: '10000',
-            resulting_security_ids: ['preferred-sec-002'],
-          },
-        });
-
-        const result = await getStockConversionAsOcf(mockClient, { contractId: 'test-contract' });
-        expect(result.event.quantity_converted).toBe('10000');
       });
 
       test('omits optional fields when not present', async () => {

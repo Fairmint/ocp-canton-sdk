@@ -59,18 +59,18 @@ function planLotDraw(
   draw: { settlementId: string; holdId: string; quantity: string; date: string }
 ): PlannedDraw {
   const { index } = book;
-  const state = index.stateOf(lot.securityId);
-  const epoch = index.epochOf(lot.stockClassId);
-  if (state === null || epoch === null) throw new Error('The lot has no state or its class no epoch');
+  const held = index.lotOf(lot.securityId);
+  const splits = index.classSplitsOf(lot.stockClassId);
+  if (held === null || splits === null) throw new Error('The lot or its class is not on the book');
   return planDraw({
-    state: state.state,
-    epochSplits: epoch.epoch.splits,
+    lot: held.lot,
+    splits: splits.classSplits.splits,
     settlementId: draw.settlementId,
     holdId: draw.holdId,
     quantity: draw.quantity,
     sharePrice: { amount: '2.00', currency: 'USD' },
     customId: `BUY-${lot.securityId}`,
-    originIssuance: { contractId: lot.stockIssuanceContractId, data: lot.issuance },
+    issuance: { contractId: lot.stockIssuanceContractId, data: lot.issuance },
     date: draw.date,
     capTableId: book.context.cap_table_id,
   });
@@ -87,18 +87,17 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
     expect(rest).toEqual([]);
     expect(hold).toMatchObject({
       security_id: lot.securityId,
       stakeholder_id: lot.stakeholderId,
       stock_class_id: lot.stockClassId,
-      split_epoch: 0,
       canceled_settlement_hold: null,
     });
 
-    // The lot's state carries the open hold, which no split has voided
+    // The lot carries the open hold, which no split has voided
     const index = await readTestBook(book);
     expect(index.openHolds(lot.securityId, today)).toMatchObject([
       {
@@ -106,7 +105,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
         hold_type: 'REGISTER_SETTLEMENT',
         reference: settlementId,
         quantity: '1000',
-        voided: false,
+        void: false,
       },
     ]);
 
@@ -138,7 +137,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
     const holdId = hold?.hold_id ?? '';
 
@@ -174,18 +173,18 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
 
     // The book after: the seller's lot is consumed into the buyer's security and the seller's balance
     const index = await readTestBook(book);
-    expect(index.stateOf(lot.securityId)).toBeNull();
+    expect(index.lotOf(lot.securityId)?.lot.ended).not.toBeNull();
     const draw = delivered?.kind === 'draw' ? delivered : null;
     expect(draw).not.toBeNull();
-    const buyerState = index.stateOf(draw?.buyer_security_id ?? '')?.state;
-    expect(buyerState).toMatchObject({
+    const buyerLot = index.lotOf(draw?.buyer_security_id ?? '')?.lot;
+    expect(buyerLot).toMatchObject({
       quantity: '750',
       stakeholder_id: buyerStakeholderId,
       holds: [],
       delivery: { reference: settlementId, seller_stakeholder_id: lot.stakeholderId, transfer_id: draw?.transfer_id },
     });
-    const balanceState = index.stateOf(draw?.balance_security_id ?? '')?.state;
-    expect(balanceState).toMatchObject({ quantity: '250', stakeholder_id: lot.stakeholderId, holds: [] });
+    const balanceLot = index.lotOf(draw?.balance_security_id ?? '')?.lot;
+    expect(balanceLot).toMatchObject({ quantity: '250', stakeholder_id: lot.stakeholderId, holds: [] });
 
     // The transfer and the buyer's and balance's issuances are records the ledger wrote under derived IDs
     const transfer = await ctx.ocp.OpenCapTable.stockTransfer.get({
@@ -229,7 +228,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
     const planned = planLotDraw(book, lot, {
       settlementId,
@@ -247,7 +246,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
     });
 
     expect(terms.quantity).toBe('1000');
-    expect(terms.lots[0]).toMatchObject({ kind: 'draw', balance_security_id: null, balance_state: null });
+    expect(terms.lots[0]).toMatchObject({ kind: 'draw', balance_security_id: null, balance_lot: null });
     expect(terms.lots[0]).toMatchObject(planned.delivered);
   });
 
@@ -261,7 +260,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '400', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '400', issuance_cid: lot.stockIssuanceContractId }],
     });
 
     const result = await cancelHolds(book, {
@@ -270,7 +269,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
     });
     expect(result.canceled).toHaveLength(1);
 
-    // The hold is gone from the lot's state; the cancellation is a record that names it
+    // The hold is gone from the lot; the cancellation is a record that names it
     const index = await readTestBook(book);
     expect(index.openHolds(lot.securityId, today)).toEqual([]);
     const cancellation = await ctx.ocp.OpenCapTable.stockHoldCancellation.get({
@@ -295,7 +294,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
 
     const [stop] = await placeHolds(book, {
@@ -303,7 +302,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: generateTestId('case'),
       date: today,
       reasonText: 'Court order',
-      lots: [{ security_id: lot.securityId, origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, issuance_cid: lot.stockIssuanceContractId }],
     });
 
     // The result names the settlement hold the stop canceled, for the TA to release that trade
@@ -339,7 +338,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
 
     // planDraw cannot know the ledger's date, so the draw plans; the ledger refuses the settlement
@@ -360,7 +359,7 @@ createIntegrationTestSuite('Holds and settlement', (getContext) => {
 
     // Nothing moved: the hold is open and the lot untouched
     const index = await readTestBook(book);
-    expect(index.stateOf(lot.securityId)?.state.quantity).toBe('1000');
+    expect(index.lotOf(lot.securityId)?.lot.quantity).toBe('1000');
     expect(index.openHolds(lot.securityId, today)).toHaveLength(1);
   });
 });

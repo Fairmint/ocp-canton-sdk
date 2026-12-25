@@ -23,7 +23,7 @@ Shared helpers and utility tests for the OpenCapTable-v36 SDK. Fixtures live bes
   written by the register and only read by the SDK. Their schemas are vendored in
   [`schemas/ocf-extension`](../../schemas/ocf-extension/README.md) and `ocfExtensionSchemas.test.ts`
   pins how they load beside OCF's own.
-- **Vendored vectors.** `test/fixtures/register/v35-test-vectors.json` is a verbatim copy of the
+- **Vendored vectors.** `test/fixtures/register/v36-test-vectors.json` is a verbatim copy of the
   register's shared vectors (derived IDs, claim hashes, the floor function). A vector that fails
   means the SDK drifted from the ledger; refresh the copy from its source, never edit it.
 

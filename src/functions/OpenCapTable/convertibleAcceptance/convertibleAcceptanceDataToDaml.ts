@@ -3,9 +3,6 @@ import type { OcfConvertibleAcceptance } from '../../../types';
 import type { PkgConvertibleAcceptanceOcfData } from '../../../types/daml';
 import { cleanComments, damlDateToDateString, dateStringToDAMLDate } from '../../../utils/typeConversions';
 
-/**
- * Common DAML acceptance data structure.
- */
 export interface DamlConvertibleAcceptanceData {
   id: string;
   date: string;
@@ -34,12 +31,6 @@ export function convertibleAcceptanceDataToDaml(d: OcfConvertibleAcceptance): Pk
   };
 }
 
-/**
- * Convert DAML Convertible Acceptance data to native OCF format.
- *
- * @param damlData - The DAML-formatted convertible acceptance data
- * @returns The native OCF convertible acceptance object
- */
 export function damlConvertibleAcceptanceToNative(damlData: DamlConvertibleAcceptanceData): OcfConvertibleAcceptance {
   return {
     object_type: 'TX_CONVERTIBLE_ACCEPTANCE',

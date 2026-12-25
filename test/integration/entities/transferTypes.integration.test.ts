@@ -1,17 +1,4 @@
-/**
- * Integration tests for transfer types via `CapTable_Apply`.
- *
- * Tests creating and reading:
- * - StockTransfer: a bundled event that writes the buyer's and the balance's issuances with it
- * - ConvertibleTransfer, EquityCompensationTransfer, WarrantTransfer: plain records whose resulting securities are
- *   issued first
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates transfers through the batch API and reads them back as OCF. */
 
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
 import { createIntegrationTestSuite } from '../setup';
@@ -36,7 +23,6 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Transfer Type operations', (getContext) => {
-  /** Test: Create StockTransfer with its resulting issuances and balance, and read it back as OCF */
   test('creates stock transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -62,13 +48,14 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
 
     const created = await applyOperations(book, [
       {
-        kind: 'stockTransfer',
-        transfer: transferData,
-        resulting: [
+        kind: 'create',
+        type: 'stockTransfer',
+        data: transferData,
+        outputs: [
           output(transferData.resulting_security_ids[0] ?? '', buyer, '600'),
           output(transferData.resulting_security_ids[1] ?? '', buyer, '400'),
+          output(transferData.balance_security_id ?? '', stockSecurity.stakeholderId, '9999000'),
         ],
-        balance: output(transferData.balance_security_id ?? '', stockSecurity.stakeholderId, '9999000'),
       },
     ]);
     expect(created.get(transferData.id)?.entityType).toBe('stockTransfer');
@@ -78,7 +65,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       readAs: [ctx.transferAgentParty],
     });
 
-    // Validate structure
     expect(ocfResult.data.object_type).toBe('TX_STOCK_TRANSFER');
     expect(ocfResult.data.id).toBe(transferData.id);
     expect(ocfResult.data.security_id).toBe(transferData.security_id);
@@ -86,17 +72,15 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     expect(ocfResult.data.resulting_security_ids).toEqual(transferData.resulting_security_ids);
     expect(ocfResult.data.balance_security_id).toBe(transferData.balance_security_id);
 
-    // Validate against OCF schema
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
 
-    // The source security's state ended; its outputs have states
+    // The source security's lot ended; its outputs have lots of their own
     const index = await readTestBook(book);
-    expect(index.stateOf(stockSecurity.securityId)).toBeNull();
-    expect(index.stateOf(transferData.resulting_security_ids[0] ?? '')?.state.quantity).toBe('600');
-    expect(index.stateOf(transferData.balance_security_id ?? '')?.state.quantity).toBe('9999000');
+    expect(index.lotOf(stockSecurity.securityId)?.lot.ended).not.toBeNull();
+    expect(index.lotOf(transferData.resulting_security_ids[0] ?? '')?.lot.quantity).toBe('600');
+    expect(index.lotOf(transferData.balance_security_id ?? '')?.lot.quantity).toBe('9999000');
   });
 
-  /** Test: Create ConvertibleTransfer and read it back as OCF */
   test('creates convertible transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -115,7 +99,7 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       securityIds: transferData.resulting_security_ids,
       issuanceDate: transferData.date,
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'convertibleTransfer', data: transferData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'convertibleTransfer', data: transferData }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.convertibleTransfer.get({
       contractId: created.get(transferData.id)?.contractId ?? '',
@@ -132,7 +116,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /** Test: Create EquityCompensationTransfer and read it back as OCF */
   test('creates equity compensation transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -154,7 +137,7 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       issuanceDate: transferData.date,
     });
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'equityCompensationTransfer', data: transferData },
+      { kind: 'create', type: 'equityCompensationTransfer', data: transferData },
     ]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.equityCompensationTransfer.get({
@@ -172,7 +155,6 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /** Test: Create WarrantTransfer and read it back as OCF */
   test('creates warrant transfer and reads it back as valid OCF', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -191,7 +173,7 @@ createIntegrationTestSuite('Transfer Type operations', (getContext) => {
       securityIds: transferData.resulting_security_ids,
       issuanceDate: transferData.date,
     });
-    const created = await applyOperations(book, [{ kind: 'record', type: 'warrantTransfer', data: transferData }]);
+    const created = await applyOperations(book, [{ kind: 'create', type: 'warrantTransfer', data: transferData }]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.warrantTransfer.get({
       contractId: created.get(transferData.id)?.contractId ?? '',

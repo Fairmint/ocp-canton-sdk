@@ -1,20 +1,7 @@
 /**
- * Integration tests for IssuerAuthorization operations.
+ * Authorize, withdraw, and re-authorize an issuer.
  *
- * Tests the authorization workflow of the harness factory (the SDK's `OpenCapTable.setup`):
- *
- * - Authorize an issuer and pin its transfer agent
- * - The transfer agent accepts, which makes the authorization disclosable to the issuer
- * - Withdraw authorization
- * - Re-authorize after withdrawal
- *
- * The cap table creation that follows, and what the SDK and ledger refuse, are covered by `register/setup`.
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
+ * Uses the harness's authorizeIssuerWithFactory because LocalNet has no bundled factory: it is deployed per run.
  */
 
 import { createIntegrationTestSuite } from '../setup';

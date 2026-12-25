@@ -2,23 +2,19 @@ import fc from 'fast-check';
 
 import { OcpValidationError } from '../../src/errors';
 import {
-  addOffsetMod,
   canonicalDecimal,
   divRatioHalfEven,
   floorMulDiv,
-  floorMulDivAt,
   floorMulDivUnits,
   fromUnits,
   mulHalfEven,
   mulHalfEvenUnits,
-  sameWholeRatio,
   scaleByRatio,
   showDaml,
   toUnits,
-  wholeRatio,
 } from '../../src/register';
 import { canonicalizeNumeric10 } from '../../src/utils/numeric10';
-import vectors from '../fixtures/register/v35-test-vectors.json';
+import vectors from '../fixtures/register/v36-test-vectors.json';
 
 const UNIT = 10n ** 10n;
 const MAX_DECIMAL_UNITS = 10n ** 38n - 1n;
@@ -148,27 +144,7 @@ describe('floorMulDiv, the shared floor function', () => {
   });
 });
 
-describe('the arithmetic of a split’s unit settlement (shared vectors)', () => {
-  test.each(vectors.floor_mul_div_at)('floorMulDivAt($o, $x, $a, $b) = $result', ({ o, x, a, b, result }) => {
-    expect(floorMulDivAt(o, x, a, b)).toBe(canonicalDecimal(result));
-  });
-
-  test.each(vectors.offset_mod)('$o modulo $b = $result', ({ b, o, result }) => {
-    expect(addOffsetMod(b, o, '0')).toBe(canonicalDecimal(result));
-  });
-
-  test.each(vectors.add_offset_mod)('($o + $x) modulo $b = $result', ({ b, o, x, result }) => {
-    expect(addOffsetMod(b, o, x)).toBe(canonicalDecimal(result));
-  });
-
-  test.each(vectors.whole_ratio)('$numerator:$denominator is whole: $whole', ({ numerator, denominator, whole }) => {
-    expect(wholeRatio({ numerator, denominator })).toBe(whole);
-  });
-
-  test.each(vectors.same_whole_ratio)('$r and $s are the same whole number: $same', ({ r, s, same }) => {
-    expect(sameWholeRatio(r, s)).toBe(same);
-  });
-
+describe('divRatioHalfEven, a price through a split (shared vectors)', () => {
   test.each(vectors.div_ratio_half_even)(
     'a price of $price in a $numerator:$denominator split is $result',
     ({ numerator, denominator, price, result }) => {
@@ -176,27 +152,7 @@ describe('the arithmetic of a split’s unit settlement (shared vectors)', () =>
     }
   );
 
-  test('pieces of one quantity sum to the scaled whole, whatever offset they start at (fast-check)', () => {
-    const units = fc.bigInt({ min: 0n, max: 10n ** 16n });
-    const side = fc.bigInt({ min: 1n, max: 10n ** 13n });
-    fc.assert(
-      fc.property(fc.array(units, { minLength: 1, maxLength: 8 }), side, side, (pieces, a, b) => {
-        const [numerator, denominator] = [fromUnits(a), fromUnits(b)];
-        let offset = '0';
-        let scaled = 0n;
-        for (const piece of pieces) {
-          scaled += toUnits(floorMulDivAt(offset, fromUnits(piece), numerator, denominator));
-          offset = addOffsetMod(denominator, offset, fromUnits(piece));
-        }
-        const whole = pieces.reduce((total, piece) => total + piece, 0n);
-        expect(scaled).toBe(floorMulDivUnits(whole, a, b));
-      })
-    );
-  });
-
-  test('fails closed on a negative operand or a ratio that is not positive', () => {
-    expect(() => floorMulDivAt('-1', '1', '1', '1')).toThrow('floorMulDivAt: negative operand');
-    expect(() => addOffsetMod('0', '1', '1')).toThrow('addOffsetMod: non-positive divisor');
+  test('fails closed on a ratio that is not positive', () => {
     expect(() => divRatioHalfEven({ numerator: '0', denominator: '1' }, '1')).toThrow('non-positive ratio');
   });
 });

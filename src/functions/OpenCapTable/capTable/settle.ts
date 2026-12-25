@@ -39,7 +39,7 @@ const CAP_TABLE_MODULE_ENTITY = moduleEntityOf(OCP_TEMPLATES.capTable);
 export interface SettleParams extends CapTableAnchorRef {
   /** The transfer agent: the choice's controller */
   transferAgent: string;
-  /** The lots' states, their class's epoch, the origin issuances, the buyer's stakeholder and the shard a new one claims */
+  /** The lots, their class's splits, their issuances, the buyer's stakeholder and the shard a new one claims */
   inputs: BookInputs;
   /** The settlement ID: the reference of every hold the trade placed */
   settlementId: string;

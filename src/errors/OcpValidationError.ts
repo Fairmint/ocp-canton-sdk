@@ -9,36 +9,19 @@ import {
 } from './OcpError';
 
 export interface OcpValidationErrorOptions {
-  /** The expected type for this field */
   expectedType?: string;
-  /** The actual value received; unsafe or oversized values are summarized on the resulting error */
+  /** Unsafe or oversized values are summarized on the resulting error */
   receivedValue?: unknown;
-  /** Specific validation error code (defaults to REQUIRED_FIELD_MISSING) */
+  /** Defaults to REQUIRED_FIELD_MISSING */
   code?: OcpErrorCode;
-  /** Structured failure classification override */
   classification?: string;
-  /** Additional structured diagnostics context */
   context?: OcpErrorContext;
 }
 
 /**
- * Validation errors for invalid input data.
- *
- * Thrown when input data fails validation before being sent to DAML contracts.
- * Includes the field path where validation failed and optionally the expected
- * type and received value.
+ * Input data failed validation before being sent to DAML contracts.
  *
  * @example
- * ```typescript
- * if (!data.id) {
- *   throw new OcpValidationError('stakeholder.id', 'Required field is missing or empty', {
- *     expectedType: 'string',
- *     receivedValue: data.id,
- *   });
- * }
- * ```
- *
- * @example Catching validation errors
  * ```typescript
  * try {
  *   parseOcfEntityInput('stakeholder', data);
@@ -51,10 +34,9 @@ export interface OcpValidationErrorOptions {
  * ```
  */
 export class OcpValidationError extends OcpError {
-  /** The dot-separated path to the field that failed validation */
+  /** Dot-separated path to the field that failed validation */
   readonly fieldPath: string;
 
-  /** The expected type for this field, if applicable */
   readonly expectedType?: string;
 
   /** A bounded, JSON-safe representation of the value that was received */

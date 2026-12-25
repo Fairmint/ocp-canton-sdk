@@ -1,16 +1,4 @@
-/**
- * Integration tests for exercise and conversion types via `CapTable_Apply`.
- *
- * Tests creating and reading:
- * - WarrantExercise and ConvertibleConversion: plain records whose resulting stock securities are issued first
- * - StockConversion: a bundled stock event that writes its resulting issuances and balance with it
- *
- * Run with:
- *
- * ```bash
- * npm run test:integration
- * ```
- */
+/** Creates exercise and conversion transactions through the batch API and reads them back as OCF. */
 
 import { OcpValidationError } from '../../../src/errors';
 import { validateOcfObject } from '../../utils/ocfSchemaValidator';
@@ -34,19 +22,13 @@ import {
 } from '../utils';
 
 createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
-  /**
-   * Test: Create warrant exercise transaction.
-   *
-   * The ledger validates that the security_id references an existing warrant, and that its resulting securities
-   * resolve to stock issuances.
-   */
   test('creates warrant exercise and reads back as OCF (requires warrant issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
 
     const warrantSecurity = await setupWarrantSecurity(book);
 
-    // Warrant exercises resolve to stock issuances, so the resulting security needs a stock class + issuance.
+    // A warrant exercise resolves to a stock issuance, so the resulting security needs a stock class + issuance.
     const resultingStockSecurityId = generateTestId('resulting-stock');
     const warrantExerciseData = createTestWarrantExerciseData({
       security_id: warrantSecurity.securityId,
@@ -60,10 +42,9 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     });
 
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'warrantExercise', data: warrantExerciseData },
+      { kind: 'create', type: 'warrantExercise', data: warrantExerciseData },
     ]);
 
-    // Read back as OCF
     const ocfResult = await ctx.ocp.OpenCapTable.warrantExercise.get({
       contractId: created.get(warrantExerciseData.id)?.contractId ?? '',
       readAs: [ctx.transferAgentParty],
@@ -75,7 +56,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /** Test: Create convertible conversion transaction. */
   test('creates convertible conversion and reads back as OCF (requires convertible issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
@@ -96,7 +76,7 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     });
 
     const created = await applyOperations(book, [
-      { kind: 'record', type: 'convertibleConversion', data: convertibleConversionData },
+      { kind: 'create', type: 'convertibleConversion', data: convertibleConversionData },
     ]);
 
     const ocfResult = await ctx.ocp.OpenCapTable.convertibleConversion.get({
@@ -110,19 +90,13 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
   });
 
-  /**
-   * Test: Create stock conversion transaction.
-   *
-   * A stock conversion is a bundled event: it ends the source security's state, and writes the resulting issuances
-   * (here in a preferred class) and the balance of the unconverted shares with it.
-   */
   test('creates stock conversion and reads back as OCF (requires stock issuance)', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
 
     const stockSecurity = await setupStockSecurity(book);
     const preferredClass = createTestStockClassData({ class_type: 'PREFERRED', default_id_prefix: 'PS' });
-    await applyOperations(book, [{ kind: 'record', type: 'stockClass', data: preferredClass }]);
+    await applyOperations(book, [{ kind: 'create', type: 'stockClass', data: preferredClass }]);
 
     const resultingSecurityId = generateTestId('preferred-sec');
     const balanceSecurityId = generateTestId('balance-sec');
@@ -135,9 +109,10 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
 
     const created = await applyOperations(book, [
       {
-        kind: 'stockConversion',
-        conversion: stockConversionData,
-        resulting: [
+        kind: 'create',
+        type: 'stockConversion',
+        data: stockConversionData,
+        outputs: [
           createTestStockIssuanceData({
             stakeholder_id: stockSecurity.stakeholderId,
             stock_class_id: preferredClass.id,
@@ -145,14 +120,14 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
             quantity: '1000',
             date: stockConversionData.date,
           }),
+          createTestStockIssuanceData({
+            stakeholder_id: stockSecurity.stakeholderId,
+            stock_class_id: stockSecurity.stockClassId,
+            security_id: balanceSecurityId,
+            quantity: '9999000',
+            date: stockConversionData.date,
+          }),
         ],
-        balance: createTestStockIssuanceData({
-          stakeholder_id: stockSecurity.stakeholderId,
-          stock_class_id: stockSecurity.stockClassId,
-          security_id: balanceSecurityId,
-          quantity: '9999000',
-          date: stockConversionData.date,
-        }),
       },
     ]);
 
@@ -168,9 +143,9 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
     await validateOcfObject(ocfResult.data as unknown as Record<string, unknown>);
 
     const index = await readTestBook(book);
-    expect(index.stateOf(stockSecurity.securityId)).toBeNull();
-    expect(index.stateOf(resultingSecurityId)?.state.stock_class_id).toBe(preferredClass.id);
-    expect(index.stateOf(balanceSecurityId)?.state.quantity).toBe('9999000');
+    expect(index.lotOf(stockSecurity.securityId)?.lot.ended).not.toBeNull();
+    expect(index.lotOf(resultingSecurityId)?.lot.stock_class_id).toBe(preferredClass.id);
+    expect(index.lotOf(balanceSecurityId)?.lot.quantity).toBe('9999000');
   });
 
   /** Test: Verify OcpClient methods are wired correctly. */
@@ -215,10 +190,15 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
 
     expect(() => batch.create('warrantExercise', warrantExerciseData)).not.toThrow();
     expect(() => batch.create('convertibleConversion', convertibleConversionData)).not.toThrow();
-    // A stock conversion is a bundled event: it has its own operation, and cannot be written as a plain record
-    expect(() => batch.stockConversion({ conversion: stockConversionData, resulting: [] })).not.toThrow();
+    expect(() => batch.create('stockConversion', stockConversionData)).not.toThrow();
+    // Only a stock event takes the issuances it writes
     expect(() =>
-      batch.operation({ kind: 'record', type: 'stockConversion', data: stockConversionData } as never)
+      batch.operation({
+        kind: 'create',
+        type: 'warrantExercise',
+        data: warrantExerciseData,
+        outputs: [createTestStockIssuanceData({ stakeholder_id: 'holder', stock_class_id: 'class' })],
+      } as never)
     ).toThrow(OcpValidationError);
     expect(batch.size).toBe(3);
   });
@@ -232,7 +212,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       index: book.index,
     });
 
-    // Warrant exercise without id should fail
     expect(() =>
       batch.create('warrantExercise', {
         id: '',
@@ -244,7 +223,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       })
     ).toThrow('warrantExercise.id');
 
-    // Convertible conversion without id should fail
     expect(() =>
       batch.create('convertibleConversion', {
         id: '',
@@ -257,18 +235,14 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
       })
     ).toThrow('convertibleConversion.id');
 
-    // Stock conversion without id should fail
     expect(() =>
-      batch.stockConversion({
-        conversion: {
-          id: '',
-          date: '2024-03-10',
-          security_id: 'stock-sec',
-          quantity_converted: '5000',
-          resulting_security_ids: ['preferred-sec'],
-          object_type: 'TX_STOCK_CONVERSION',
-        },
-        resulting: [],
+      batch.create('stockConversion', {
+        id: '',
+        date: '2024-03-10',
+        security_id: 'stock-sec',
+        quantity_converted: '5000',
+        resulting_security_ids: ['preferred-sec'],
+        object_type: 'TX_STOCK_CONVERSION',
       })
     ).toThrow('stockConversion.id');
   });
@@ -283,6 +257,6 @@ createIntegrationTestSuite('Exercise and Conversion Types', (getContext) => {
 
     expect(stockSecurity.stockIssuanceContractId).toBeTruthy();
     expect(stockSecurity.securityId).toBeTruthy();
-    expect((await readTestBook(book)).stateOf(stockSecurity.securityId)?.state.quantity).toBe('10000000');
+    expect((await readTestBook(book)).lotOf(stockSecurity.securityId)?.lot.quantity).toBe('10000000');
   });
 });

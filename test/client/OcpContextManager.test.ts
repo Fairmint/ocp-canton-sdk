@@ -1,6 +1,3 @@
-/**
- * Tests for OcpContextManager context caching functionality.
- */
 import { OcpContextManager } from '../../src/OcpClient';
 
 describe('OcpContextManager', () => {

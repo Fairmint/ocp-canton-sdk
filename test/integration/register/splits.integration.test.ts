@@ -1,15 +1,14 @@
 /**
  * Integration tests for stock class splits on OpenCapTable-v36.
  *
- * One update freezes the class, records the split, settles what was written before the split and is dated on or after
- * it, and unfreezes. Lots last moved before the split keep their quantities and apply it at their next event, with the
- * floor function the ledger shares with the SDK. Covers:
+ * A split is a plain record. A lot keeps its quantity and applies the split at its next event, with the floor function
+ * the ledger shares with the SDK. A lot whose last event is dated on or after the split is stated again. Covers:
  *
  * - A split applied to a lot at its next event, and scaled on read
  * - A settlement hold placed before a split, voided from the split's date
- * - A split recorded at a past date, with the records and states written since settled in its units
- * - A class kept frozen until its split is settled
- * - A split refused on a class that is not frozen
+ * - A split recorded at a past date, with the records written since corrected
+ * - An update refused while it leaves a lot behind a split
+ * - A split corrected and deleted
  *
  * Run with:
  *
@@ -19,12 +18,17 @@
  */
 
 import { planDraw } from '../../../src/register/draw';
+import { recordsToReviewForSplit } from '../../../src/register/lateSplits';
+import { correctLotAfter, withLotCorrections } from '../../../src/register/lotCorrections';
+import { findUpdateWarnings } from '../../../src/register/warnings';
+import type { UpdateOperation } from '../../../src/types/register';
 import { createIntegrationTestSuite } from '../setup';
 import {
   applyOperations,
   cancelHolds,
   createTestStockIssuanceData,
   createTestStockTransferData,
+  createTestVestingAccelerationData,
   generateDateString,
   generateTestId,
   placeHolds,
@@ -53,7 +57,7 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
 
     // The lot keeps its quantity, in the units of its last event; reads scale it to the date asked
     let index = await readTestBook(book);
-    expect(index.stateOf(lot.securityId)?.state.quantity).toBe('1000');
+    expect(index.lotOf(lot.securityId)?.lot.quantity).toBe('1000');
     expect(index.currentQuantity(lot.securityId, today)).toBe('1500');
 
     // A transfer dated on the split's day is in post-split units: the ledger applies the split to the source first,
@@ -75,22 +79,25 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
       });
     await applyOperations(book, [
       {
-        kind: 'stockTransfer',
-        transfer: transferData,
-        resulting: [output(transferData.resulting_security_ids[0] ?? '', buyer, '500')],
-        balance: output(transferData.balance_security_id ?? '', lot.stakeholderId, '1000'),
+        kind: 'create',
+        type: 'stockTransfer',
+        data: transferData,
+        outputs: [
+          output(transferData.resulting_security_ids[0] ?? '', buyer, '500'),
+          output(transferData.balance_security_id ?? '', lot.stakeholderId, '1000'),
+        ],
       },
     ]);
 
     index = await readTestBook(book);
-    expect(index.stateOf(lot.securityId)).toBeNull();
-    expect(index.stateOf(transferData.resulting_security_ids[0] ?? '')?.state).toMatchObject({
+    expect(index.lotOf(lot.securityId)?.lot.ended).toMatchObject({ ended_by: { objectId: transferData.id } });
+    expect(index.lotOf(transferData.resulting_security_ids[0] ?? '')?.lot).toMatchObject({
       quantity: '500',
-      split_epoch: 1,
+      splits_applied: [{ ratio: { numerator: '3', denominator: '2' } }],
     });
-    expect(index.stateOf(transferData.balance_security_id ?? '')?.state).toMatchObject({
+    expect(index.lotOf(transferData.balance_security_id ?? '')?.lot).toMatchObject({
       quantity: '1000',
-      split_epoch: 1,
+      splits_applied: [{ ratio: { numerator: '3', denominator: '2' } }],
     });
   });
 
@@ -114,7 +121,7 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
       reference: settlementId,
       date: today,
       reasonText: 'Trade placed for settlement',
-      lots: [{ security_id: lot.securityId, quantity: '1000', origin_issuance: lot.stockIssuanceContractId }],
+      lots: [{ security_id: lot.securityId, quantity: '1000', issuance_cid: lot.stockIssuanceContractId }],
     });
     const holdId = hold?.hold_id ?? '';
 
@@ -129,22 +136,22 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
 
     // Placed before the split: good for the day it was placed, void from the split's date
     const index = await readTestBook(book);
-    expect(index.openHolds(lot.securityId, today)).toMatchObject([{ hold_id: holdId, voided: false }]);
-    expect(index.openHolds(lot.securityId, splitDate)).toMatchObject([{ hold_id: holdId, voided: true }]);
+    expect(index.openHolds(lot.securityId, today)).toMatchObject([{ hold_id: holdId, void: false }]);
+    expect(index.openHolds(lot.securityId, splitDate)).toMatchObject([{ hold_id: holdId, void: true }]);
 
     // A draw dated on the split's date is refused, as the ledger refuses it
-    const state = index.stateOf(lot.securityId);
-    const epoch = index.epochOf(lot.stockClassId);
+    const held = index.lotOf(lot.securityId);
+    const splits = index.classSplitsOf(lot.stockClassId);
     expect(() =>
       planDraw({
-        state: state?.state ?? (undefined as never),
-        epochSplits: epoch?.epoch.splits ?? [],
+        lot: held?.lot ?? (undefined as never),
+        splits: splits?.classSplits.splits ?? [],
         settlementId,
         holdId,
         quantity: '500',
         sharePrice: { amount: '2.00', currency: 'USD' },
         customId: 'BUY-1',
-        originIssuance: { contractId: lot.stockIssuanceContractId, data: lot.issuance },
+        issuance: { contractId: lot.stockIssuanceContractId, data: lot.issuance },
         date: splitDate,
         capTableId: book.context.cap_table_id,
       })
@@ -160,10 +167,10 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
   });
 
   /**
-   * A split may be recorded after records dated on or after it. Those hold pre-split figures, so the update that
-   * records the split settles each of them, and the live states, before it unfreezes the class.
+   * A split may be recorded after records dated on or after it. Those may hold figures from before the split, which only
+   * the source data can tell: the update that records the split corrects them, and each lot follows its issuance.
    */
-  test('records a split at a past date and settles what was written since', async () => {
+  test('records a split at a past date and corrects what was written since', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
     const splitDate = generateDateString(-10);
@@ -189,107 +196,126 @@ createIntegrationTestSuite('Stock class splits', (getContext) => {
       resulting_security_ids: [resultId],
       balance_security_id: balanceId,
     });
-    await applyOperations(book, [{ kind: 'stockTransfer', transfer, resulting: [resulting], balance }]);
+    await applyOperations(book, [
+      { kind: 'create', type: 'stockTransfer', data: transfer, outputs: [resulting, balance] },
+    ]);
 
-    const splitId = generateTestId('split');
-    await recordSplit(
-      book,
-      {
+    const split = {
+      object_type: 'TX_STOCK_CLASS_SPLIT' as const,
+      id: generateTestId('split'),
+      date: splitDate,
+      stock_class_id: lot.stockClassId,
+      split_ratio: { numerator: '3', denominator: '1' },
+    };
+    const recorded: UpdateOperation = { kind: 'create', type: 'stockClassSplit', data: split };
+    expect(
+      recordsToReviewForSplit(book.index, lot.stockClassId, splitDate)
+        .map(({ objectId }) => objectId)
+        .sort()
+    ).toEqual([lot.stockIssuanceId, resulting.id, balance.id, transfer.id].sort());
+    expect(findUpdateWarnings(book.index, [recorded]).map(({ kind }) => kind)).toContain('split_behind_records');
+
+    const corrected: UpdateOperation[] = [
+      recorded,
+      { kind: 'edit', type: 'stockIssuance', data: { ...lot.issuance, quantity: '3000' } },
+      { kind: 'edit', type: 'stockTransfer', data: { ...transfer, quantity: '1200' } },
+      { kind: 'edit', type: 'stockIssuance', data: { ...resulting, quantity: '1200' } },
+      { kind: 'edit', type: 'stockIssuance', data: { ...balance, quantity: '1800' } },
+    ];
+    expect(findUpdateWarnings(book.index, corrected)).toEqual([]);
+    await applyOperations(book, corrected);
+
+    const index = await readTestBook(book);
+    expect(index.flags()).toEqual([]);
+    const applied = { splits_applied: [{ split_id: split.id }] };
+    expect(index.lotOf(resultId)?.lot).toMatchObject({ quantity: '1200', ...applied });
+    expect(index.lotOf(balanceId)?.lot).toMatchObject({ quantity: '1800', ...applied });
+    expect(index.lotOf(lot.securityId)?.lot).toMatchObject({ quantity: '3000', ...applied });
+  });
+
+  test('refuses an update that leaves a lot behind a split, and takes it with the lot stated again', async () => {
+    const ctx = getContext();
+    const book = await setupTestBook(ctx);
+    const [before, splitDate, later] = [generateDateString(-15), generateDateString(-10), generateDateString(-5)];
+    const lot = await setupStockSecurity(book, {
+      withVestingTerms: true,
+      issuanceOverrides: { quantity: '1000', date: before },
+    });
+    // The snapshot is the lot's last event
+    await applyOperations(book, [{ kind: 'vestingSnapshot', securityId: lot.securityId, asOf: later, vested: '100' }]);
+    const recorded: UpdateOperation = {
+      kind: 'create',
+      type: 'stockClassSplit',
+      data: {
         object_type: 'TX_STOCK_CLASS_SPLIT',
-        id: splitId,
+        id: generateTestId('split'),
         date: splitDate,
         stock_class_id: lot.stockClassId,
         split_ratio: { numerator: '3', denominator: '1' },
       },
-      [
-        { kind: 'splitUnitsIssuance', splitId, issuanceId: lot.stockIssuanceId, mode: 'scaled' },
-        {
-          kind: 'splitUnitsEvent',
-          splitId,
-          event: { objectType: 'TX_STOCK_TRANSFER', objectId: transfer.id },
-          originIssuanceIds: [lot.stockIssuanceId],
-          originOffsets: ['0'],
-          outputIssuanceIds: [resulting.id, balance.id],
-        },
-        { kind: 'splitUnitsState', splitId, securityId: resultId, offset: '0' },
-        { kind: 'splitUnitsState', splitId, securityId: balanceId, offset: '400' },
-      ]
-    );
+    };
+    await applyOperations(book, [recorded]);
+    expect((await readTestBook(book)).flags()).toMatchObject([{ kind: 'stale_lot', securityId: lot.securityId }]);
+    // Its next event is refused until the lot is stated again
+    const snapshot: UpdateOperation = {
+      kind: 'vestingSnapshot',
+      securityId: lot.securityId,
+      asOf: generateDateString(-1),
+      vested: '600',
+    };
+    await expect(applyOperations(book, [snapshot])).rejects.toThrow();
 
-    // Every record and state dated since is in post-split units, and the class is open again
+    await applyOperations(book, [
+      correctLotAfter(book.index, lot.securityId, [], { snapshot: { as_of: later, vested: '300' } }),
+      snapshot,
+    ]);
     const index = await readTestBook(book);
-    expect(index.epochOf(lot.stockClassId)?.epoch).toMatchObject({ frozen: false, splits: [{ date: splitDate }] });
-    const quantityOf = (issuanceId: string) => index.record('stockIssuance', issuanceId)?.data;
-    expect(quantityOf(lot.stockIssuanceId)).toMatchObject({ quantity: '3000' });
-    expect(quantityOf(resulting.id)).toMatchObject({ quantity: '1200' });
-    expect(quantityOf(balance.id)).toMatchObject({ quantity: '1800' });
-    expect(index.stateOf(resultId)?.state).toMatchObject({ quantity: '1200', split_epoch: 1 });
-    expect(index.stateOf(balanceId)?.state).toMatchObject({ quantity: '1800', split_epoch: 1 });
+    expect(index.flags()).toEqual([]);
+    expect(index.lotOf(lot.securityId)?.lot).toMatchObject({ quantity: '3000', snapshot: { vested: '600' } });
   });
 
-  /**
-   * The ledger lets a class be unfrozen with records left in the units from before the split: the SDK refuses it. Over
-   * several updates the index shows the lots that are left.
-   */
-  test('does not unfreeze a class before its split is settled', async () => {
+  test('corrects and deletes a split with the lots that took it', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
-    const splitId = generateTestId('split');
+    const [splitDate, vests] = [generateDateString(-10), generateDateString(300)];
     const lot = await setupStockSecurity(book, {
-      issuanceOverrides: { quantity: '1000', date: generateDateString(-5) },
+      issuanceOverrides: {
+        quantity: '1000',
+        date: generateDateString(-15),
+        vestings: [{ date: vests, amount: '1000' }],
+      },
     });
     const split = {
       object_type: 'TX_STOCK_CLASS_SPLIT' as const,
-      id: splitId,
-      date: generateDateString(-10),
+      id: generateTestId('split'),
+      date: splitDate,
       stock_class_id: lot.stockClassId,
-      split_ratio: { numerator: '3', denominator: '1' },
+      split_ratio: { numerator: '2', denominator: '1' },
     };
-    await expect(recordSplit(book, split)).rejects.toMatchObject({ classification: 'split_not_settled' });
-
-    await applyOperations(book, [
-      { kind: 'freezeClass', stockClassId: lot.stockClassId },
-      { kind: 'record', type: 'stockClassSplit', data: split },
-      { kind: 'splitUnitsIssuance', splitId, issuanceId: lot.stockIssuanceId, mode: 'scaled' },
-    ]);
-    const unfreeze = { kind: 'unfreezeClass' as const, stockClassId: lot.stockClassId };
-    expect((await readTestBook(book)).flags()).toMatchObject([
-      { kind: 'stale_split_epoch', securityId: lot.securityId, splitEpoch: 0, expectedSplitEpoch: 1 },
-    ]);
-    // The marks of the ledger show that the issuance is settled: only the lot is left
-    await expect(applyOperations(book, [unfreeze])).rejects.toMatchObject({
-      classification: 'split_not_settled',
-      context: expect.objectContaining({ unsettled: 1 }),
+    await recordSplit(book, split);
+    const accelerated = createTestVestingAccelerationData({
+      security_id: lot.securityId,
+      date: generateDateString(-5),
+      quantity: '500',
     });
+    await applyOperations(book, [{ kind: 'create', type: 'vestingAcceleration', data: accelerated }]);
+    const held = () => book.index.lotOf(lot.securityId)?.lot;
+    expect(held()).toMatchObject({ quantity: '2000', splits_applied: [{ split_id: split.id }] });
 
-    await applyOperations(book, [{ kind: 'splitUnitsState', splitId, securityId: lot.securityId, offset: '0' }]);
-    await applyOperations(book, [unfreeze]);
-    const index = await readTestBook(book);
-    expect(index.flags()).toEqual([]);
-    expect(index.epochOf(lot.stockClassId)?.epoch.frozen).toBe(false);
-    expect(index.stateOf(lot.securityId)?.state).toMatchObject({ quantity: '3000', split_epoch: 1 });
-  });
-
-  test('refuses to record a split on a class that is not frozen', async () => {
-    const ctx = getContext();
-    const book = await setupTestBook(ctx);
-    const lot = await setupStockSecurity(book);
-
-    await expect(
-      applyOperations(book, [
-        {
-          kind: 'record',
-          type: 'stockClassSplit',
-          data: {
-            object_type: 'TX_STOCK_CLASS_SPLIT',
-            id: generateTestId('split'),
-            date: generateDateString(0),
-            stock_class_id: lot.stockClassId,
-            split_ratio: { numerator: '2', denominator: '1' },
-          },
-        },
-      ])
-    ).rejects.toThrow(/frozen/);
-    expect((await readTestBook(book)).epochOf(lot.stockClassId)?.epoch.splits).toEqual([]);
+    const correct = async (operation: UpdateOperation) =>
+      applyOperations(book, withLotCorrections(book.index, [operation]));
+    const wider = { ...split, split_ratio: { numerator: '3', denominator: '1' } };
+    await correct({ kind: 'edit', type: 'stockClassSplit', data: wider });
+    const tranches = (rest: string) => ({
+      kind: 'tranches',
+      tranches: [
+        { date: accelerated.date, amount: '500' },
+        { date: vests, amount: rest },
+      ],
+    });
+    expect(held()).toMatchObject({ quantity: '3000', vesting: tranches('2500') });
+    await correct({ kind: 'delete', type: 'stockClassSplit', objectId: split.id });
+    expect(held()).toMatchObject({ quantity: '1000', splits_applied: [], vesting: tranches('500') });
+    expect((await readTestBook(book)).flags()).toEqual([]);
   });
 });

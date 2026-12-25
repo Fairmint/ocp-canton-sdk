@@ -12,8 +12,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           submodules: false
-          # Use PAT to allow auto-fix commits to trigger subsequent workflows
-          # Falls back to GITHUB_TOKEN for dependabot PRs (which don't have access to secrets)
+          # Commits pushed with GITHUB_TOKEN do not trigger workflows, so auto-fix commits need the PAT.
+          # Dependabot PRs have no access to secrets and fall back to GITHUB_TOKEN.
           token: ${{ secrets.PAT_TOKEN || github.token }}
 
       - name: Setup Node.js
@@ -69,7 +69,6 @@ jobs:
             echo "=== END DIFF ==="
             echo "has_changes=true" >> $GITHUB_OUTPUT
 
-            # Check if the last commit was an auto-fix commit to prevent infinite loops
             LAST_COMMIT_MSG=$(git log -1 --pretty=%B)
             if [[ "$LAST_COMMIT_MSG" == "Auto-fix: build changes" ]]; then
               echo "Last commit was an auto-fix commit and there are still changes. Halting build to prevent infinite loop."
@@ -86,9 +85,6 @@ jobs:
           git commit -m "Auto-fix: build changes"
           git push
         env:
-          # PAT_TOKEN allows this commit to trigger subsequent CI runs
-          # (GITHUB_TOKEN commits don't trigger workflows to prevent loops)
-          # Falls back to GITHUB_TOKEN for dependabot PRs (which don't have access to secrets)
           GITHUB_TOKEN: ${{ secrets.PAT_TOKEN || github.token }}
 
       - name: Fail if changes were needed

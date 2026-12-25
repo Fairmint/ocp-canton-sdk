@@ -34,7 +34,7 @@ createIntegrationTestSuite('Teardown, purge and close', (getContext) => {
     );
     expect(book.index.anchor).toMatchObject({ contractId: begun, status: 'TEARING_DOWN' });
     await expect(
-      applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: createTestStakeholderData() }])
+      applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: createTestStakeholderData() }])
     ).rejects.toThrow();
 
     const { index } = book;
@@ -44,8 +44,8 @@ createIntegrationTestSuite('Teardown, purge and close', (getContext) => {
         entityType,
         contractId,
       })),
-      ...[...index.states()].map(({ contractId }) => ({ kind: 'state' as const, contractId })),
-      ...[...index.epochs()].map(({ contractId }) => ({ kind: 'epoch' as const, contractId })),
+      ...[...index.lots()].map(({ contractId }) => ({ kind: 'lot' as const, contractId })),
+      ...[...index.classSplits()].map(({ contractId }) => ({ kind: 'classSplits' as const, contractId })),
       ...[...index.shards()].map(({ contractId }) => ({ kind: 'shard' as const, contractId })),
     ];
     const systemOperator = book.context.system_operator;
@@ -65,6 +65,6 @@ createIntegrationTestSuite('Teardown, purge and close', (getContext) => {
 
     const left = await readTestBook(book);
     expect(left.anchor).toMatchObject({ contractId: closed, status: 'CLOSED' });
-    expect(left.counts()).toEqual({ anchors: 1, records: 0, states: 0, epochs: 0, shards: 0 });
+    expect(left.counts()).toEqual({ anchors: 1, records: 0, lots: 0, nonStock: 0, classSplits: 0, shards: 0 });
   });
 });

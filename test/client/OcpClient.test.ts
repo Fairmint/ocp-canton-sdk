@@ -1076,7 +1076,7 @@ describe('OcpClient OpenCapTable.setup', () => {
 });
 
 describe('OcpClient OpenCapTable.capTable', () => {
-  const inputs = { states: [], epochs: [], shards: ['shard-1'], records: [] };
+  const inputs = { lots: [], nonStock: [], classSplits: [], shards: ['shard-1'], records: [] };
   const stakeholder = {
     object_type: 'STAKEHOLDER' as const,
     id: 'SH-1',

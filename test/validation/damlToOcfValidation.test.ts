@@ -1,10 +1,3 @@
-/**
- * Tests for validation in DAML-to-OCF converters (getAs* functions).
- *
- * These tests verify that the converters fail fast with clear error messages when
- * required fields are missing or invalid in the DAML contract data.
- */
-
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
@@ -40,9 +33,6 @@ const MOCK_LEDGER_TEMPLATE_IDS = {
     Fairmint.OpenCapTable.OCF.StakeholderRelationshipChangeEvent.StakeholderRelationshipChangeEvent.templateId,
 } as const;
 
-/**
- * Creates a mock LedgerJsonApiClient with the given createArgument data
- */
 function createMockClient(
   dataKey: string,
   data: unknown,

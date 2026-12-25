@@ -1,9 +1,7 @@
 /**
- * Public, protocol-native entity types.
+ * Protocol-native entity and batch types.
  *
- * This module deliberately depends only on the SDK's canonical OCF model. The
- * generated DAML codecs are an implementation detail and must not become part
- * of the package's root declaration graph.
+ * Depends only on the canonical OCF model: generated DAML codecs must not enter the package's root declaration graph.
  */
 
 import type {
@@ -201,7 +199,7 @@ export const OCF_OBJECT_TYPE_TO_ENTITY_TYPE = Object.freeze({
 
 type MappedOcfEntityType = (typeof OCF_OBJECT_TYPE_TO_ENTITY_TYPE)[keyof typeof OCF_OBJECT_TYPE_TO_ENTITY_TYPE];
 const ALL_OCF_ENTITY_TYPES_ARE_MAPPED: [OcfEntityType] extends [MappedOcfEntityType] ? true : never = true;
-void ALL_OCF_ENTITY_TYPES_ARE_MAPPED;
+ALL_OCF_ENTITY_TYPES_ARE_MAPPED;
 
 /** OCF object types supported by the high-level entity readers. */
 export type OcfReadableObjectType = keyof typeof OCF_OBJECT_TYPE_TO_ENTITY_TYPE;
@@ -216,7 +214,6 @@ export type OcfReadableDataForObjectType<T extends OcfReadableObjectType> = OcfD
 
 const OCF_ENTITY_TYPES: ReadonlySet<string> = new Set(Object.values(OCF_OBJECT_TYPE_TO_ENTITY_TYPE));
 
-/** Runtime guard for canonical SDK entity kinds. */
 export function isOcfEntityType(entityType: string): entityType is OcfEntityType {
   return OCF_ENTITY_TYPES.has(entityType);
 }
@@ -231,12 +228,10 @@ export function isOcfCreatableEntityType(entityType: string): entityType is OcfC
   return entityType !== 'issuer' && isOcfEntityType(entityType) && !isOcfLedgerWrittenEntityType(entityType);
 }
 
-/** Runtime guard for entity kinds that support edits. */
 export function isOcfEditableEntityType(entityType: string): entityType is OcfEditableEntityType {
   return isOcfEntityType(entityType) && !isOcfLedgerWrittenEntityType(entityType);
 }
 
-/** Runtime guard for entity kinds that support deletion. */
 export function isOcfDeletableEntityType(entityType: string): entityType is OcfDeletableEntityType {
   return entityType !== 'issuer' && isOcfEntityType(entityType) && !isOcfLedgerWrittenEntityType(entityType);
 }
@@ -249,7 +244,6 @@ export function mapOcfObjectTypeToEntityType(objectType: string): OcfEntityType 
   return isOcfReadableObjectType(objectType) ? OCF_OBJECT_TYPE_TO_ENTITY_TYPE[objectType] : null;
 }
 
-/** Runtime guard for OCF object types supported by high-level readers. */
 export function isOcfReadableObjectType(objectType: string): objectType is OcfReadableObjectType {
   return Object.prototype.hasOwnProperty.call(OCF_OBJECT_TYPE_TO_ENTITY_TYPE, objectType);
 }

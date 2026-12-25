@@ -1,6 +1,6 @@
 /**
  * Prerequisite chains for integration tests: the stakeholders, classes and issuances a lifecycle event refers to,
- * written to a test book through `CapTable_Apply` as the transfer agent.
+ * written to a test book through `CapTable_Update` as the transfer agent.
  *
  * Stock events (transfers, cancellations, conversions, reissuances, consolidations) are written as the bundled
  * operations that create their output issuances; every other instrument's events are plain records whose resulting
@@ -89,11 +89,11 @@ export interface ConvertibleSecuritySetup {
   issuance: OcfConvertibleIssuance;
 }
 
-/** The contract ID `CapTable_Apply` returned for a record it created. */
+/** The contract ID `CapTable_Update` returned for a record it created. */
 function createdContractId(created: ReadonlyMap<string, { contractId: string }>, objectId: string): string {
   const ref = created.get(objectId);
   if (ref === undefined) {
-    throw new Error(`CapTable_Apply created no record ${objectId}`);
+    throw new Error(`CapTable_Update created no record ${objectId}`);
   }
   return ref.contractId;
 }
@@ -101,7 +101,7 @@ function createdContractId(created: ReadonlyMap<string, { contractId: string }>,
 /** Create a stakeholder and return its OCF ID. */
 export async function setupStakeholder(book: TestBook): Promise<string> {
   const stakeholder = createTestStakeholderData();
-  await applyOperations(book, [{ kind: 'record', type: 'stakeholder', data: stakeholder }]);
+  await applyOperations(book, [{ kind: 'create', type: 'stakeholder', data: stakeholder }]);
   return stakeholder.id;
 }
 
@@ -135,19 +135,19 @@ export async function setupStockSecurity(
   if (stakeholderId === undefined) {
     const stakeholder = createTestStakeholderData();
     stakeholderId = stakeholder.id;
-    operations.push({ kind: 'record', type: 'stakeholder', data: stakeholder });
+    operations.push({ kind: 'create', type: 'stakeholder', data: stakeholder });
   }
 
   let { stockClassId } = options;
   if (stockClassId === undefined) {
     const stockClass = options.stockClassData ?? createTestStockClassData();
     stockClassId = stockClass.id;
-    operations.push({ kind: 'record', type: 'stockClass', data: stockClass });
+    operations.push({ kind: 'create', type: 'stockClass', data: stockClass });
   }
 
   const vestingTerms = options.withVestingTerms === true ? createTestVestingTermsData() : undefined;
   if (vestingTerms !== undefined) {
-    operations.push({ kind: 'record', type: 'vestingTerms', data: vestingTerms });
+    operations.push({ kind: 'create', type: 'vestingTerms', data: vestingTerms });
   }
 
   const issuance = createTestStockIssuanceData({
@@ -157,7 +157,7 @@ export async function setupStockSecurity(
     ...(vestingTerms !== undefined ? { vesting_terms_id: vestingTerms.id } : {}),
     ...options.issuanceOverrides,
   });
-  operations.push({ kind: 'record', type: 'stockIssuance', data: issuance });
+  operations.push({ kind: 'create', type: 'stockIssuance', data: issuance });
 
   const created = await applyOperations(book, operations);
   return {
@@ -187,7 +187,7 @@ export async function setupWarrantSecurity(
   if (stakeholderId === undefined) {
     const stakeholder = createTestStakeholderData();
     stakeholderId = stakeholder.id;
-    operations.push({ kind: 'record', type: 'stakeholder', data: stakeholder });
+    operations.push({ kind: 'create', type: 'stakeholder', data: stakeholder });
   }
 
   const issuance = createTestWarrantIssuanceData({
@@ -195,7 +195,7 @@ export async function setupWarrantSecurity(
     ...(options.securityId !== undefined ? { security_id: options.securityId } : {}),
     ...options.warrantIssuanceOverrides,
   });
-  operations.push({ kind: 'record', type: 'warrantIssuance', data: issuance });
+  operations.push({ kind: 'create', type: 'warrantIssuance', data: issuance });
 
   const created = await applyOperations(book, operations);
   return {
@@ -224,14 +224,14 @@ export async function setupEquityCompensationSecurity(
   if (stakeholderId === undefined) {
     const stakeholder = createTestStakeholderData();
     stakeholderId = stakeholder.id;
-    operations.push({ kind: 'record', type: 'stakeholder', data: stakeholder });
+    operations.push({ kind: 'create', type: 'stakeholder', data: stakeholder });
   }
 
   let { stockClassId } = options;
   if (stockClassId === undefined) {
     const stockClass = createTestStockClassData();
     stockClassId = stockClass.id;
-    operations.push({ kind: 'record', type: 'stockClass', data: stockClass });
+    operations.push({ kind: 'create', type: 'stockClass', data: stockClass });
   }
 
   const issuance = createTestEquityCompensationIssuanceData({
@@ -240,7 +240,7 @@ export async function setupEquityCompensationSecurity(
     ...(options.securityId !== undefined ? { security_id: options.securityId } : {}),
     ...options.issuanceOverrides,
   });
-  operations.push({ kind: 'record', type: 'equityCompensationIssuance', data: issuance });
+  operations.push({ kind: 'create', type: 'equityCompensationIssuance', data: issuance });
 
   const created = await applyOperations(book, operations);
   return {
@@ -268,7 +268,7 @@ export async function setupConvertibleSecurity(
   if (stakeholderId === undefined) {
     const stakeholder = createTestStakeholderData();
     stakeholderId = stakeholder.id;
-    operations.push({ kind: 'record', type: 'stakeholder', data: stakeholder });
+    operations.push({ kind: 'create', type: 'stakeholder', data: stakeholder });
   }
 
   const issuance = createTestConvertibleIssuanceData({
@@ -276,7 +276,7 @@ export async function setupConvertibleSecurity(
     ...(options.securityId !== undefined ? { security_id: options.securityId } : {}),
     ...options.convertibleIssuanceOverrides,
   });
-  operations.push({ kind: 'record', type: 'convertibleIssuance', data: issuance });
+  operations.push({ kind: 'create', type: 'convertibleIssuance', data: issuance });
 
   const created = await applyOperations(book, operations);
   return {
@@ -297,8 +297,8 @@ export async function setupPreferredStockClassWithRatioConversionRight(
     converts_to_stock_class_id: commonStockClass.id,
   });
   await applyOperations(book, [
-    { kind: 'record', type: 'stockClass', data: commonStockClass },
-    { kind: 'record', type: 'stockClass', data: preferredStockClass },
+    { kind: 'create', type: 'stockClass', data: commonStockClass },
+    { kind: 'create', type: 'stockClass', data: preferredStockClass },
   ]);
   return { commonStockClassId: commonStockClass.id, preferredStockClassId: preferredStockClass.id };
 }
@@ -325,11 +325,11 @@ export async function issueStockSecurities(
   if (stockClassId === undefined) {
     const stockClass = createTestStockClassData();
     stockClassId = stockClass.id;
-    operations.push({ kind: 'record', type: 'stockClass', data: stockClass });
+    operations.push({ kind: 'create', type: 'stockClass', data: stockClass });
   }
   for (const securityId of options.securityIds) {
     operations.push({
-      kind: 'record',
+      kind: 'create',
       type: 'stockIssuance',
       data: createTestStockIssuanceData({
         stakeholder_id: options.stakeholderId,
@@ -351,7 +351,7 @@ export async function issueWarrantSecurities(
   await applyOperations(
     book,
     options.securityIds.map((securityId): UpdateOperation => ({
-      kind: 'record',
+      kind: 'create',
       type: 'warrantIssuance',
       data: createTestWarrantIssuanceData({
         stakeholder_id: options.stakeholderId,
@@ -370,7 +370,7 @@ export async function issueConvertibleSecurities(
   await applyOperations(
     book,
     options.securityIds.map((securityId): UpdateOperation => ({
-      kind: 'record',
+      kind: 'create',
       type: 'convertibleIssuance',
       data: createTestConvertibleIssuanceData({
         stakeholder_id: options.stakeholderId,
@@ -389,7 +389,7 @@ export async function issueEquityCompensationSecurities(
   await applyOperations(
     book,
     options.securityIds.map((securityId): UpdateOperation => ({
-      kind: 'record',
+      kind: 'create',
       type: 'equityCompensationIssuance',
       data: createTestEquityCompensationIssuanceData({
         stakeholder_id: options.stakeholderId,
