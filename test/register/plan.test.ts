@@ -25,8 +25,8 @@ const ISSUER = {
   tax_ids: [],
 };
 
-function lot(id: string, securityId: string, date: string): OcfStockIssuance {
-  return stockIssuance({ id, security_id: securityId, date });
+function lot(id: string, securityId: string, date: string, quantity = '600'): OcfStockIssuance {
+  return stockIssuance({ id, security_id: securityId, date, quantity });
 }
 
 /** The ID of the record an operation writes, with those of its outputs. */
@@ -65,12 +65,12 @@ describe('planBook', () => {
   });
 
   it('writes an event with its issuances, and a record on a lot after what created the lot', () => {
-    const transfer = stockTransfer({ date: '2024-03-01', balance_security_id: 'S-B2' });
+    const transfer = stockTransfer({ date: '2024-03-01', quantity: '500', balance_security_id: 'S-B2' });
     const updates = shapes([
       ...DEFINITIONS,
       vestingStart('EARLY', 'S-B1'),
-      lot('ISS-B2', 'S-B2', '2024-03-01'),
-      lot('ISS-B1', 'S-B1', '2024-03-01'),
+      lot('ISS-B2', 'S-B2', '2024-03-01', '100'),
+      lot('ISS-B1', 'S-B1', '2024-03-01', '500'),
       transfer,
       lot('ISS-A1', 'S-A1', '2024-01-15'),
     ]);
@@ -164,7 +164,7 @@ describe('planBook', () => {
         { id: 'EVENT', date: '2024-05-31', security_id: 'S-A1', ...record },
         stockClassSplit('SPLIT', 'CLS-A', split),
       ]).unplanned.map(({ objectId, reason }) => `${objectId}: ${reason}`);
-    const cancellation = { object_type: 'TX_STOCK_CANCELLATION', quantity: '1000', reason_text: 'Error' };
+    const cancellation = { object_type: 'TX_STOCK_CANCELLATION', quantity: '600', reason_text: 'Error' };
     const acceleration = { object_type: 'TX_VESTING_ACCELERATION', quantity: '10', reason_text: 'Sale' };
     const vestings = [{ date: '2025-01-01', amount: '1000' }];
     const refusal = [expect.stringMatching(/^EVENT: The split of 2024-06-01 lies between .*ISS-A1/)];
@@ -187,9 +187,62 @@ describe('planBook', () => {
       lot('ISS-B1', 'S-B1', '2024-06-01'),
       stockClassSplit('SPLIT', stockClassId, split),
     ];
-    expect(planBook(source('2024-05-01')).unplanned).toEqual([]);
+    expect(planBook(source('2024-01-15')).unplanned).toEqual([]);
     expect(planBook(source('2024-06-02')).unplanned).toEqual([]);
     expect(planBook(source('2024-05-15', 'CLS-B')).unplanned).toEqual([]);
+  });
+
+  describe('an event that leaves something of its lot', () => {
+    const planned = (quantity: string, balance: string | undefined, others: unknown[] = [], held = '600'): string[] =>
+      planBook([
+        ...DEFINITIONS,
+        lot('ISS-A1', 'S-A1', '2024-01-15', held),
+        stockTransfer({ quantity, ...(balance === undefined ? {} : { balance_security_id: 'S-A2' }) }),
+        lot('ISS-B1', 'S-B1', '2024-03-01', quantity),
+        ...(balance === undefined || balance === 'missing' ? [] : [lot('ISS-A2', 'S-A2', '2024-03-01', balance)]),
+        ...others,
+      ]).unplanned.flatMap(({ objectId, reason }) => (objectId === 'TR-1' ? [reason] : []));
+
+    it('is planned with a balance of exactly the rest', () => {
+      expect(planned('100', '500')).toEqual([]);
+      expect(planned('600', undefined)).toEqual([]);
+    });
+
+    it.each([
+      ['no balance', '100', undefined, 'no balance issuance holds the rest'],
+      ['a balance the source does not issue', '100', 'missing', 'no stock issuance of its balance security S-A2'],
+      ['a balance of other shares', '100', '400', 'its balance S-A2 holds 400'],
+      ['a balance of a whole lot', '600', '1', 'its balance S-A2 holds 1'],
+      ['more than the lot holds', '601', undefined, 'It takes 601 shares of security S-A1, which holds 600'],
+    ])('is left out with %s', (_name, quantity, balance, reason) => {
+      expect(planned(quantity, balance)).toEqual([expect.stringContaining(reason)]);
+    });
+
+    it('counts a split exactly', () => {
+      const reverse = {
+        ...stockClassSplit('SPLIT', 'CLS-A', '2024-02-01'),
+        split_ratio: { numerator: '1', denominator: '3' },
+      };
+      expect(planned('133', undefined, [reverse], '400')).toEqual([
+        expect.stringContaining('133 of the 133.3333333333 shares'),
+      ]);
+      expect(planned('134', undefined, [reverse], '400')).toEqual([expect.stringContaining('stock reissuance')]);
+      expect(planned('133', '0.3333333333', [reverse], '400')).toEqual([]);
+      const rounded = planBook([
+        ...DEFINITIONS,
+        lot('ISS-A1', 'S-A1', '2024-01-15', '400'),
+        reverse,
+        { ...reissuance('RE', 'S-A1', ['S-A2']), split_transaction_id: 'SPLIT' },
+        lot('ISS-A2', 'S-A2', '2024-03-01', '134'),
+      ]);
+      expect(rounded.unplanned).toEqual([]);
+    });
+
+    it('is in the units after a split of its own day', () => {
+      const split = stockClassSplit('SPLIT', 'CLS-A', '2024-03-01');
+      expect(planned('100', '500', [split])).toEqual([expect.stringContaining('100 of the 1200 shares')]);
+      expect(planned('200', '1000', [split])).toEqual([]);
+    });
   });
 
   it('writes a balance of no shares on its own, as an event on a whole lot takes none', () => {
@@ -204,12 +257,12 @@ describe('planBook', () => {
     expect(updates.flat().map(shape)).toEqual(['SH-A', 'SH-B', 'CLS-A', 'ISS-A1', 'ISS-B2', 'TR-1(ISS-B1)']);
   });
 
-  const cancellation = (id: string, securityId: string, date: string) => ({
+  const cancellation = (id: string, securityId: string, date: string, quantity = '1') => ({
     object_type: 'TX_STOCK_CANCELLATION',
     id,
     date,
     security_id: securityId,
-    quantity: '1',
+    quantity,
     balance_security_id: 'S-REST',
     reason_text: 'Error',
   });
@@ -219,8 +272,8 @@ describe('planBook', () => {
       ...DEFINITIONS,
       ...['3', '4'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
       cancellation('C-3', 'S-3', '2024-03-01'),
-      cancellation('C-4', 'S-4', '2024-03-02'),
-      lot('ISS-REST', 'S-REST', '2024-03-01'),
+      cancellation('C-4', 'S-4', '2024-03-02', '600'),
+      lot('ISS-REST', 'S-REST', '2024-03-01', '599'),
     ]);
     expect(unplanned).toEqual([]);
     expect(updates.flat().map(shape).slice(-2)).toEqual(['C-3(ISS-REST)', 'C-4']);
@@ -251,16 +304,18 @@ describe('planBook', () => {
         id: 'T-1',
         security_id: 'S-1',
         resulting_security_ids: ['S-SHARED'],
+        quantity: '500',
         balance_security_id: 'S-1A',
         date: '2024-03-01',
       }),
-      lot('ISS-1A', 'S-1A', '2024-03-01'),
+      lot('ISS-1A', 'S-1A', '2024-03-01', '100'),
       { ...cancellation('C-1', 'S-1A', '2024-03-05'), balance_security_id: 'S-1B' },
-      lot('ISS-1B', 'S-1B', '2024-03-05'),
+      lot('ISS-1B', 'S-1B', '2024-03-05', '99'),
       stockAcceptance('ACC-4', 'S-4', '2024-03-10'),
       stockTransfer({
         id: 'T-2',
         security_id: 'S-1B',
+        quantity: '99',
         resulting_security_ids: ['S-SHARED', 'S-OWN'],
         date: '2024-04-01',
       }),
@@ -325,7 +380,7 @@ describe('planBook', () => {
       reissuance('R-EARLY', 'S-1', ['S-SHARED', 'S-OWN'], '2024-02-01'),
       stockClassSplit('SPLIT', 'CLS-A', '2024-02-15'),
       reissuance('R-WRITES', 'S-2', ['S-SHARED'], '2024-03-01'),
-      conversion('C-LATE', 'S-3', ['S-OTHER', 'S-SHARED'], '2024-03-02'),
+      { ...conversion('C-LATE', 'S-3', ['S-OTHER', 'S-SHARED'], '2024-03-02'), quantity_converted: '1200' },
       lot('ISS-SHARED', 'S-SHARED', '2024-03-01'),
       lot('ISS-OWN', 'S-OWN', '2024-02-01'),
       lot('ISS-OTHER', 'S-OTHER', '2024-03-02'),
@@ -395,8 +450,14 @@ describe('planBook', () => {
       ...DEFINITIONS,
       ...['1', '2'].map((id) => lot(`ISS-${id}`, `S-${id}`, '2024-01-15')),
       stockTransfer({ id: 'T-1', security_id: 'S-1', resulting_security_ids: ['S-SHARED'], date: '2024-03-01' }),
-      stockTransfer({ id: 'T-2', security_id: 'S-2', resulting_security_ids: ['S-SHARED'], date: '2024-07-01' }),
-      lot('ISS-SHARED', 'S-SHARED', '2024-07-01'),
+      stockTransfer({
+        id: 'T-2',
+        security_id: 'S-2',
+        quantity: '1200',
+        resulting_security_ids: ['S-SHARED'],
+        date: '2024-07-01',
+      }),
+      lot('ISS-SHARED', 'S-SHARED', '2024-07-01', '1800'),
       stockClassSplit('SPLIT', 'CLS-A', '2024-06-01'),
     ]);
     expect(unplanned.map(({ objectId, reason }) => [objectId, reason])).toEqual([

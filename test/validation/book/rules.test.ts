@@ -102,9 +102,16 @@ const bob = { stakeholder_id: 'bob' };
 const D = '2021-01-01';
 
 const half = { portion: { numerator: '1', denominator: '2' } };
+const quarter = { portion: { numerator: '1', denominator: '4' } };
+const nothing = { portion: { numerator: '0', denominator: '1' } };
+const withCliff = (cliff: number, occurrences: number) => {
+  const trigger = monthsAfter('a', 1, occurrences);
+  return { ...trigger, period: { ...(trigger.period as Record<string, unknown>), cliff_installment: cliff } };
+};
 const half60 = { date: D, quantity: '60' };
 const half50 = { date: D, quantity: '50' };
 const inClassB = { date: D, stock_class_id: 'b' };
+const inCurrency = (currency: string) => ({ amount: '1', currency });
 const eur = (amount: string) => ({ amount, currency: 'EUR' });
 
 /** Vestings of these amounts, the first on 1 January 2020 and one more every year. */
@@ -146,9 +153,24 @@ const leaver = (date: string) => [
 ];
 const status = (id: string, newStatus: string, date: string) =>
   tx('CE_STAKEHOLDER_STATUS', id, { stakeholder_id: 'alice', new_status: newStatus, date });
+const carolLeaves = { ...status('a', 'LEAVE_OF_ABSENCE', D), stakeholder_id: 'carol' };
+const carolAdvises = tx('CE_STAKEHOLDER_RELATIONSHIP', 'a', {
+  stakeholder_id: 'carol',
+  relationship_started: 'ADVISOR',
+  relationship_ended: 'EMPLOYEE',
+});
 const exercised40 = () => [optionExercise('y', 'o', '40', ['s']), stock('s', { date: D, quantity: '40' })];
 
 const appreciation = { compensation_type: 'CSAR', exercise_price: undefined, base_price: usd('1') };
+const ratioAdjustment = (mechanism: Record<string, unknown> = {}) =>
+  tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
+    stock_class_id: 'preferred',
+    new_ratio_conversion_mechanism: { ...ratioMechanism(), ...mechanism },
+  });
+
+const preferredAt = (price: string) =>
+  stockClass('preferred', { conversion_rights: [ratioRight('common')], price_per_share: usd(price) });
+
 const preferredLot = () => [
   stockClass('preferred', { class_type: 'PREFERRED', conversion_rights: [ratioRight('common')] }),
   stock('p', { stock_class_id: 'preferred' }),
@@ -270,37 +292,22 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     ],
     [stockClass('b'), option('o', { stock_class_id: 'b' })]
   ),
-  ratio_adjustment_without_right: book(
-    [
-      stockClass('preferred', { conversion_rights: [ratioRight('common')] }),
-      tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
-        stock_class_id: 'preferred',
-        new_ratio_conversion_mechanism: ratioMechanism(),
-      }),
-    ],
-    [
-      stockClass('preferred', { conversion_rights: [] }),
-      tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
-        stock_class_id: 'preferred',
-        new_ratio_conversion_mechanism: ratioMechanism(),
-      }),
-    ]
+  class_converts_to_itself: book(
+    [stockClass('preferred', { conversion_rights: [ratioRight('common')] })],
+    [stockClass('preferred', { conversion_rights: [ratioRight('preferred')] })]
   ),
   ratio_adjustment_without_ratio: book(
+    [stockClass('preferred', { conversion_rights: [ratioRight('common')] }), ratioAdjustment()],
+    [stockClass('preferred', { conversion_rights: [] }), ratioAdjustment()]
+  ),
+  ratio_adjustment_price_mismatch: book(
     [
-      stockClass('preferred', { conversion_rights: [ratioRight('common')] }),
-      tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
-        stock_class_id: 'preferred',
-        new_ratio_conversion_mechanism: ratioMechanism(),
-      }),
+      preferredAt('1.00'),
+      ratioAdjustment({ conversion_price: usd('0.20'), ratio: { numerator: '1.00', denominator: '0.20' } }),
     ],
-    // The class leaves out the optional field, which does not deny the right.
     [
-      stockClass('preferred'),
-      tx('TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT', 'a', {
-        stock_class_id: 'preferred',
-        new_ratio_conversion_mechanism: ratioMechanism(),
-      }),
+      preferredAt('1.00'),
+      ratioAdjustment({ conversion_price: usd('0.20'), ratio: { numerator: '1', denominator: '5' } }),
     ]
   ),
 
@@ -350,6 +357,11 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [safe('c'), convert('x', 'c', ['s'], { trigger_id: 'ghost' }), stock('s', on(D))]
   ),
 
+  document_location_invalid: book(
+    [option('o'), document('TX_EQUITY_COMPENSATION_ISSUANCE', 'iss-o')],
+    [option('o'), { ...document('TX_EQUITY_COMPENSATION_ISSUANCE', 'iss-o'), uri: 'example.com/doc' }],
+    ['not_writable']
+  ),
   missing_document_object: book(
     [option('o'), document('TX_PLAN_SECURITY_ISSUANCE', 'iss-o')],
     [document('STAKEHOLDER', 'ghost')]
@@ -472,7 +484,8 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D }), stockRetraction('y', 't')]
   ),
 
-  negative_quantity: book([stock('s', { quantity: '+1' })], [stock('s', { quantity: '-1' })]),
+  negative_quantity: book([option('o', { quantity: '+1' })], [option('o', { quantity: '-1' })]),
+  negative_stock_quantity: book([stock('s', { quantity: '+1' })], [stock('s', { quantity: '-1' })], ['not_writable']),
   zero_quantity: book([stock('s', { quantity: '0.0000000001' })], [stock('s', { quantity: '0.00' })]),
   overdraw: book(
     [option('o'), optionExercise('x', 'o', '100', ['s']), stock('s', on(D))],
@@ -495,9 +508,9 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockCancellation('x', 's', '40')]
   ),
   balance_on_full_event: book(
-    // A database writes the all-zero UUID where nothing is referenced.
-    [stock('s'), stockCancellation('x', 's', '100', { balance_security_id: '00000000-0000-0000-0000-000000000000' })],
-    [stock('s'), stockCancellation('x', 's', '100', { balance_security_id: 'never-issued' })]
+    [stock('s'), stockCancellation('x', 's', '100')],
+    [stock('s'), stockCancellation('x', 's', '100', { balance_security_id: 'never-issued' })],
+    ['missing_security']
   ),
   balance_quantity: book(
     [
@@ -552,10 +565,6 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
     [stock('s'), stockTransfer('x', 's', '100', ['s'])]
   ),
-  result_is_source: book(
-    [stock('s'), reissue('x', 's', ['t']), stock('t', { date: D })],
-    [stock('s'), reissue('x', 's', ['s', 't']), stock('t', { date: D })]
-  ),
   balance_also_result: book(
     [
       stock('s'),
@@ -566,9 +575,9 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [
       stock('s'),
       stockTransfer('x', 's', '50', ['t'], { balance_security_id: 't' }),
-      stock('t', { ...bob, date: D, quantity: '50' }),
+      stock('t', { date: D, quantity: '50' }),
     ],
-    ['balance_other_holder']
+    ['transfer_results']
   ),
   successor_claimed_twice: book(
     [
@@ -673,6 +682,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   transfer_to_self: book(
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', { ...bob, date: D })],
     [stock('s'), stockTransfer('x', 's', '100', ['t']), stock('t', on(D))]
+  ),
+  reissuance_other_holder: book(
+    [stock('s'), reissue('x', 's', ['t']), stock('t', on(D))],
+    [stock('s'), reissue('x', 's', ['t']), stock('t', { ...bob, date: D })]
   ),
   consolidation_mixed_holders: book(
     [stock('s'), stock('t'), consolidate('x', ['s', 't'], 'u'), stock('u', { date: D, quantity: '200' })],
@@ -880,6 +893,10 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [vestingTerms('v', [condition('a', ON_START, []), condition('b', ON_EVENT, [])])],
     [vestingTerms('v', [condition('a', ON_START, []), condition('b', ON_START, [])])]
   ),
+  vesting_cliff_never_reached: book(
+    [vestingTerms('v', [condition('a', ON_START, ['b'], nothing), condition('b', withCliff(4, 4), [], quarter)])],
+    [vestingTerms('v', [condition('a', ON_START, ['b'], nothing), condition('b', withCliff(5, 4), [], quarter)])]
+  ),
   vesting_terms_exceed_whole: book(
     [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [], half)])],
     [vestingTerms('v', [condition('a', ON_START, ['b'], half), condition('b', ON_EVENT, [])])]
@@ -1065,6 +1082,11 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stockClass('preferred', { conversion_rights: [ratioRight('common')], price_per_share: usd('1') })],
     [stockClass('preferred', { conversion_rights: [ratioRight('common')], price_per_share: eur('1') })]
   ),
+  unknown_currency: book([stock('s', { share_price: usd('1') })], [stock('s', { share_price: inCurrency('ZZZ') })]),
+  unknown_country_code: book(
+    [stakeholder('carol', { addresses: [{ address_type: 'LEGAL', country: 'XK' }] })],
+    [stakeholder('carol', { addresses: [{ address_type: 'LEGAL', country: 'UK' }] })]
+  ),
   book_currency_outlier: book(pricedLots('USD'), pricedLots('EUR')),
 
   transaction_after_as_of: { ...book([stock('s', on(D))], [stock('s', on('2021-01-02'))]), options: { asOf: D } },
@@ -1085,6 +1107,14 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [status('a', 'LEAVE_OF_ABSENCE', D), status('b', 'ACTIVE', '2021-02-01')],
     [status('a', 'ACTIVE', D), status('b', 'ACTIVE', '2021-02-01')]
   ),
+  current_status_differs: book(
+    [stakeholder('carol', { current_status: 'LEAVE_OF_ABSENCE' }), carolLeaves],
+    [stakeholder('carol', { current_status: 'ACTIVE' }), carolLeaves]
+  ),
+  current_relationship_differs: book(
+    [stakeholder('carol', { current_relationships: ['ADVISOR'] }), carolAdvises],
+    [stakeholder('carol', { current_relationships: ['EMPLOYEE'] }), carolAdvises]
+  ),
   implausible_year: book(
     [option('o', { expiration_date: '2200-12-31' })],
     [option('o', { expiration_date: '2201-01-01' })]
@@ -1094,7 +1124,12 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [stockClass('b')],
     [stockClass('b', { price_per_share: { amount: `1${'0'.repeat(28)}`, currency: 'USD' } })]
   ),
+  placeholder_reference: book(
+    [stock('s'), stockCancellation('x', 's', '100')],
+    [stock('s'), stockCancellation('x', 's', '100', { balance_security_id: '00000000-0000-0000-0000-000000000000' })]
+  ),
   empty_text: book([stock('s', { comments: ['Paid', ' '] })], [stock('s', { comments: ['Paid', ''] })]),
+  seniority_below_highest: book([safe('c', { seniority: 1 })], [safe('c', { seniority: 0 })]),
   option_grant_type_conflict: book(
     [option('o', { option_grant_type: 'NSO' })],
     [option('o', { option_grant_type: 'ISO' })]
@@ -1153,5 +1188,34 @@ describe('OCF_BOOK_RULES', () => {
       }
       expect(report.ok).toBe(report.violations.every(({ severity }) => severity === 'warning'));
     }
+  });
+});
+
+describe('conversion ratio adjustments', () => {
+  const found = (records: unknown[]) => rulesFound(records).filter((rule) => rule.startsWith('ratio_adjustment'));
+  const common = () => stockClass('common');
+  const at = (numerator: string, denominator: string) =>
+    ratioAdjustment({ conversion_price: usd('0.30'), ratio: { numerator, denominator } });
+
+  it('judges a class without conversion rights the same way whether the list is empty or left out', () => {
+    const [empty, absent] = [stockClass('preferred', { conversion_rights: [] }), stockClass('preferred')];
+    expect(found([common(), empty, ratioAdjustment()])).toEqual(found([common(), absent, ratioAdjustment()]));
+  });
+
+  it.each([
+    ['exact terms', '1.00', '0.30'],
+    ['a ratio rounded to two places', '3.33', '1'],
+  ])('accepts %s', (_, numerator, denominator) => {
+    expect(found([common(), preferredAt('1.00'), at(numerator, denominator)])).toEqual([]);
+  });
+
+  it('says nothing about the price once the class has split', () => {
+    const split = tx('TX_STOCK_CLASS_SPLIT', 'sp', {
+      stock_class_id: 'preferred',
+      split_ratio: { numerator: '2', denominator: '1' },
+    });
+    expect(found([common(), preferredAt('1.00'), split, at('9', '1')])).not.toContain(
+      'ratio_adjustment_price_mismatch'
+    );
   });
 });

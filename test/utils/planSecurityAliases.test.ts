@@ -159,36 +159,12 @@ describe('PlanSecurity alias utilities', () => {
       expect(() => normalizeOcfData(input)).toThrow('Invalid OCF data: expected a plain object');
     });
 
-    it('strips date field from DOCUMENT objects (not modeled in DAML)', () => {
-      const input = {
-        object_type: 'DOCUMENT',
-        id: 'doc-1',
-        md5: 'abc123',
-        date: '2024-08-14',
-        comments: ['test'],
-      };
-
-      const result = normalizeOcfData(input);
-
-      expect(result.id).toBe('doc-1');
-      expect(result.md5).toBe('abc123');
-      expect(result.comments).toEqual(['test']);
-      expect(result).not.toHaveProperty('date');
+    it('keeps a date on a DOCUMENT, which OCF does not have, for the comparison and the writer to show', () => {
+      const input = { object_type: 'DOCUMENT', id: 'doc-1', md5: 'abc123', date: '2024-08-14' };
+      expect(normalizeOcfData(input)).toEqual(input);
     });
 
-    it('does not strip date from non-DOCUMENT objects', () => {
-      const input = {
-        object_type: 'TX_STOCK_ISSUANCE',
-        id: 'tx-1',
-        date: '2024-01-15',
-      };
-
-      const result = normalizeOcfData(input);
-
-      expect(result.date).toBe('2024-01-15');
-    });
-
-    it('returns DOCUMENT data unchanged when no non-DAML fields present', () => {
+    it('returns DOCUMENT data unchanged', () => {
       const input = {
         object_type: 'DOCUMENT',
         id: 'doc-1',
@@ -697,28 +673,17 @@ describe('PlanSecurity alias utilities', () => {
       expect(resultRecord).not.toHaveProperty('split_ratio_denominator');
     });
 
-    it('canonicalizes stock class conversion ratio legacy fields to conversion mechanism', async () => {
-      const input = {
-        object_type: 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT',
-        id: 'stock-class-ratio-adj-1',
-        date: '2024-01-15',
-        stock_class_id: 'sc-1',
-        new_ratio_numerator: '11',
-        new_ratio_denominator: '10',
-      };
-
-      const result = normalizeOcfData(input);
-      const resultRecord = result;
-      await validateOcfObject(resultRecord);
-
-      expect(resultRecord.new_ratio_conversion_mechanism).toEqual({
-        type: 'RATIO_CONVERSION',
-        conversion_price: { amount: '0', currency: 'USD' },
-        ratio: { numerator: '11', denominator: '10' },
-        rounding_type: 'NORMAL',
-      });
-      expect(resultRecord).not.toHaveProperty('new_ratio_numerator');
-      expect(resultRecord).not.toHaveProperty('new_ratio_denominator');
+    it('refuses legacy conversion ratio fields, which carry no price or rounding', () => {
+      expect(() =>
+        normalizeOcfData({
+          object_type: 'TX_STOCK_CLASS_CONVERSION_RATIO_ADJUSTMENT',
+          id: 'stock-class-ratio-adj-1',
+          date: '2024-01-15',
+          stock_class_id: 'sc-1',
+          new_ratio_numerator: '11',
+          new_ratio_denominator: '10',
+        })
+      ).toThrow('conversion_price');
     });
 
     it('strips null split_transaction_id from stock reissuance', async () => {

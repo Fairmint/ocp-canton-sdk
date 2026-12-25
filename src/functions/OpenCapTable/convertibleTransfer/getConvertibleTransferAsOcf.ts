@@ -1,5 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
-import { type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfConvertibleTransfer } from '../../../types/native';
 import { damlDateToDateString, normalizeNumericString } from '../../../utils/typeConversions';
@@ -26,6 +26,7 @@ export async function getConvertibleTransferAsOcf(
 ): Promise<GetConvertibleTransferAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getConvertibleTransferAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.ConvertibleTransfer.ConvertibleTransfer.templateId,
   });
   const contract = createArgument as ConvertibleTransferCreateArgument;
   const data = contract.ocf_data;

@@ -2,7 +2,7 @@ import type { Book } from '../book';
 import { textOf, textsOf } from '../records';
 import type { Reporter } from '../report';
 
-/** Pairs of fields that say the same thing twice, but not alike. */
+/** Pairs of fields that say the same thing twice, but not alike, and a number outside of its scale. */
 export function checkFieldConflicts(book: Book, report: Reporter): void {
   for (const record of book.ofType('TX_EQUITY_COMPENSATION_ISSUANCE')) {
     const granted = textOf(record.data, 'option_grant_type');
@@ -15,6 +15,18 @@ export function checkFieldConflicts(book: Book, report: Reporter): void {
       message: `${record.subject} has the option_grant_type ${granted}, but the compensation_type ${compensation}`,
       securityIds: securityId === undefined ? [] : [securityId],
       details: { optionGrantType: granted, compensationType: compensation },
+    });
+  }
+
+  for (const record of book.ofType('TX_CONVERTIBLE_ISSUANCE')) {
+    const { seniority } = record.data;
+    if (typeof seniority !== 'number' || seniority >= 1) continue;
+    const securityId = textOf(record.data, 'security_id');
+    report.add('seniority_below_highest', {
+      record,
+      message: `${record.subject} has a seniority of ${seniority}, but 1 is the highest`,
+      securityIds: securityId === undefined ? [] : [securityId],
+      details: { seniority },
     });
   }
 

@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type {
@@ -24,6 +25,17 @@ export interface GetConvertibleIssuanceAsOcfParams extends GetByContractIdParams
 export interface GetConvertibleIssuanceAsOcfResult {
   event: OcfConvertibleIssuanceEvent;
   contractId: string;
+}
+
+/** A Daml `Int` has 64 bits. One that a number cannot hold exactly is refused, not rounded. */
+function seniorityToNative(value: unknown): number {
+  const seniority = typeof value === 'string' ? Number(value) : value;
+  if (typeof seniority === 'number' && Number.isSafeInteger(seniority) && value !== '') return seniority;
+  throw new OcpValidationError('convertibleIssuance.seniority', 'Expected an integer that a number holds exactly', {
+    code: OcpErrorCodes.INVALID_FORMAT,
+    expectedType: 'safe integer',
+    receivedValue: value,
+  });
 }
 
 const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigger[] => {
@@ -162,7 +174,7 @@ export function damlConvertibleIssuanceDataToNative(d: Record<string, unknown>):
           pro_rata: normalizeNumericString(typeof d.pro_rata === 'number' ? d.pro_rata.toString() : d.pro_rata),
         }
       : {}),
-    seniority: typeof d.seniority === 'number' ? d.seniority : Number(d.seniority),
+    seniority: seniorityToNative(d.seniority),
     security_law_exemptions: d.security_law_exemptions as Array<{
       description: string;
       jurisdiction: string;
@@ -180,6 +192,7 @@ export async function getConvertibleIssuanceAsOcf(
 ): Promise<GetConvertibleIssuanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getConvertibleIssuanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.ConvertibleIssuance.ConvertibleIssuance.templateId,
   });
   const arg = createArgument;
   if (typeof arg !== 'object' || !('ocf_data' in arg)) {

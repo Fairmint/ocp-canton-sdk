@@ -31,6 +31,14 @@ describe('findUpdateViolations', () => {
     const book = baseBook().record('financing', wrong);
     expect(rulesOf([{ kind: 'edit', type: 'financing', data: { ...wrong, name: 'Corrected' } }], book)).toEqual([]);
   });
+
+  it('finds another record that names what is missing already', () => {
+    const book = () => baseBook().record('financing', financing('FIN', ['NONE']));
+    expect(rulesOf([{ kind: 'create', type: 'financing', data: financing('FIN-2', ['NONE']) }], book())).not.toEqual(
+      []
+    );
+    expect(rulesOf([{ kind: 'delete', type: 'financing', objectId: 'FIN' }], book())).toEqual([]);
+  });
 });
 
 describe('checkUpdate', () => {

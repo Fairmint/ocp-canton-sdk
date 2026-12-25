@@ -49,13 +49,18 @@ export const OCF_BOOK_RULES = {
     'Equity compensation names neither a stock class nor a stock plan, so nothing tells which shares it is for.'
   ),
   plan_excludes_class: warning('prose', 'Securities issued from a plan are of a class the plan does not list.'),
-  ratio_adjustment_without_right: error(
-    'prose',
-    'A conversion ratio adjustment on a class that states that it has no conversion rights.'
-  ),
+  class_converts_to_itself: error('prose', 'A stock class has a conversion right into itself.'),
   ratio_adjustment_without_ratio: warning(
     'prose',
     'A conversion ratio adjustment on a class whose conversion rights use no ratio or are not given.'
+  ),
+  ratio_adjustment_price_mismatch: warning(
+    'prose',
+    'An adjusted conversion ratio is not the price per share of its class over the new conversion price.'
+  ),
+  document_location_invalid: error(
+    'prose',
+    'The path of a document is not a relative path, or its uri does not start with a scheme.'
   ),
 
   // References to securities
@@ -65,7 +70,7 @@ export const OCF_BOOK_RULES = {
   no_resulting_securities: warning('prose', 'A conversion, exercise or reissuance results in no security.'),
   repeated_result: warning('prose', 'One event lists the same resulting security twice.'),
   missing_split: error('prose', 'A split_transaction_id names no stock class split.'),
-  reissuance_split_mismatch: warning('prose', 'A reissuance names a split of another class or one dated after it.'),
+  reissuance_split_mismatch: error('prose', 'A reissuance names a split of another class or one dated after it.'),
   unknown_trigger: error('prose', "A trigger_id is not among the security's own triggers."),
 
   // References that may name any kind of object
@@ -82,7 +87,10 @@ export const OCF_BOOK_RULES = {
   ),
 
   // Order of events
-  event_before_issuance: error('prose', 'An event is dated before the issuance of its security.'),
+  event_before_issuance: warning(
+    'prose',
+    'An event is dated before the issuance of its security. OCF states no order of dates.'
+  ),
   acceptance_before_issuance: warning('prose', 'An acceptance is dated before the issuance it accepts.'),
   vesting_event_before_issuance: warning(
     'prose',
@@ -101,15 +109,25 @@ export const OCF_BOOK_RULES = {
   adjustment_before_definition: warning('prose', 'A class or plan changes before its board approval date.'),
 
   // End of a security
-  two_terminal_events: error('prose', 'A second event ends a security that has already ended.'),
+  two_terminal_events: error(
+    'prose',
+    'A second event ends a security that has already ended. A transfer or conversion ends its security even when it takes only part.'
+  ),
   event_after_end: error('prose', 'An exercise, release or repricing follows the end of its security.'),
   record_after_end: warning('prose', 'An acceptance, vesting or repricing record follows the end of its security.'),
-  multiple_acceptances: warning('prose', 'A security is accepted more than once.'),
+  multiple_acceptances: warning('accounting', 'A security is accepted more than once.'),
   retraction_after_activity: warning('prose', 'A retraction follows an acceptance, exercise or release.'),
   retraction_with_live_outputs: warning('accounting', 'A retracted security resulted from an event that still stands.'),
 
   // Quantities
-  negative_quantity: error('accounting', 'A quantity or amount is negative.'),
+  negative_quantity: warning(
+    'accounting',
+    'A quantity, amount, price or ratio is negative. OCF allows the sign and gives it no meaning.'
+  ),
+  negative_stock_quantity: error(
+    'ledger',
+    'A stock issuance or event has a negative quantity. OCF allows it, but the register refuses it, because it adds lots up.'
+  ),
   zero_quantity: warning(
     'accounting',
     'An issuance or event has a quantity or amount of zero. A convertible may explain that in its consideration_text.'
@@ -117,11 +135,11 @@ export const OCF_BOOK_RULES = {
   overdraw: error('accounting', 'An event takes more than remains of its security.'),
   partial_without_balance: warning(
     'prose',
-    'An event takes part of a security and names no balance security. OCF allows it, and the remainder stays in the same security.'
+    "An event takes part of a security and names no balance security, which OCF's docs ask for and its schema does not. The remainder is counted in the same security, but after a transfer or conversion nothing else can use it."
   ),
   stock_partial_without_balance: error(
     'ledger',
-    'An event takes part of a stock security and names no balance security. OCF allows it, but the register refuses it, because each lot ends with its event.'
+    'An event takes part of a stock security and names no balance security. The register refuses it, because each lot ends with its event.'
   ),
   balance_on_full_event: warning('prose', 'An event names a balance security although nothing remains.'),
   balance_quantity: error('accounting', 'A balance security does not hold what remains of its source.'),
@@ -136,11 +154,10 @@ export const OCF_BOOK_RULES = {
 
   // Successors
   successor_is_source: error('prose', 'An event names its own source as its balance or result.'),
-  result_is_source: warning(
+  balance_also_result: warning(
     'prose',
-    'A conversion or reissuance names its own source among its results. The source ends all the same, and nothing is created for that name.'
+    'One event names the same security as its balance and as a result. It counts as the balance.'
   ),
-  balance_also_result: error('prose', 'One event names the same security as its balance and as a result.'),
   successor_claimed_twice: error(
     'prose',
     'Several events claim to create the same security, although it cannot be the result of all of them.'
@@ -176,6 +193,7 @@ export const OCF_BOOK_RULES = {
   balance_without_plan: warning('accounting', 'A balance security has no stock plan although its source has one.'),
   transfer_other_class: warning('prose', 'A transfer results in a security of another stock class.'),
   transfer_to_self: warning('prose', 'All results of a transfer belong to the holder who transferred.'),
+  reissuance_other_holder: warning('prose', 'A reissuance results in a security of another stakeholder.'),
   consolidation_mixed_holders: warning('prose', 'A consolidation joins securities of several stakeholders.'),
   consolidation_mixed_classes: warning('prose', 'A consolidation joins securities of several stock classes.'),
   successor_vesting_lost: warning(
@@ -200,7 +218,10 @@ export const OCF_BOOK_RULES = {
 
   // Warrants
   warrant_second_exercise: warning('prose', 'A warrant is exercised more than once.'),
-  warrant_results_exceed: warning('accounting', 'Exercises of a warrant result in more shares than it is for.'),
+  warrant_results_exceed: error(
+    'accounting',
+    'Exercises of a warrant for a fixed or largest quantity result in more shares than that.'
+  ),
   warrant_used_after_full_exercise: warning(
     'accounting',
     'A warrant is transferred or cancelled after exercises for its whole quantity.'
@@ -209,14 +230,11 @@ export const OCF_BOOK_RULES = {
   // Conversion triggers and terms
   duplicate_trigger_id: error('prose', 'Two triggers of one security share a trigger_id.'),
   trigger_range_reversed: error('prose', 'An elective conversion range ends before it starts.'),
-  trigger_outside_range: warning('prose', 'A conversion or exercise is dated outside the range of its trigger.'),
+  trigger_outside_range: error('prose', 'A conversion or exercise is dated outside the range of its trigger.'),
   trigger_date_mismatch: warning('prose', 'An automatic conversion is not dated on the day of its trigger.'),
   interest_period_reversed: error('prose', 'Interest stops accruing before it starts.'),
   interest_periods_overlap: warning('prose', 'Two interest periods of one conversion mechanism overlap.'),
-  conversion_ratio_invalid: error(
-    'accounting',
-    'A ratio in a conversion right has a negative part or a zero denominator.'
-  ),
+  conversion_ratio_invalid: error('accounting', 'A ratio in a conversion right has a denominator of zero.'),
 
   // Authorized shares
   class_over_authorized: warning('accounting', 'More shares of a class are outstanding than are authorized.'),
@@ -256,13 +274,14 @@ export const OCF_BOOK_RULES = {
   duplicate_vesting_condition: error('prose', 'Two conditions of one vesting terms object share an id.'),
   missing_vesting_condition: error('prose', 'A vesting condition refers to one that its terms do not have.'),
   vesting_graph_cycle: error('prose', 'Vesting conditions follow or wait for each other in a circle.'),
-  vesting_amount_invalid: error('accounting', 'A vesting condition vests a negative or undefined part.'),
+  vesting_amount_invalid: error('accounting', 'A vesting condition vests an undefined part, over zero.'),
   vesting_condition_unreachable: warning('prose', 'A relative vesting condition follows no other condition.'),
   vesting_relative_to_non_ancestor: warning(
     'prose',
     'A vesting condition counts from one that need not have been met before it.'
   ),
   several_vesting_start_conditions: warning('prose', 'Vesting terms have more than one start condition.'),
+  vesting_cliff_never_reached: warning('prose', 'A cliff comes after the last installment of its condition.'),
   vesting_terms_exceed_whole: warning('accounting', 'A path through vesting terms vests more than the whole security.'),
   vesting_terms_below_whole: warning(
     'accounting',
@@ -279,13 +298,16 @@ export const OCF_BOOK_RULES = {
     'A vesting record names a condition with another kind of trigger.'
   ),
   vesting_record_without_terms: error('prose', 'A vesting start or event is on a security that has no vesting terms.'),
-  vesting_record_beside_vestings: warning(
+  vesting_record_beside_vestings: error(
     'prose',
     'A vesting start or event is on a security that has explicit vestings and no vesting terms.'
   ),
   vesting_repeated: warning('prose', 'One vesting condition of a security is recorded as met more than once.'),
   second_vesting_start: warning('prose', 'The vesting of a security starts on two different conditions.'),
-  vesting_off_path: warning('prose', 'A vesting event does not follow from the conditions met before it.'),
+  vesting_off_path: warning(
+    'prose',
+    'A vesting event does not follow from the conditions met before it, or comes after another path was taken.'
+  ),
   vesting_not_started: warning('prose', 'An outstanding security has terms with a start condition but no start.'),
   vesting_start_after_event: warning('prose', 'The vesting of a security starts after one of its vesting events.'),
 
@@ -310,11 +332,11 @@ export const OCF_BOOK_RULES = {
   acceleration_on_fully_vested: error('prose', 'An acceleration is on a security that was fully vested when issued.'),
   exercise_unvested: warning(
     'accounting',
-    'An exercise or release takes more shares than had vested, and the grant does not say that it is early_exercisable.'
+    'An exercise or release takes more shares than can have vested, and the grant does not say that it is early_exercisable.'
   ),
 
   // Expiration
-  expiration_before_issuance: error('prose', 'A security expires before it is issued.'),
+  expiration_before_issuance: warning('prose', 'A security expires before it is issued.'),
   exercise_after_expiration: warning('prose', 'A security is exercised after its expiration date.'),
   exercise_after_termination_window: warning(
     'prose',
@@ -347,6 +369,9 @@ export const OCF_BOOK_RULES = {
   ),
   book_currency_outlier: warning('accounting', 'One record uses a currency that nothing else in the book uses.'),
 
+  unknown_currency: warning('prose', 'A currency is no code of ISO 4217.'),
+  unknown_country_code: warning('prose', 'A country is no code of ISO 3166-1.'),
+
   // Dates
   transaction_after_as_of: warning('prose', 'A transaction is dated after the asOf date.'),
   before_formation: warning('prose', 'Transactions are dated more than 31 days before the issuer was formed.'),
@@ -357,9 +382,18 @@ export const OCF_BOOK_RULES = {
   ),
   repricing_without_price: warning('prose', 'A repricing is of compensation that has no exercise price.'),
   status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
+  current_status_differs: warning(
+    'prose',
+    "A stakeholder's current_status is not the one that its latest status event sets."
+  ),
+  current_relationship_differs: warning(
+    'prose',
+    "A stakeholder's current relationships are not those that its latest relationship events leave."
+  ),
   implausible_year: warning('accounting', 'A date is before 1900 or far in the future.'),
 
-  // Fields that contradict each other
+  // Fields that contradict each other or mean nothing
+  seniority_below_highest: warning('prose', 'A convertible has a seniority below 1, which OCF calls the highest.'),
   option_grant_type_conflict: warning(
     'prose',
     'An option_grant_type is not what the compensation_type says. INTL never is, as there is no such compensation_type.'
@@ -373,6 +407,10 @@ export const OCF_BOOK_RULES = {
   not_writable: warning(
     'ledger',
     'The SDK refuses to write a valid object, mostly for a value that the current contract cannot store. What the contract checks between objects is not covered.'
+  ),
+  placeholder_reference: warning(
+    'ledger',
+    'An optional reference is the all-zero UUID. The SDK reads it as none and leaves it out.'
   ),
   empty_text: warning('ledger', 'A text is empty. The ledger keeps it, but leaves an empty optional id out.'),
 } as const;

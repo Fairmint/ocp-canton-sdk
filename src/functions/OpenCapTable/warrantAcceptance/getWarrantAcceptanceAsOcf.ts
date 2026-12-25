@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { OcfWarrantAcceptance } from '../../../types';
 import type { GetByContractIdParams } from '../../../types/common';
@@ -36,6 +37,7 @@ export async function getWarrantAcceptanceAsOcf(
 ): Promise<GetWarrantAcceptanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getWarrantAcceptanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.WarrantAcceptance.WarrantAcceptance.templateId,
   });
   if (!hasWarrantAcceptanceData(createArgument)) {
     throw new OcpParseError('WarrantAcceptance data not found in contract create argument', {

@@ -274,41 +274,6 @@ function normalizeQuantitySource(data: Record<string, unknown>): Record<string, 
 }
 
 /**
- * Fields on OCF Document objects that the DAML contract does not model.
- *
- * The OCF standard includes a `date` field on Document, but the DAML
- * DocumentOcfData type only stores: id, md5, path, uri, comments,
- * related_objects.  Because Canton never stores `date`, it will always
- * be absent from the Canton read-back, causing a phantom diff on every
- * replication run.  Stripping these fields during normalization keeps
- * both sides comparable.
- */
-const DOCUMENT_NON_DAML_FIELDS: ReadonlySet<string> = new Set(['date']);
-
-/**
- * Strip fields from Document OCF data that the DAML contract cannot store.
- *
- * @param data - OCF data object (only modified when object_type is DOCUMENT)
- * @returns Data with non-DAML Document fields removed (shallow copy if modified)
- */
-function stripDocumentNonDamlFields(data: Record<string, unknown>): Record<string, unknown> {
-  const objectType = data.object_type;
-  if (objectType !== 'DOCUMENT') return data;
-
-  // Check if any non-DAML fields are present before copying
-  const hasNonDamlFields = Object.keys(data).some((k) => DOCUMENT_NON_DAML_FIELDS.has(k));
-  if (!hasNonDamlFields) return data;
-
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    if (!DOCUMENT_NON_DAML_FIELDS.has(key)) {
-      result[key] = value;
-    }
-  }
-  return result;
-}
-
-/**
  * Name the types of a document's related objects canonically, as the writer does: the ledger's object types have no
  * `TX_PLAN_SECURITY_*` alias, so a reference that uses one is read back with its `TX_EQUITY_COMPENSATION_*` type.
  */
@@ -572,15 +537,9 @@ function normalizeStockClassConversionRatioAdjustmentMechanism(data: Record<stri
     }
 
     if (ratioMechanism === undefined) {
-      result.new_ratio_conversion_mechanism = {
-        type: 'RATIO_CONVERSION',
-        conversion_price: { amount: '0', currency: 'USD' },
-        ratio: {
-          numerator: normalizeNumericString(legacyNumerator, 'new_ratio_numerator'),
-          denominator: normalizeNumericString(legacyDenominator, 'new_ratio_denominator'),
-        },
-        rounding_type: 'NORMAL',
-      };
+      throw new Error(
+        'Invalid stock class conversion ratio adjustment: the legacy ratio fields carry no conversion_price or rounding_type; give new_ratio_conversion_mechanism'
+      );
     }
 
     delete result.new_ratio_numerator;
@@ -663,7 +622,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   }
 
   // Strip Document fields that DAML cannot store (e.g. `date`)
-  result = stripDocumentNonDamlFields(result);
 
   // Name the types of a document's related objects canonically
   result = normalizeRelatedObjectTypes(result);

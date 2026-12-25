@@ -92,19 +92,7 @@ function canonicalizeDamlVestingQuantity(
   return sign === '-' ? `-${magnitude}` : magnitude;
 }
 
-function requireNonNegativeVestingQuantity(
-  normalized: string,
-  receivedValue: string | number,
-  expectedType = 'decimal string or finite number',
-  fieldPath = 'vestingCondition.quantity'
-): string {
-  if (normalized.startsWith('-')) {
-    return invalidDamlVestingQuantity(receivedValue, 'Vesting quantity must be non-negative', expectedType, fieldPath);
-  }
-  return normalized;
-}
-
-/** Canonicalize a quantity read from a DAML ledger payload. The contract stores any sign, so a negative one is read. */
+/** Canonicalize a quantity read from a DAML ledger payload. */
 export function damlVestingConditionQuantityToNative(
   value: unknown,
   fieldPath = 'vestingCondition.quantity'
@@ -161,10 +149,5 @@ export function ocfVestingConditionQuantityToDaml(value: unknown, fieldPath = 'v
   const damlLexicalValue = `${sign === '+' ? '' : sign}${integerDigits}${
     fractionalDigits === undefined ? '' : `.${fractionalDigits}`
   }`;
-  return requireNonNegativeVestingQuantity(
-    canonicalizeDamlVestingQuantity(damlLexicalValue, value, 'OCF Numeric string', fieldPath),
-    value,
-    'OCF Numeric string',
-    fieldPath
-  );
+  return canonicalizeDamlVestingQuantity(damlLexicalValue, value, 'OCF Numeric string', fieldPath);
 }

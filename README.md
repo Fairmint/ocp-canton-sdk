@@ -119,9 +119,10 @@ that share a lot, so write those in one update; `register.planBook` does.
 - **Outcome.** The writer never submits a command twice. When the answer to a submission is lost, it
   looks for the completion of the command. If that does not show, the error has the code
   `OUTCOME_UNKNOWN`, and the book stays locked until `writer.reconcile()` settles it.
-- **Empty texts.** An optional text that is empty is written as absent, and an empty comment is left
-  out, so neither can be read back. A text that OCF requires, such as a `trigger_id`, is written as
-  it is, also when it is empty. `computeReplicationDiff` takes empty and absent as the same.
+- **Deletes.** A command built with the key index refuses a delete of a stakeholder, class, plan,
+  legend, split or vesting terms that another record still names. The ledger cannot see that.
+- **Empty texts.** OCF allows them, so they are written and read as they are. Only an optional ID
+  that is empty is left out, as is an all-zero UUID, because both name nothing.
 
 **A batch** makes several updates visible together, for a change that is too large for one
 transaction. By default a transaction may have 10 MiB, which is reached with 1.1 to 1.5 MB of
@@ -180,8 +181,10 @@ After a correction, compare the shares outstanding with the corrected records:
 **Warnings.** What is worth another look goes to the `logger` of the writer and stops nothing: a lot
 that needs to be stated again, a split recorded behind records that the update leaves as they are, a
 shared lot that keeps the part of a deleted event, an issuance moved across a split with the
-quantity it had, an acceleration dated past a split still to come, an update above the request size
-(`maxRequestSize`), and the warnings of `validateOcfBook` about what is written.
+quantity it had, an acceleration dated past a split still to come, a vesting start or event that is
+corrected or deleted under a vested snapshot that may count it, a snapshot of more than the vesting
+terms and the records give (often because a start or event is not on record), an update above the
+request size (`maxRequestSize`), and the warnings of `validateOcfBook` about what is written.
 `register.findUpdateWarnings(index, operations)` returns the register's own.
 `register.estimateRequestSize(index, operations)` gives the size in bytes, good to about a fifth. A
 consolidation of thousands of lots may be too large for the synchronizer, and cannot be divided.
@@ -194,9 +197,10 @@ on their own.
 `register.planBook` turns the OCF objects of a company, in any order, into the updates that write
 them to a new cap table, in date order, so that no split lands behind a lot. `plan.unplanned` lists
 what it cannot place, with the reason: for example an event with a split between its own date and
-that of an issuance it results in, or a later one of the lot it is on; transfers that result in the
-same security; and what needs any of these. It does not check quantities: run `validateOcfBook` on
-the objects first.
+that of an issuance it results in, or a later one of the lot it is on; a stock event that takes part
+of a lot when no balance holds exactly the rest, also when a split leaves a fraction that the source
+rounded away; and what needs any of these. It checks nothing else of the book: run `validateOcfBook`
+on the objects first.
 
 ```ts
 import {
@@ -286,18 +290,21 @@ It checks:
 - **Objects and references:** the OCF schemas, unique ids, that every id names an object of the
   right kind.
 - **Order and quantities:** events before the issuance or after the end of a security, balances,
-  transfers, consolidations and reissuances that do not add up, and stock splits. An event that
-  takes part of a security and names no balance security is only a warning, because
-  `balance_security_id` is optional in OCF. The remainder then stays in the same security, and later
-  events can take that much and no more.
+  transfers, consolidations and reissuances that do not add up, and stock splits. A stock event that
+  takes part of a security needs a balance, as the ledger does. On other securities one without a
+  balance is only a warning, because `balance_security_id` is optional in OCF: a cancellation leaves
+  the remainder in the same security, and later events can take that much and no more.
+- **Unusual but valid data:** negative amounts, events dated before the issuance, and currency and
+  country codes that the ISO standards do not have are warnings.
 - **Terms:** what balances, exercises and conversions take over from their source, conversion
   triggers, expirations, currencies and approval dates.
 - **Vesting:** the graph of vesting conditions, vesting records against it, and explicit `vestings`
-  against quantities, accelerations and exercises. The schedule of vesting terms is not evaluated.
+  against quantities, accelerations and exercises. Vesting terms give an upper bound of what has
+  vested, and an exercise above it is a warning.
 - **Totals over the whole history:** authorized shares of each class and of the issuer, stock plan
   pools with their returns, and share numbers.
-- **What the ledger would do:** objects that the writers refuse, and empty texts, most of which are
-  [not kept](#write). An all-zero UUID in an optional reference is read as none, as the writers do.
+- **What the ledger would do:** objects that the writers refuse, and empty texts. An all-zero UUID
+  in an optional reference is read as none, as the writers do, with a warning.
 
 An `error` contradicts the OCF schemas or explainers, or makes the holdings impossible. A `warning`
 is legal OCF that a truthful history rarely contains, such as more shares outstanding than are

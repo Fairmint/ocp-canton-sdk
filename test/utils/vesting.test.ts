@@ -41,31 +41,10 @@ describe('shared vesting write boundary', () => {
     });
   });
 
-  test('rejects a negative amount', () => {
-    const error = captureError(() =>
-      vestingsToDaml(
-        [
-          { date: '2026-01-01', amount: '0' },
-          { date: '2026-02-01', amount: '-1.2500' },
-        ],
-        PATH
-      )
-    );
-
-    expect(error).toMatchObject({
-      code: OcpErrorCodes.OUT_OF_RANGE,
-      fieldPath: `${PATH}[1].amount`,
-      receivedValue: '-1.2500',
-    });
-  });
-
-  test('rejects a subnormal negative decimal that underflows Number()', () => {
-    // -0. followed by 400 zeros and 1 underflows to -0 in IEEE 754 Number()
-    const underflowNegative = `-0.${'0'.repeat(400)}1`;
-    const error = captureError(() => vestingsToDaml([{ date: '2026-02-01', amount: underflowNegative }], PATH));
-
-    expect(error.code).toBe(OcpErrorCodes.OUT_OF_RANGE);
-    expect(error.fieldPath).toBe(`${PATH}[0].amount`);
+  test('keeps a negative amount, which OCF allows', () => {
+    expect(vestingsToDaml([{ date: '2026-02-01', amount: '-1.2500' }], PATH)).toEqual([
+      { date: '2026-02-01', amount: '-1.25' },
+    ]);
   });
 
   test('reports malformed amounts at their original index', () => {

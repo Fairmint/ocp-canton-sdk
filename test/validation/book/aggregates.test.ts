@@ -113,8 +113,8 @@ describe('authorized shares', () => {
         raise('c', '600', '2021-02-01'),
         lot('u', { date: LATER, quantity }),
       ]);
-    expect(history('0.5')).toEqual(['reissuance_split_mismatch?']);
-    expect(history('10')).toEqual(['reissuance_split_mismatch?', 'class_over_authorized?']);
+    expect(history('0.5')).toEqual(['reissuance_split_mismatch']);
+    expect(history('10')).toEqual(['reissuance_split_mismatch', 'class_over_authorized?']);
   });
 
   it('count certificates that were reissued for a split in the old units until its day', () => {
@@ -129,8 +129,8 @@ describe('authorized shares', () => {
         lot('u', { date: '2021-01-20', quantity }),
         tx('TX_STOCK_CANCELLATION', 'c', { security_id: 'u', date: '2021-01-25', quantity, reason_text: 'x' }),
       ]);
-    expect(history('0.5')).toEqual(['reissuance_split_mismatch?']);
-    expect(history('10')).toEqual(['reissuance_split_mismatch?', 'class_over_authorized?']);
+    expect(history('0.5')).toEqual(['reissuance_split_mismatch']);
+    expect(history('10')).toEqual(['reissuance_split_mismatch', 'class_over_authorized?']);
   });
 
   it('have no limit when the class is unlimited, until an adjustment sets one', () => {
@@ -402,7 +402,7 @@ describe('stock plan pools', () => {
         }),
         stock('t', { date: D, quantity, stock_plan_id: 'small' }),
         ...more,
-      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch');
     const all = (quantity: string) => stockCancellation('x', 't', quantity, { date: EARLY });
 
     it('take back after the split what was cancelled before it', () => {

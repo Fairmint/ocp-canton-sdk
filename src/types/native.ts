@@ -1591,8 +1591,6 @@ export interface OcfStockConversion extends OcfObjectBase<'TX_STOCK_CONVERSION'>
   security_id: string;
   /** Quantity of stock being converted (canonical field) */
   quantity_converted: string;
-  /** @internal DAML pass-through — not in OCF schema */
-  quantity?: string;
   /** Array of identifiers for new securities resulting from the conversion */
   resulting_security_ids: string[];
   /** Identifier for the security that holds the remainder balance (for partial conversions) */
@@ -1649,8 +1647,6 @@ export interface OcfEquityCompensationRelease extends OcfObjectBase<'TX_EQUITY_C
   settlement_date: string;
   /** Array of identifiers for new securities resulting from the release */
   resulting_security_ids: string[];
-  /** @internal DAML pass-through — not in OCF schema */
-  balance_security_id?: string;
   /** Unstructured text description of consideration provided */
   consideration_text?: string;
   /** Unstructured text comments related to and stored for the object */
@@ -1779,30 +1775,17 @@ export interface OcfVestingAcceleration extends OcfObjectBase<'TX_VESTING_ACCELE
 
 /**
  * Object - Stock Class Split Transaction Object describing a stock class split transaction OCF:
- * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/adjustment/StockClassSplit.schema.json
+ * https://raw.githubusercontent.com/Open-Cap-Table-Coalition/Open-Cap-Format-OCF/main/schema/objects/transactions/split/StockClassSplit.schema.json
  */
 export interface OcfStockClassSplit extends OcfObjectBase<'TX_STOCK_CLASS_SPLIT'> {
-  /**
-   * At least one split-ratio representation must be provided:
-   * - canonical `split_ratio`, or
-   * - deprecated `split_ratio_numerator` + `split_ratio_denominator` pair.
-   */
   /** Identifier for the object */
   id: string;
   /** Date on which the transaction occurred */
   date: string;
   /** Identifier for the stock class being split */
   stock_class_id: string;
-  /** Canonical split ratio object */
+  /** Ratio of new shares to old ones: 2 to 1 doubles them */
   split_ratio: { numerator: string; denominator: string };
-  /** @internal DAML pass-through — not in OCF schema */
-  split_ratio_numerator?: string;
-  /** @internal DAML pass-through — not in OCF schema */
-  split_ratio_denominator?: string;
-  /** @internal Extension field — not in OCF schema */
-  board_approval_date?: string;
-  /** @internal Extension field — not in OCF schema */
-  stockholder_approval_date?: string;
   /** Unstructured text comments related to and stored for the object */
   comments?: string[];
 }
@@ -1910,8 +1893,6 @@ export interface OcfEquityCompensationRepricing extends OcfObjectBase<'TX_EQUITY
   security_id: string;
   /** Updated exercise price after repricing */
   new_exercise_price: Monetary;
-  /** @internal DAML pass-through — not in OCF schema */
-  resulting_security_ids?: string[];
   /** Unstructured text comments related to and stored for the object */
   comments?: string[];
 }
@@ -1986,8 +1967,6 @@ export interface OcfPlanSecurityExercise extends OcfObjectBase<'TX_PLAN_SECURITY
   quantity: string;
   /** Array of identifiers for new securities resulting from the exercise */
   resulting_security_ids: string[];
-  /** @internal DAML pass-through — not in OCF schema */
-  balance_security_id?: string;
   /** Unstructured text description of consideration */
   consideration_text?: string;
   /** Unstructured text comments related to and stored for the object */
@@ -2047,8 +2026,6 @@ export interface OcfPlanSecurityRelease extends OcfObjectBase<'TX_PLAN_SECURITY_
   release_price: Monetary;
   /** Array of identifiers for new securities resulting from the release */
   resulting_security_ids: string[];
-  /** @internal DAML pass-through — not in OCF schema */
-  balance_security_id?: string;
   /** Settlement date for the release */
   settlement_date: string;
   /** Unstructured text description of consideration */

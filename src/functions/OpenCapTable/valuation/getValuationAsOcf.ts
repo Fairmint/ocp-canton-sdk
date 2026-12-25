@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfValuation } from '../../../types/native';
@@ -19,6 +20,7 @@ export async function getValuationAsOcf(
 ): Promise<GetValuationAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getValuationAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.Valuation.Valuation.templateId,
   });
 
   function hasValuationData(arg: unknown): arg is { ocf_data: DamlValuationData } {

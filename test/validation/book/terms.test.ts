@@ -537,7 +537,7 @@ describe('warrants', () => {
 
   it('deliver no more than a fixed quantity, scaled by splits', () => {
     expect(exercised('200', {}, forward)).toEqual([]);
-    expect(exercised('201', {}, forward)).toEqual(['warrant_results_exceed?']);
+    expect(exercised('201', {}, forward)).toEqual(['warrant_results_exceed']);
     expect(exercised('500', { quantity_source: 'MACHINE_ESTIMATED' })).toEqual([]);
     expect(exercised('500', { quantity: undefined, quantity_source: undefined })).toEqual([]);
   });
@@ -546,7 +546,7 @@ describe('warrants', () => {
     const inRange = { ...exerciseTrigger('t1'), type: 'ELECTIVE_IN_RANGE', start_date: D, end_date: LATER };
     expect(exercised('100', { exercise_triggers: [inRange] })).toEqual([]);
     expect(exercised('100', { exercise_triggers: [{ ...inRange, end_date: '2021-12-31' }] })).toEqual([
-      'trigger_outside_range?',
+      'trigger_outside_range',
     ]);
   });
 });

@@ -1,3 +1,4 @@
+import { documentLocationProblem } from '../../../functions/OpenCapTable/shared/contractLimits';
 import { normalizeObjectType } from '../../../utils/planSecurityAliases';
 import type { Book } from '../book';
 import { pushTo } from '../collections';
@@ -10,6 +11,7 @@ import { MissingTargets } from './missingTargets';
 export function checkObjectReferences(book: Book, report: Reporter): void {
   const missing = new MissingTargets(book, report);
   for (const record of book.ofType('DOCUMENT')) {
+    checkLocation(record, report);
     for (const reference of objectsOf(record.data, 'related_objects')) {
       const type = textOf(reference, 'object_type');
       const id = textOf(reference, 'object_id');
@@ -20,6 +22,20 @@ export function checkObjectReferences(book: Book, report: Reporter): void {
   checkFinancings(book, report, missing);
   for (const record of book.ofType('TX_CONVERTIBLE_CONVERSION')) checkCapitalization(record, book, report, missing);
   missing.flush();
+}
+
+function checkLocation(record: BookRecord, report: Reporter): void {
+  for (const field of ['path', 'uri'] as const) {
+    const value = textOf(record.data, field);
+    const problem = value === undefined ? undefined : documentLocationProblem(field, value);
+    if (problem === undefined) continue;
+    report.add('document_location_invalid', {
+      record,
+      path: field,
+      message: `The ${field} of ${record.subject} is not valid: ${problem}`,
+      details: { field, value },
+    });
+  }
 }
 
 function checkFinancings(book: Book, report: Reporter, missing: MissingTargets): void {

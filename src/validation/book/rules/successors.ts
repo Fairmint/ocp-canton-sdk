@@ -1,6 +1,7 @@
 import { soleResults, type Book, type SuccessorClaim } from '../book';
 import { DisjointSets, findCycles, groupBy, pushTo } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type EventAction } from '../events';
+import { textsOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { asStated, exactly } from '../splits';
 import type { SecurityTimeline } from '../timeline';
@@ -9,27 +10,20 @@ import { transferDoubt } from './quantities';
 
 /** The graph from each security to the ones created from it: every security is created once, and never from itself. */
 export function checkSuccessors(book: Book, report: Reporter): void {
-  for (const { record, action, sourceIds, balanceId, resultIds } of book.events) {
-    const names = [...new Set([...(balanceId === undefined ? [] : [balanceId]), ...resultIds])];
+  for (const { record, sourceIds, balanceId, resultIds } of book.events) {
+    const names = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds];
     const own = names.filter((id) => sourceIds.includes(id));
-    // The certificate that a holder converted or gave up may be named as where the shares went, which adds nothing.
-    if (own.length > 0 && !own.some((id) => id === balanceId) && canNameSource(action)) {
-      report.add('result_is_source', {
-        record,
-        message: `${record.subject} names its own source ${nameSome(own)} as a result, so nothing is created under that name`,
-        securityIds: own,
-      });
-    } else if (own.length > 0) {
+    if (own.length > 0) {
       report.add('successor_is_source', {
         record,
         message: `${record.subject} names its own source ${nameSome(own)} as its output, although an event creates its outputs`,
         securityIds: own,
       });
     }
-    if (balanceId !== undefined && resultIds.includes(balanceId)) {
+    if (balanceId !== undefined && textsOf(record.data, 'resulting_security_ids').includes(balanceId)) {
       report.add('balance_also_result', {
         record,
-        message: `${record.subject} names ${balanceId} both as its balance and as a result, although the balance is what it does not take`,
+        message: `${record.subject} names ${balanceId} both as its balance and as a result. It counts as the balance, which is what the event does not take`,
         securityIds: [balanceId],
       });
     }
@@ -215,11 +209,7 @@ function rangeTransferred(
   return { least, most };
 }
 
-const canShareResults = (action: EventAction): boolean =>
-  action === 'transfer' || action === 'reissuance' || resultsMayChangeFamily(action);
-
-/** A stock conversion or a reissuance names its results without creating all of them. */
-const canNameSource = (action: EventAction): boolean => action === 'conversion' || action === 'reissuance';
+const canShareResults = (action: EventAction): boolean => action === 'transfer' || resultsMayChangeFamily(action);
 
 function successorGraph(book: Book): Map<string, string[]> {
   const successors = new Map<string, string[]>();

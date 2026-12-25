@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type {
@@ -297,6 +298,7 @@ export async function getEquityCompensationIssuanceAsOcf(
 ): Promise<GetEquityCompensationIssuanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getEquityCompensationIssuanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.EquityCompensationIssuance.EquityCompensationIssuance.templateId,
   });
   const arg = createArgument;
   const d = (arg.ocf_data ?? arg) as Record<string, unknown>;

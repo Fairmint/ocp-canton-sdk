@@ -1,4 +1,5 @@
 import type { Book } from '../book';
+import type { OcfBookRuleId } from '../catalogue';
 import { laterDate } from '../dates';
 import { isTerminal, mayLeaveRest } from '../events';
 import { textOf } from '../records';
@@ -8,7 +9,7 @@ import { formatUnits, largest, sum, type Units } from '../units';
 
 /**
  * Exercises of warrants. A WarrantExercise states neither a quantity nor a balance, so how much was exercised shows only
- * in the stock it results in, and every finding here is a warning.
+ * in the stock it results in. That this is more than a stated limit is certain when both are in the same shares.
  */
 export function checkWarrants(book: Book, report: Reporter): void {
   for (const security of book.securities.values()) {
@@ -35,7 +36,7 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
   const source = textOf(issuance.data, 'quantity_source');
   if (source !== 'INSTRUMENT_FIXED' && source !== 'INSTRUMENT_MAX') return;
   const last = exercises[exercises.length - 1];
-  const { delivered, date: deliveredOn } = deliveredBy(exercises, book) ?? {};
+  const { delivered, date: deliveredOn, classIds } = deliveredBy(exercises, book) ?? {};
   const issued = deliveredOn === undefined ? undefined : quantityOf(security, deliveredOn, book);
   if (last === undefined || delivered === undefined || deliveredOn === undefined || issued === undefined) return;
   // What was cancelled or transferred before cannot be exercised.
@@ -47,14 +48,29 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
 
   const details = { quantity: formatUnits(quantity), delivered: formatUnits(delivered) };
   if (delivered > quantity) {
-    report.add('warrant_results_exceed', {
+    const check = 'warrant_results_exceed' satisfies OcfBookRuleId;
+    const uncertainty =
+      (book.issuances.get(securityId)?.length === 1 ? undefined : 'several issuances share the security_id') ??
+      book.unitsDoubt('warrant', security.issuedOn, deliveredOn) ??
+      (security.classId === undefined || classIds?.some((id) => id !== security.classId) === true
+        ? 'the shares may be of another class than those the warrant counts'
+        : undefined);
+    const finding = {
       subject: `SECURITY:${securityId}`,
       message: `Exercises of the warrant ${securityId} result in ${formatUnits(delivered)} shares, but it is for ${formatUnits(quantity)}`,
       recordIds,
       securityIds: [securityId],
       date: last.date,
-      details,
-    });
+    };
+    if (uncertainty === undefined) report.add(check, { ...finding, details });
+    else {
+      report.add('quantity_mismatch_uncertain', {
+        ...finding,
+        path: check,
+        message: `${finding.message} (not certain: ${uncertainty})`,
+        details: { check, uncertainty, ...details },
+      });
+    }
   }
   if (delivered < quantity) return;
   const later = steps.filter(
@@ -78,7 +94,10 @@ function checkWarrant(security: SecurityTimeline, book: Book, report: Reporter):
  * The stock that the exercises result in, in the units of the last certificate or exercise. `undefined` when it cannot be
  * told or also has another origin.
  */
-function deliveredBy(exercises: readonly SecurityStep[], book: Book): { delivered: Units; date: string } | undefined {
+function deliveredBy(
+  exercises: readonly SecurityStep[],
+  book: Book
+): { delivered: Units; date: string; classIds: Array<string | undefined> } | undefined {
   const own = new Set(exercises.map(({ event }) => event));
   const results: SecurityTimeline[] = [];
   let date = exercises[exercises.length - 1]?.date ?? '';
@@ -92,7 +111,7 @@ function deliveredBy(exercises: readonly SecurityStep[], book: Book): { delivere
   const delivered = sum(
     results.map(({ splits, issued, issuedOn }) => splits.scaleBetween(issued?.units ?? 0n, issuedOn, date))
   );
-  return { delivered, date };
+  return { delivered, date, classIds: results.map(({ classId }) => classId) };
 }
 
 /** What the warrant is for on a date: scaled by the splits of its class, or as issued when its terms do not adjust. */
