@@ -36,6 +36,25 @@ function checkLocation(record: BookRecord, report: Reporter): void {
       details: { field, value },
     });
   }
+  const path = textOf(record.data, 'path');
+  if (path === undefined || !climbsOut(path)) return;
+  report.add('document_path_outside_archive', {
+    record,
+    path: 'path',
+    message: `The path of ${record.subject} leads out of the archive it is in`,
+    details: { path },
+  });
+}
+
+/** Whether a relative path climbs above the folder it starts in, as `../a.pdf` and `a/../../b.pdf` do. */
+function climbsOut(path: string): boolean {
+  let depth = 0;
+  for (const part of path.split(/[/\\]/)) {
+    if (part === '..') depth -= 1;
+    else if (part !== '' && part !== '.') depth += 1;
+    if (depth < 0) return true;
+  }
+  return false;
 }
 
 function checkFinancings(book: Book, report: Reporter, missing: MissingTargets): void {

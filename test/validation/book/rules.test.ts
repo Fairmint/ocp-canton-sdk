@@ -362,6 +362,13 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o'), { ...document('TX_EQUITY_COMPENSATION_ISSUANCE', 'iss-o'), uri: 'example.com/doc' }],
     ['not_writable']
   ),
+  document_path_outside_archive: book(
+    [
+      option('o'),
+      { ...document('TX_EQUITY_COMPENSATION_ISSUANCE', 'iss-o'), uri: undefined, path: 'grants/../signed/..grant.pdf' },
+    ],
+    [option('o'), { ...document('TX_EQUITY_COMPENSATION_ISSUANCE', 'iss-o'), uri: undefined, path: 'a/../../b.pdf' }]
+  ),
   missing_document_object: book(
     [option('o'), document('TX_PLAN_SECURITY_ISSUANCE', 'iss-o')],
     [document('STAKEHOLDER', 'ghost')]

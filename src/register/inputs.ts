@@ -219,7 +219,12 @@ class InputCollector {
       this.record(type, objectId);
     }
     if (triggerOf !== null) this.issuance(triggerOf);
-    if (vestingConditionOf !== null) this.vestingTermsOf(vestingConditionOf);
+    const condition = (record: object | undefined): unknown =>
+      (record as { vesting_condition_id?: unknown } | undefined)?.vesting_condition_id;
+    if (vestingConditionOf === null) return;
+    // As with the records above, the ledger checks what an edit newly names.
+    if (made?.vestingConditionOf === vestingConditionOf && condition(old) === condition(data)) return;
+    this.vestingTermsOf(vestingConditionOf);
   }
 
   /** Give the issuance of a security and its vesting terms, whose conditions a vesting start or event names. */

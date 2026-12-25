@@ -62,6 +62,10 @@ export const OCF_BOOK_RULES = {
     'prose',
     'The path of a document is not a relative path, or its uri does not start with a scheme.'
   ),
+  document_path_outside_archive: warning(
+    'prose',
+    'The path of a document climbs out of the ZIP archive that OCF says it is in.'
+  ),
 
   // References to securities
   missing_security: error('prose', 'A security id is used that no issuance creates.'),

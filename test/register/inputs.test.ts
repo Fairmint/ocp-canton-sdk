@@ -190,6 +190,17 @@ describe('resolveUpdateInputs: new records', () => {
     expect(onLedger.records.map(({ entityType }) => entityType)).toContain('stockIssuance');
   });
 
+  it('gives an edited vesting start its vesting terms only when it names another condition', () => {
+    const start = { ...vestingStart('VS', 'S-A1'), comments: ['before'] };
+    const index = baseBook().record('vestingStart', start).index();
+    const typesFor = (data: typeof start): string[] =>
+      resolveUpdateInputs(index, [{ kind: 'edit', type: 'vestingStart', data }]).inputs.records.map(
+        ({ entityType }) => entityType
+      );
+    expect(typesFor({ ...start, comments: ['after'] })).toEqual(['vestingStart']);
+    expect(typesFor({ ...start, vesting_condition_id: 'other' })).toContain('stockIssuance');
+  });
+
   it('gives the definitions that a write names', () => {
     const index = baseBook().index();
     const missingOf = (operation: UpdateOperation): Array<string | undefined> =>

@@ -317,6 +317,10 @@ its basis and a description.
 time. The contract also checks what an update makes of the register, such as the references that it
 uses and the quantities of stock events.
 
+**A document's `uri` can have any scheme**, `javascript:` included, because OCF allows it and the
+ledger stores it as given. Check the scheme before an app makes the link clickable, and check a
+`path` before it reads a file.
+
 **In a report**, show every violation, and start with those that have no `causedBy`: the others
 follow from them. `counts.byRule` gives an overview. Pass the date of the data as `asOf` to also
 find later transactions and expired securities that nothing ends.
