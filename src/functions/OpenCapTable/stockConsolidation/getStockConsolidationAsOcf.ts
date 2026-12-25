@@ -38,7 +38,7 @@ export async function getStockConsolidationAsOcf(
     date: damlDateToDateString(data.date, 'stockConsolidation.date'),
     security_ids: data.security_ids,
     resulting_security_id: data.resulting_security_id,
-    ...(data.reason_text ? { reason_text: data.reason_text } : {}),
+    ...(typeof data.reason_text === 'string' ? { reason_text: data.reason_text } : {}),
     ...(Array.isArray(data.comments) && data.comments.length ? { comments: data.comments } : {}),
   };
   return { event, contractId: params.contractId };

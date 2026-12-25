@@ -259,11 +259,16 @@ export function optionalNumberToString(value: string | null | undefined): string
 }
 
 /**
- * An optional text for the ledger, where an empty one is written as absent: it says nothing, and the contract refuses
- * an empty reference.
+ * An optional ID for the ledger, where an empty one is written as absent: it names nothing, and the contract refuses an
+ * empty reference.
  */
 export function optionalString(value: string | null | undefined): string | null {
   return !value || value === '' ? null : value;
+}
+
+/** An optional text as the ledger holds it. OCF allows an empty one. For an ID, see {@link optionalString}. */
+export function optionalText(value: string | null | undefined): string | null {
+  return value ?? null;
 }
 
 /**
@@ -422,11 +427,11 @@ function damlAddressTypeToNative(damlType: DamlAddressType): AddressType {
 export function addressToDaml(address: Address): DamlAddress {
   return {
     address_type: addressTypeToDaml(address.address_type),
-    street_suite: optionalString(address.street_suite),
-    city: optionalString(address.city),
-    country_subdivision: optionalString(address.country_subdivision),
+    street_suite: optionalText(address.street_suite),
+    city: optionalText(address.city),
+    country_subdivision: optionalText(address.country_subdivision),
     country: address.country,
-    postal_code: optionalString(address.postal_code),
+    postal_code: optionalText(address.postal_code),
   };
 }
 
@@ -434,12 +439,12 @@ export function damlAddressToNative(damlAddress: DamlAddress): Address {
   return {
     address_type: damlAddressTypeToNative(damlAddress.address_type),
     country: damlAddress.country,
-    ...(damlAddress.street_suite && { street_suite: damlAddress.street_suite }),
-    ...(damlAddress.city && { city: damlAddress.city }),
-    ...(damlAddress.country_subdivision && {
-      country_subdivision: damlAddress.country_subdivision,
-    }),
-    ...(damlAddress.postal_code && { postal_code: damlAddress.postal_code }),
+    ...(typeof damlAddress.street_suite === 'string' ? { street_suite: damlAddress.street_suite } : {}),
+    ...(typeof damlAddress.city === 'string' ? { city: damlAddress.city } : {}),
+    ...(typeof damlAddress.country_subdivision === 'string'
+      ? { country_subdivision: damlAddress.country_subdivision }
+      : {}),
+    ...(typeof damlAddress.postal_code === 'string' ? { postal_code: damlAddress.postal_code } : {}),
   };
 }
 
@@ -518,9 +523,8 @@ export function ensureArray<T>(value: T[] | null | undefined): T[] {
 }
 
 /**
- * Filter out empty string entries from a comments array: they say nothing. A comment of
- * spaces is stored as given.
- * Defensively handles null values that may appear at runtime despite TypeScript types.
+ * The comments of a record as the ledger holds them: as given, also an empty one.
+ * Defensively drops null values that may appear at runtime despite TypeScript types.
  */
 export function cleanComments(comments?: Array<string | null>): string[] {
   const runtimeComments: unknown = comments;
@@ -532,7 +536,7 @@ export function cleanComments(comments?: Array<string | null>): string[] {
       receivedValue: runtimeComments,
     });
   }
-  return runtimeComments.filter((c): c is string => typeof c === 'string' && c !== '');
+  return runtimeComments.filter((c): c is string => typeof c === 'string');
 }
 
 // ===== Shared DAML-to-Native Transfer/Cancellation Helpers =====
@@ -586,7 +590,7 @@ export function quantityTransferToNative(
     quantity: normalizeNumericString(d.quantity),
     resulting_security_ids: d.resulting_security_ids,
     ...(d.balance_security_id ? { balance_security_id: d.balance_security_id } : {}),
-    ...(d.consideration_text ? { consideration_text: d.consideration_text } : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     ...(Array.isArray(d.comments) && d.comments.length > 0 ? { comments: d.comments } : {}),
   };
 }

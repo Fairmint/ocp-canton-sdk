@@ -13,7 +13,7 @@ import {
   cleanComments,
   dateStringToDAMLDate,
   normalizeNumericString,
-  optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 /**
@@ -39,7 +39,7 @@ export function planSecurityExerciseDataToDaml(d: OcfPlanSecurityExercise): PkgE
     security_id: d.security_id,
     date: dateStringToDAMLDate(d.date, 'planSecurityExercise.date'),
     quantity: normalizeNumericString(d.quantity, 'planSecurityExercise.quantity'),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     resulting_security_ids: d.resulting_security_ids,
     comments: cleanComments(d.comments),
   };

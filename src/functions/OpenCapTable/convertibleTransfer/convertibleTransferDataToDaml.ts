@@ -1,7 +1,13 @@
 import { OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { OcfConvertibleTransfer } from '../../../types';
 import type { PkgConvertibleTransferOcfData } from '../../../types/daml';
-import { cleanComments, dateStringToDAMLDate, monetaryToDaml, optionalString } from '../../../utils/typeConversions';
+import {
+  cleanComments,
+  dateStringToDAMLDate,
+  monetaryToDaml,
+  optionalString,
+  optionalText,
+} from '../../../utils/typeConversions';
 
 export function convertibleTransferDataToDaml(d: OcfConvertibleTransfer): PkgConvertibleTransferOcfData {
   if (!d.id) {
@@ -24,7 +30,7 @@ export function convertibleTransferDataToDaml(d: OcfConvertibleTransfer): PkgCon
     amount: monetaryToDaml(d.amount, 'convertibleTransfer.amount'),
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     comments: cleanComments(d.comments),
   };
 }

@@ -447,7 +447,7 @@ function inOrder(count: number, needs: ReadonlyArray<ReadonlySet<number>>): numb
 interface Needs {
   /** The units that write what its operation reads, or names but for its results */
   before: Set<number>;
-  /** Those that write a result it names. In one update they may follow it */
+  /** Those that write a result it names, or a class that a class converts into. In one update they may follow it */
   results: Set<number>;
 }
 
@@ -474,7 +474,10 @@ function needsOf(sorted: readonly Unit[]): Needs[] {
     };
     for (const { entityType, data } of membersOf(unit)) {
       const { records, triggerOf } = referencesOf(entityType, data);
-      for (const { entityType: type, objectId } of records) need(before, writers.get(keyOf(type, objectId)));
+      for (const { entityType: type, objectId } of records) {
+        // Classes may convert into each other
+        need(entityType === 'stockClass' ? results : before, writers.get(keyOf(type, objectId)));
+      }
       // What an event names and does not write exists before it
       for (const { securityId, kind } of usesOf(entityType, data)) {
         need(kind === 'results' ? results : before, creators.get(securityId));

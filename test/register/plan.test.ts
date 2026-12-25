@@ -274,7 +274,7 @@ describe('planBook', () => {
     const updates = shapes(source, 1);
     expect(updates).toContainEqual(['T-1(ISS-SHARED,ISS-1A)', 'C-1(ISS-1B)', 'T-2(ISS-OWN)', 'T-3']);
     expect(updates.filter((update) => update.length > 1)).toHaveLength(1);
-    expect(updates.at(-1)).toEqual(['T-4(ISS-5)']);
+    expect(updates[updates.length - 1]).toEqual(['T-4(ISS-5)']);
     expect(shapes([...source].reverse(), 1).slice(2)).toEqual(updates.slice(2));
   });
 
@@ -299,7 +299,7 @@ describe('planBook', () => {
       ],
       1
     );
-    expect(updates.at(-1)).toEqual(['C-2(ISS-SHARED)', 'T-1', 'WX']);
+    expect(updates[updates.length - 1]).toEqual(['C-2(ISS-SHARED)', 'T-1', 'WX']);
   });
 
   const reissuance = (id: string, securityId: string, results: string[], date = '2024-03-01') => ({
@@ -431,7 +431,7 @@ describe('planBook', () => {
       );
     }
     const updates = shapes(source);
-    expect(updates.at(-1)).toHaveLength(count);
+    expect(updates[updates.length - 1]).toHaveLength(count);
   });
 
   it('leaves out a transfer or a consolidation whose result the source has no issuance of', () => {

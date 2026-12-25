@@ -7,6 +7,7 @@ import {
   monetaryToDaml,
   normalizeNumericString,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 export function stockRepurchaseDataToDaml(d: OcfStockRepurchase): PkgStockRepurchaseOcfData {
@@ -30,7 +31,7 @@ export function stockRepurchaseDataToDaml(d: OcfStockRepurchase): PkgStockRepurc
     quantity: normalizeNumericString(d.quantity, 'stockRepurchase.quantity'),
     price: monetaryToDaml(d.price, 'stockRepurchase.price'),
     balance_security_id: optionalString(d.balance_security_id),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     comments: cleanComments(d.comments),
   };
 }

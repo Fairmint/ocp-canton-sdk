@@ -1,7 +1,7 @@
 import { OcpValidationError } from '../../../errors';
 import type { PkgStockConsolidationOcfData } from '../../../types/daml';
 import type { OcfStockConsolidation } from '../../../types/native';
-import { cleanComments, dateStringToDAMLDate, optionalString } from '../../../utils/typeConversions';
+import { cleanComments, dateStringToDAMLDate, optionalText } from '../../../utils/typeConversions';
 
 /**
  * Convert native OCF StockConsolidation data to DAML format.
@@ -21,7 +21,7 @@ export function stockConsolidationDataToDaml(d: OcfStockConsolidation): PkgStock
     date: dateStringToDAMLDate(d.date, 'stockConsolidation.date'),
     security_ids: d.security_ids,
     resulting_security_id: d.resulting_security_id,
-    reason_text: optionalString(d.reason_text),
+    reason_text: optionalText(d.reason_text),
     comments: cleanComments(d.comments),
   };
 }

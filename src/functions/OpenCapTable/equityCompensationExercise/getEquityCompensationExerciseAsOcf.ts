@@ -41,7 +41,7 @@ export function damlEquityCompensationExerciseDataToNative(d: Record<string, unk
     date: damlDateToDateString(d.date, 'equityCompensationExercise.date'),
     security_id: d.security_id,
     quantity: normalizeNumericString(typeof d.quantity === 'number' ? d.quantity.toString() : d.quantity),
-    ...(d.consideration_text ? { consideration_text: d.consideration_text as string } : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     resulting_security_ids: Array.isArray(d.resulting_security_ids) ? (d.resulting_security_ids as string[]) : [],
     ...(Array.isArray(d.comments) && d.comments.length ? { comments: d.comments as string[] } : {}),
   };

@@ -13,7 +13,7 @@ import { damlEnumConstructor, isOcfEnumValue } from '../../../utils/damlEnums';
 import { canonicalizeOcfNumeric10 } from '../../../utils/numeric10';
 import { assertSafeOcfJson } from '../../../utils/ocfJsonValidation';
 import { parseOcfEntityInput } from '../../../utils/ocfZodSchemas';
-import { cleanComments, dateStringToDAMLDate, optionalString } from '../../../utils/typeConversions';
+import { cleanComments, dateStringToDAMLDate, optionalText } from '../../../utils/typeConversions';
 import { findVestingGraphIssue } from './vestingGraphValidation';
 import { ocfVestingPeriodIntegerToDaml } from './vestingPeriodInteger';
 import { ocfVestingConditionQuantityToDaml } from './vestingQuantity';
@@ -306,7 +306,7 @@ function vestingConditionToDaml(
 
   return {
     id: c.id,
-    description: optionalString(c.description),
+    description: optionalText(c.description),
     portion: c.portion ? vestingConditionPortionToDaml(c.portion, `${conditionPath}.portion`) : null,
     quantity:
       c.quantity !== undefined ? ocfVestingConditionQuantityToDaml(c.quantity, `${conditionPath}.quantity`) : null,

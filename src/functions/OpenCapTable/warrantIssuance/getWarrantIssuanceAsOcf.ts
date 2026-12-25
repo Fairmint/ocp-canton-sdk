@@ -64,10 +64,9 @@ export function damlWarrantIssuanceDataToNative(d: Record<string, unknown>): Ocf
           });
         }
         const { trigger_id } = r as { trigger_id: string };
-        const nickname: string | undefined =
-          typeof r.nickname === 'string' && r.nickname.length ? r.nickname : undefined;
+        const nickname: string | undefined = typeof r.nickname === 'string' ? r.nickname : undefined;
         const trigger_description: string | undefined =
-          typeof r.trigger_description === 'string' && r.trigger_description.length ? r.trigger_description : undefined;
+          typeof r.trigger_description === 'string' ? r.trigger_description : undefined;
         const triggerFields = triggerFieldsFromDaml(r, type, triggerPath);
 
         const conversion_right = conversionRightFromDaml(r.conversion_right, `${triggerPath}.conversion_right`);
@@ -75,8 +74,8 @@ export function damlWarrantIssuanceDataToNative(d: Record<string, unknown>): Ocf
         const t: WarrantExerciseTrigger = {
           trigger_id,
           conversion_right,
-          ...(nickname ? { nickname } : {}),
-          ...(trigger_description ? { trigger_description } : {}),
+          ...(nickname !== undefined ? { nickname } : {}),
+          ...(trigger_description !== undefined ? { trigger_description } : {}),
           ...triggerFields,
         };
         return t;
@@ -210,9 +209,7 @@ export function damlWarrantIssuanceDataToNative(d: Record<string, unknown>): Ocf
     ...(d.vesting_terms_id && typeof d.vesting_terms_id === 'string' ? { vesting_terms_id: d.vesting_terms_id } : {}),
     ...(boardApprovalDate !== undefined ? { board_approval_date: boardApprovalDate } : {}),
     ...(stockholderApprovalDate !== undefined ? { stockholder_approval_date: stockholderApprovalDate } : {}),
-    ...(typeof d.consideration_text === 'string' && d.consideration_text.length > 0
-      ? { consideration_text: d.consideration_text }
-      : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     ...(vestings ? { vestings } : {}),
     security_law_exemptions: d.security_law_exemptions as Array<{
       description: string;

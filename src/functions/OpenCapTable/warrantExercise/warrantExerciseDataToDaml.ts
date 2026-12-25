@@ -5,7 +5,7 @@
 import { OcpValidationError } from '../../../errors';
 import type { OcfWarrantExercise } from '../../../types';
 import type { PkgWarrantExerciseOcfData } from '../../../types/daml';
-import { cleanComments, dateStringToDAMLDate, optionalString } from '../../../utils/typeConversions';
+import { cleanComments, dateStringToDAMLDate, optionalText } from '../../../utils/typeConversions';
 
 /**
  * Convert native OCF WarrantExercise data to DAML format.
@@ -34,7 +34,7 @@ export function warrantExerciseDataToDaml(d: OcfWarrantExercise): PkgWarrantExer
     security_id: d.security_id,
     trigger_id: d.trigger_id,
     resulting_security_ids: d.resulting_security_ids,
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     comments: cleanComments(d.comments),
   };
 }

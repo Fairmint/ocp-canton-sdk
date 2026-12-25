@@ -914,12 +914,17 @@ describe('dates', () => {
 
 describe('what the ledger does not keep', () => {
   it.each<[string, OcfJson, string, RegExp]>([
-    ['an empty comment', stock('s', { comments: ['', 'Paid', ''] }), 'TX_STOCK_ISSUANCE:iss-s/comments[0,2]', /ledger/],
+    [
+      'an empty comment',
+      stock('s', { comments: ['', 'Paid', ''] }),
+      'TX_STOCK_ISSUANCE:iss-s/comments[0,2]',
+      /empty text in comments\[0,2\]$/,
+    ],
     [
       'an empty optional text',
       stakeholder('carol', { name: { legal_name: 'Carol', first_name: '' } }),
       'STAKEHOLDER:carol/name.first_name',
-      /ledger does not keep/,
+      /empty text in name.first_name$/,
     ],
     [
       'an empty optional reference, which counts as none',
@@ -1000,7 +1005,7 @@ describe('what the ledger does not keep', () => {
     expect(violations.map(({ message }) => message).sort()).toEqual([
       `${place}.conversion_right.conversion_mechanism.custom_conversion_description`,
       `${place}.trigger_condition`,
-      `${place}.trigger_description, which the ledger does not keep`,
+      `${place}.trigger_description`,
       `${place}.trigger_id`,
     ]);
   });

@@ -6,6 +6,7 @@ import {
   dateStringToDAMLDate,
   normalizeNumericString,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 export function stockTransferDataToDaml(d: OcfStockTransfer): PkgStockTransferOcfData {
@@ -24,7 +25,7 @@ export function stockTransferDataToDaml(d: OcfStockTransfer): PkgStockTransferOc
     quantity: normalizeNumericString(d.quantity, 'stockTransfer.quantity'),
     resulting_security_ids: d.resulting_security_ids,
     balance_security_id: optionalString(d.balance_security_id),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     comments: cleanComments(d.comments),
   };
 }

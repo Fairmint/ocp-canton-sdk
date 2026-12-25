@@ -47,7 +47,7 @@ export function damlValuationToNative(d: DamlValuationData): OcfValuation {
     price_per_share: damlMonetaryToNative(d.price_per_share),
     effective_date: damlDateToDateString(d.effective_date, 'valuation.effective_date'),
     valuation_type: damlValuationTypeToNative(d.valuation_type),
-    ...(d.provider && { provider: d.provider }),
+    ...(typeof d.provider === 'string' ? { provider: d.provider } : {}),
     ...(boardApprovalDate !== undefined ? { board_approval_date: boardApprovalDate } : {}),
     ...(stockholderApprovalDate !== undefined ? { stockholder_approval_date: stockholderApprovalDate } : {}),
     ...(d.comments.length > 0 && { comments: d.comments }),

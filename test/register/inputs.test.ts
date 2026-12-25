@@ -145,23 +145,101 @@ describe('resolveUpdateInputs: new records', () => {
       .record('warrantIssuance', warrantIssuance('WAR', 'S-W1'))
       .nonStock(nonStockSecurity())
       .index();
-    const start = (securityId: string): UpdateOperation => ({
+    const accept = (type: 'stockAcceptance' | 'warrantAcceptance', securityId: string): UpdateOperation => ({
       kind: 'create',
-      type: 'vestingStart',
-      data: vestingStart('VS', securityId),
+      type,
+      data: {
+        object_type: type === 'stockAcceptance' ? 'TX_STOCK_ACCEPTANCE' : 'TX_WARRANT_ACCEPTANCE',
+        id: 'ACC',
+        date: '2024-02-01',
+        security_id: securityId,
+      } as never,
     });
-    expect(resolveUpdateInputs(index, [start('S-A1')]).inputs).toMatchObject({
+    expect(resolveUpdateInputs(index, [accept('stockAcceptance', 'S-A1')]).inputs).toMatchObject({
       lots: ['lot-S-A1'],
       nonStock: [],
       classSplits: [],
       records: [],
     });
-    expect(resolveUpdateInputs(index, [start('S-W1')]).inputs).toMatchObject({
+    expect(resolveUpdateInputs(index, [accept('warrantAcceptance', 'S-W1')]).inputs).toMatchObject({
       lots: [],
       nonStock: ['non-stock-S-W1'],
       records: [],
     });
-    expect(resolveUpdateInputs(index, [start('S-X')]).missing).toMatchObject([{ kind: 'security', id: 'S-X' }]);
+    expect(resolveUpdateInputs(index, [accept('stockAcceptance', 'S-X')]).missing).toMatchObject([
+      { kind: 'security', id: 'S-X' },
+    ]);
+  });
+
+  it('gives a vesting start the issuance and the vesting terms that have its condition', () => {
+    const index = baseBook().index();
+    const start: UpdateOperation = { kind: 'create', type: 'vestingStart', data: vestingStart('VS', 'S-NEW') };
+    const issuance = (vestingTermsId: string): UpdateOperation => ({
+      kind: 'create',
+      type: 'stockIssuance',
+      data: { ...stockIssuance({ id: 'ISS-NEW', security_id: 'S-NEW' }), vesting_terms_id: vestingTermsId },
+    });
+    expect(resolveUpdateInputs(index, [start, issuance('VT-NONE')]).missing).toMatchObject([
+      { kind: 'record', entityType: 'vestingTerms', id: 'VT-NONE' },
+    ]);
+    // The all-zero UUID stands for no reference
+    expect(resolveUpdateInputs(index, [start, issuance('00000000-0000-0000-0000-000000000000')]).missing).toEqual([]);
+    const onLedger = resolveUpdateInputs(index, [
+      { kind: 'create', type: 'vestingStart', data: vestingStart('VS', 'S-A1') },
+    ]).inputs;
+    expect(onLedger.records.map(({ entityType }) => entityType)).toContain('stockIssuance');
+  });
+
+  it('gives the definitions that a write names', () => {
+    const index = baseBook().index();
+    const missingOf = (operation: UpdateOperation): Array<string | undefined> =>
+      resolveUpdateInputs(index, [operation]).missing.map(({ entityType, id }) => `${entityType} ${id}`);
+    expect(
+      missingOf({
+        kind: 'create',
+        type: 'stockIssuance',
+        data: {
+          ...stockIssuance({ id: 'ISS-NEW', security_id: 'S-NEW' }),
+          stock_legend_ids: ['L-1'],
+          stock_plan_id: 'P-1',
+        },
+      })
+    ).toEqual(['stockLegendTemplate L-1', 'stockPlan P-1']);
+    expect(
+      missingOf({
+        kind: 'create',
+        type: 'valuation',
+        data: {
+          object_type: 'VALUATION',
+          id: 'VAL',
+          stock_class_id: 'CLS-NONE',
+          price_per_share: { amount: '1', currency: 'USD' },
+          effective_date: '2024-01-01',
+          valuation_type: '409A',
+        },
+      })
+    ).toEqual(['stockClass CLS-NONE']);
+    const triggered = warrantIssuance('WAR', 'S-W1');
+    expect(
+      missingOf({
+        kind: 'create',
+        type: 'warrantIssuance',
+        data: {
+          ...triggered,
+          exercise_triggers: [
+            {
+              type: 'ELECTIVE_AT_WILL',
+              trigger_id: 'T',
+              conversion_right: {
+                type: 'WARRANT_CONVERSION_RIGHT',
+                conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'As agreed' },
+                converts_to_stock_class_id: 'CLS-NONE',
+              },
+            },
+          ],
+        },
+      })
+    ).toEqual(['stockClass CLS-NONE']);
   });
 
   it('gives an acceleration and a snapshot the splits that their lot reads', () => {

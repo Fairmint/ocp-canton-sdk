@@ -11,7 +11,7 @@ import {
   dateStringToDAMLDate,
   monetaryToDaml,
   optionalDateStringToDAMLDate,
-  optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 /**
@@ -33,7 +33,7 @@ export function valuationDataToDaml(d: OcfValuation): PkgValuationOcfData {
   return {
     id: d.id,
     stock_class_id: d.stock_class_id,
-    provider: optionalString(d.provider),
+    provider: optionalText(d.provider),
     board_approval_date: optionalDateStringToDAMLDate(d.board_approval_date, 'valuation.board_approval_date'),
     stockholder_approval_date: optionalDateStringToDAMLDate(
       d.stockholder_approval_date,

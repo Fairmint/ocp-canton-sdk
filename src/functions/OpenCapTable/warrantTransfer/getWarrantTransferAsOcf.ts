@@ -42,7 +42,7 @@ export async function getWarrantTransferAsOcf(
     quantity: normalizeNumericString(quantityStr),
     resulting_security_ids: data.resulting_security_ids,
     ...(data.balance_security_id ? { balance_security_id: data.balance_security_id } : {}),
-    ...(data.consideration_text ? { consideration_text: data.consideration_text } : {}),
+    ...(typeof data.consideration_text === 'string' ? { consideration_text: data.consideration_text } : {}),
     ...(Array.isArray(data.comments) && data.comments.length ? { comments: data.comments } : {}),
   };
   return { event, contractId: params.contractId };

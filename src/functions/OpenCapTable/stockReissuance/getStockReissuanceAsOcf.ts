@@ -39,7 +39,7 @@ export async function getStockReissuanceAsOcf(
     date: damlDateToDateString(data.date, 'stockReissuance.date'),
     security_id: data.security_id,
     resulting_security_ids: data.resulting_security_ids,
-    ...(data.reason_text ? { reason_text: data.reason_text } : {}),
+    ...(typeof data.reason_text === 'string' ? { reason_text: data.reason_text } : {}),
     ...(data.split_transaction_id ? { split_transaction_id: data.split_transaction_id } : {}),
     ...(Array.isArray(data.comments) && data.comments.length ? { comments: data.comments } : {}),
   };

@@ -53,17 +53,17 @@ const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigge
       });
     }
     const { trigger_id } = r as { trigger_id: string };
-    const nickname: string | undefined = typeof r.nickname === 'string' && r.nickname.length ? r.nickname : undefined;
+    const nickname: string | undefined = typeof r.nickname === 'string' ? r.nickname : undefined;
     const trigger_description: string | undefined =
-      typeof r.trigger_description === 'string' && r.trigger_description.length ? r.trigger_description : undefined;
+      typeof r.trigger_description === 'string' ? r.trigger_description : undefined;
     const triggerFields = triggerFieldsFromDaml(r, type, triggerPath);
     const conversion_right = conversionRightFromDaml(r.conversion_right, `${triggerPath}.conversion_right`);
 
     const trigger: ConvertibleConversionTrigger = {
       trigger_id,
       conversion_right,
-      ...(nickname ? { nickname } : {}),
-      ...(trigger_description ? { trigger_description } : {}),
+      ...(nickname !== undefined ? { nickname } : {}),
+      ...(trigger_description !== undefined ? { trigger_description } : {}),
       ...triggerFields,
     };
     return trigger;
@@ -141,9 +141,7 @@ export function damlConvertibleIssuanceDataToNative(d: Record<string, unknown>):
       amount: normalizeNumericString(investmentAmountStr),
       currency: investmentAmount.currency,
     },
-    ...(typeof d.consideration_text === 'string' && d.consideration_text.length
-      ? { consideration_text: d.consideration_text }
-      : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     convertible_type: (() => {
       const ct = typeof d.convertible_type === 'string' ? d.convertible_type : '';
       if (!isDamlEnumConstructor('OcfConvertibleType', ct)) {
