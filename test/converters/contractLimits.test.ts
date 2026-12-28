@@ -143,7 +143,7 @@ describe('values the contract refuses are refused first, naming the field', () =
       stockClass('1', 'CLS'),
       'conversion_rights[0].converts_to_stock_class_id',
     ],
-    ['a share number below 1', 'stockIssuance', numbered(['0', '0']), 'share_numbers_issued[0].starting_share_number'],
+    ['a share number below 1', 'stockIssuance', numbered(['0', '20']), 'share_numbers_issued[0].starting_share_number'],
     ['a share number with a fraction', 'stockIssuance', numbered(['1', '2.5']), 'issued[0].ending_share_number'],
     ['a reversed range of share numbers', 'stockIssuance', numbered(['1', '2'], ['5', '4']), 'issued[1].ending'],
     ['overlapping share numbers', 'stockIssuance', numbered(['10', '20'], ['1', '10']), 'share_numbers_issued[0]'],

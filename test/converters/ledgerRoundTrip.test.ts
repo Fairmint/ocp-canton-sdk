@@ -227,6 +227,13 @@ describe('ledger round trip', () => {
     });
   });
 
+  test('share numbers from 0 to 0 are written as none, and the stored record needs no edit', () => {
+    const placeholder = { starting_share_number: '0', ending_share_number: '0' };
+    const source = { ...stockIssuance, share_numbers_issued: [placeholder] };
+
+    expect(expectConvergentRoundTrip('stockIssuance', source)).not.toHaveProperty('share_numbers_issued');
+  });
+
   test('every share number range is kept as written, and only a changed one is an edit', () => {
     const range = (start: string, end: string) => ({ starting_share_number: start, ending_share_number: end });
     const source = {

@@ -6,7 +6,7 @@ import {
 } from '../../../functions/OpenCapTable/capTable/entityTypes';
 import { convertToDaml } from '../../../functions/OpenCapTable/capTable/ocfToDaml';
 import { isRecord } from '../../../utils/typeConversions';
-import { optionalReferenceFields, ZERO_UUID } from '../../../utils/zeroUuidNormalization';
+import { isPlaceholderShareRange, optionalReferenceFields, ZERO_UUID } from '../../../utils/zeroUuidNormalization';
 import type { Book } from '../book';
 import { forEachObject, type BookRecord } from '../records';
 import { indexPath, type Reporter } from '../report';
@@ -47,7 +47,7 @@ export function checkLedger(book: Book, report: Reporter): void {
   }
 }
 
-/** The all-zero UUIDs that a source database writes for no reference. */
+/** What a source database writes for an absent value: all-zero UUIDs, and share numbers from 0 to 0. */
 function checkPlaceholders(record: BookRecord, report: Reporter): void {
   const optional = new Set([...optionalReferenceFields(record.type), 'converts_to_stock_class_id']);
   const found = new Set<string>();
@@ -60,6 +60,14 @@ function checkPlaceholders(record: BookRecord, report: Reporter): void {
       path: field,
       message: `The ${field} of ${record.subject} is the all-zero UUID, which is read as no reference and left out`,
       details: { field },
+    });
+  }
+  const ranges = record.type === 'TX_STOCK_ISSUANCE' ? record.source.share_numbers_issued : undefined;
+  if (Array.isArray(ranges) && ranges.some(isPlaceholderShareRange)) {
+    report.add('placeholder_share_range', {
+      record,
+      path: 'share_numbers_issued',
+      message: `${record.subject} has the share numbers 0-0, which name no share and are left out`,
     });
   }
 }

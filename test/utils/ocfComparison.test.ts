@@ -206,7 +206,7 @@ describe('ocfDeepEqual', () => {
     expect(ocfDeepEqual(a, b)).toBe(true);
   });
 
-  test('takes a share number range of 0 to 0 as a value, which the ledger keeps', () => {
+  test('takes a share number range of 0 to 0 as a value, which only normalizeOcfData leaves out', () => {
     expect(
       ocfDeepEqual(
         { share_numbers: [{ starting_share_number: 0, ending_share_number: 0 }] },

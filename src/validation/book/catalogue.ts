@@ -370,7 +370,6 @@ export const OCF_BOOK_RULES = {
     'accounting',
     'The share numbers of an issuance do not match its quantity, which has a fraction of a share.'
   ),
-  placeholder_share_range: error('prose', 'A range of share numbers is 0 to 0, which names no share.'),
   share_numbers_reused: warning('prose', 'Two outstanding securities of a stock class have the same share number.'),
   successor_share_numbers: warning('prose', 'A successor has share numbers that its source did not have.'),
   share_numbers_lost: warning('prose', 'A source has share numbers, but none of its successors has any.'),
@@ -448,6 +447,10 @@ export const OCF_BOOK_RULES = {
   placeholder_reference: warning(
     'ledger',
     'An optional reference is the all-zero UUID. The SDK reads it as none and leaves it out.'
+  ),
+  placeholder_share_range: warning(
+    'ledger',
+    'A range of share numbers is 0 to 0, which names no share. The SDK reads it as none and leaves it out.'
   ),
   empty_text: warning('ledger', 'A text is empty. The ledger keeps it, but leaves an empty optional id out.'),
 } as const;
