@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpContractError, OcpErrorCodes } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfWarrantExercise } from '../../../types/native';
@@ -23,6 +24,7 @@ export async function getWarrantExerciseAsOcf(
 ): Promise<GetWarrantExerciseAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getWarrantExerciseAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.WarrantExercise.WarrantExercise.templateId,
   });
 
   const exerciseData = createArgument.ocf_data;

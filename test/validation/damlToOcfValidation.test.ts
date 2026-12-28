@@ -957,8 +957,13 @@ describe('DAML to OCF Validation', () => {
       });
     });
 
+    const statusClient = (dataKey: string, data: unknown) =>
+      createMockClient(dataKey, data, {
+        templateId: Fairmint.OpenCapTable.OCF.StakeholderStatusChangeEvent.StakeholderStatusChangeEvent.templateId,
+      });
+
     test('reads status change event from canonical ocf_data field', async () => {
-      const client = createMockClient('ocf_data', {
+      const client = statusClient('ocf_data', {
         id: 'status-001',
         date: '2024-01-15',
         stakeholder_id: 'stakeholder-1',
@@ -994,7 +999,7 @@ describe('DAML to OCF Validation', () => {
         [testCase.field]: testCase.value,
       };
       if (testCase.remove) delete eventData[testCase.field];
-      const client = createMockClient('ocf_data', eventData);
+      const client = statusClient('ocf_data', eventData);
 
       await expect(getStakeholderStatusChangeEventAsOcf(client, { contractId: 'test-contract' })).rejects.toMatchObject(
         {
@@ -1006,7 +1011,7 @@ describe('DAML to OCF Validation', () => {
     });
 
     test('rejects malformed status change comment elements at their exact index', async () => {
-      const client = createMockClient('ocf_data', {
+      const client = statusClient('ocf_data', {
         id: 'status-malformed-comment-element',
         date: '2024-01-15',
         stakeholder_id: 'stakeholder-1',
@@ -1024,7 +1029,7 @@ describe('DAML to OCF Validation', () => {
     });
 
     test('rejects unknown status change fields instead of dropping them', async () => {
-      const client = createMockClient('ocf_data', {
+      const client = statusClient('ocf_data', {
         id: 'status-unknown-field',
         date: '2024-01-15',
         stakeholder_id: 'stakeholder-1',
@@ -1043,7 +1048,7 @@ describe('DAML to OCF Validation', () => {
     });
 
     test('rejects unknown status values at the dedicated reader path', async () => {
-      const client = createMockClient('ocf_data', {
+      const client = statusClient('ocf_data', {
         id: 'status-unknown-enum',
         date: '2024-01-15',
         stakeholder_id: 'stakeholder-1',
@@ -1090,7 +1095,7 @@ describe('DAML to OCF Validation', () => {
     );
 
     test('rejects the non-generated status_change_data wrapper', async () => {
-      const client = createMockClient('status_change_data', {
+      const client = statusClient('status_change_data', {
         id: 'status-legacy-001',
         date: '2024-01-15',
         stakeholder_id: 'stakeholder-1',

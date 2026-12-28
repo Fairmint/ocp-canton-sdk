@@ -180,7 +180,7 @@ describe('Boundary Condition Tests', () => {
       expect(result.current_relationships).toEqual(['OcfStakeholderRelationshipTypeFounder']);
     });
 
-    test('comments array filters out empty strings', () => {
+    test('comments array keeps empty strings', () => {
       const dataWithComments: OcfStakeholder = {
         id: 'sh-comments',
         object_type: 'STAKEHOLDER',
@@ -190,7 +190,7 @@ describe('Boundary Condition Tests', () => {
       };
 
       const result = stakeholderDataToDaml(dataWithComments);
-      expect(result.comments).toEqual(['Valid comment', 'Another comment', '  ']);
+      expect(result.comments).toEqual(['Valid comment', '', 'Another comment', '  ']);
     });
   });
 

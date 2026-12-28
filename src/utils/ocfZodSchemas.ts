@@ -14,7 +14,7 @@ import { withStatedConversionRightTypes } from './conversionRightType';
 import { assertSafeOcfJson } from './ocfJsonValidation';
 import { normalizeObjectType, normalizeOcfData } from './planSecurityAliases';
 import { omitUndefinedProperties } from './safeJson';
-import { normalizeZeroUuidReferences, ZERO_UUID } from './zeroUuidNormalization';
+import { normalizePlaceholders, ZERO_UUID } from './zeroUuidNormalization';
 
 const ENTITY_OBJECT_TYPE_MAP = Object.fromEntries(
   Object.entries(OCF_OBJECT_TYPE_TO_ENTITY_TYPE).map(([objectType, entityType]) => [entityType, objectType])
@@ -234,6 +234,17 @@ function readJsonFile(filePath: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
+const ATOM = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const DOT_ATOM = `${ATOM}(?:\\.${ATOM})*`;
+
+/**
+ * JSON Schema's `email`: an RFC 5322 `addr-spec`, as the contract checks it. The pattern of `ajv-formats` refuses quoted
+ * local parts, bracketed domains and domains of one label.
+ */
+const EMAIL_ADDRESS = new RegExp(
+  `^(?:${DOT_ATOM}|"(?:[\\t !#-\\[\\]-~]|\\\\[\\t -~])*")@(?:${DOT_ATOM}|\\[[!-Z^-~]*\\])$`
+);
+
 function ensureAjvInitialized(): { ajv: Ajv; schemaRootDir: string; extensionSchemaDir: string } {
   if (cachedAjv && cachedSchemaRootDir && cachedExtensionSchemaDir) {
     return { ajv: cachedAjv, schemaRootDir: cachedSchemaRootDir, extensionSchemaDir: cachedExtensionSchemaDir };
@@ -247,6 +258,7 @@ function ensureAjvInitialized(): { ajv: Ajv; schemaRootDir: string; extensionSch
     validateFormats: true,
   });
   addFormats(ajv);
+  ajv.addFormat('email', EMAIL_ADDRESS);
 
   const schemaFiles = listSchemaFilesRecursively(schemaRootDir);
   for (const schemaFile of schemaFiles) {
@@ -394,6 +406,14 @@ function createSchemaForObjectType(objectType: OcfSchemaObjectType): ZodType<Rec
     const valid = validator(value);
     if (valid) return;
 
+    // The schema says so with a `not`, whose error names neither field.
+    if (objectType === 'STOCK_PLAN' && 'stock_class_id' in value && 'stock_class_ids' in value) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['stock_class_id'],
+        message: 'Give stock_class_ids or the deprecated stock_class_id, not both',
+      });
+    }
     const errors = validator.errors ?? [];
     for (const error of errors) {
       ctx.addIssue({
@@ -492,7 +512,7 @@ function findPlaceholderIn(value: unknown, fields: readonly string[]): string | 
 
 /**
  * Path of the first required id or reference that holds the all-zero UUID, or `undefined`. Such a value is a
- * database placeholder for data the source never filled in. Call it after {@link normalizeZeroUuidReferences}, which
+ * database placeholder for data the source never filled in. Call it after {@link normalizePlaceholders}, which
  * clears the optional references.
  */
 function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefined {
@@ -519,7 +539,7 @@ function findZeroUuidPlaceholder(data: Record<string, unknown>): string | undefi
  * Parse and validate an arbitrary OCF JSON object.
  *
  * The all-zero UUID some databases write for an absent optional reference is
- * dropped before validation (see {@link normalizeZeroUuidReferences}); in an id
+ * dropped before validation (see {@link normalizePlaceholders}); in an id
  * or a required reference it is refused. The declared source shape is then validated before other
  * schema-supported aliases are normalized to the SDK's canonical forms. An
  * object property set to `undefined` is treated as absent, as it serializes.
@@ -534,7 +554,7 @@ export function parseOcfObject(input: unknown): Record<string, unknown> {
     });
   }
 
-  const normalizedInput = normalizeZeroUuidReferences(omitUndefinedProperties(input));
+  const normalizedInput = normalizePlaceholders(omitUndefinedProperties(input));
   const declaredObjectType = normalizedInput.object_type;
   if (typeof declaredObjectType !== 'string' || declaredObjectType.length === 0) {
     throw new OcpValidationError('object_type', 'Required field is missing or invalid', {

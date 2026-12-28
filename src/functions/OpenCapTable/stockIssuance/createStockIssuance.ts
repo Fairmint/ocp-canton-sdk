@@ -9,6 +9,7 @@ import {
   normalizeNumericString,
   optionalDateStringToDAMLDate,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 import { vestingsToDaml } from '../shared/vesting';
 
@@ -49,7 +50,7 @@ export function stockIssuanceDataToDaml(d: OcfStockIssuance): PkgStockIssuanceOc
       d.stockholder_approval_date,
       'stockIssuance.stockholder_approval_date'
     ),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions.map((e) => ({
       description: e.description,
       jurisdiction: e.jurisdiction,

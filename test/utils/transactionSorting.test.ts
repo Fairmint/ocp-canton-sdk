@@ -597,6 +597,21 @@ describe('re-papered issuance ordering (result-security dependency)', () => {
     expect(ids).toEqual(['transfer-1', 'issuance-child']);
   });
 
+  it("sorts a consolidation's result after the consolidation on the same day", () => {
+    const transactions = [
+      issuance('issuance-child', 'sec-combined'),
+      {
+        id: 'consolidation-1',
+        date: '2025-03-15',
+        object_type: 'TX_STOCK_CONSOLIDATION',
+        security_ids: ['sec-a', 'sec-b'],
+        resulting_security_id: 'sec-combined',
+      },
+    ];
+
+    expect(sortTransactions(transactions).map((tx) => tx.id)).toEqual(['consolidation-1', 'issuance-child']);
+  });
+
   it('orders issuance after parent across different days purely by date', () => {
     const transactions = [
       issuance('issuance-child', 'sec-result', '2025-03-16'),

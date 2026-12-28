@@ -1,6 +1,6 @@
 import type { Book } from '../book';
 import { countPrefix, DisjointSets, pushTo } from '../collections';
-import type { BookEvent, EventAction } from '../events';
+import { repricedField, type BookEvent, type EventAction } from '../events';
 import { objectOf, textOf, unitsOf } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { exactly } from '../splits';
@@ -31,6 +31,7 @@ export function checkSuccessorTerms(book: Book, report: Reporter): void {
       checkBalanceTerms(event, security, balance, termsOf(security), step.date, report);
     }
     if (event.action === 'transfer') checkTransfer(event, security, book, report);
+    if (event.action === 'reissuance') checkReissuance(event, security, book, report);
   }
   for (const handovers of handedOverTogether(book)) checkVestingLost(handovers, termsOf, report);
 }
@@ -102,11 +103,10 @@ function checkBalanceTerms(
 ): void {
   const [from, to] = [source.issuance.data, balance.issuance.data];
   const securityIds = [source.securityId, balance.securityId];
+  const repriced = repricedField(source.issuance);
   const fields: string[] = CARRIED_FIELDS.filter((field) => differs(textOf(from, field), textOf(to, field)));
   fields.push(
-    ...PRICE_FIELDS.filter(
-      (field) => !keepsPrice(field, source, balance, field === 'exercise_price' ? repricings : [], date)
-    )
+    ...PRICE_FIELDS.filter((field) => !keepsPrice(field, source, balance, field === repriced ? repricings : [], date))
   );
   if (fields.length > 0) {
     report.add('balance_terms_differ', {
@@ -191,6 +191,20 @@ function checkTransfer(event: BookEvent, source: SecurityTimeline, book: Book, r
   }
 }
 
+function checkReissuance(event: BookEvent, source: SecurityTimeline, book: Book, report: Reporter): void {
+  const others = event.resultIds.flatMap((id) => {
+    const result = book.securities.get(id);
+    return result !== undefined && differs(source.stakeholderId, result.stakeholderId) ? [result] : [];
+  });
+  if (others.length === 0) return;
+  report.add('reissuance_other_holder', {
+    record: event.record,
+    message: `${event.record.subject} reissues ${source.securityId} of ${source.stakeholderId} to ${nameSome([...new Set(others.flatMap(({ stakeholderId }) => stakeholderId ?? []))])}`,
+    securityIds: [source.securityId, ...others.map(({ securityId }) => securityId)],
+    details: { stakeholderId: source.stakeholderId, resultStakeholderIds: others.map((other) => other.stakeholderId) },
+  });
+}
+
 function checkConsolidation(event: BookEvent, book: Book, report: Reporter): void {
   const { record, sourceIds, resultIds } = event;
   const securityIds = [...sourceIds, ...resultIds];
@@ -206,18 +220,36 @@ function checkConsolidation(event: BookEvent, book: Book, report: Reporter): voi
     });
   }
   if (classes.length > 1) {
+    // Shares of two classes have no common unit, so their sum is not checked, but a reader can judge it.
+    const held = book.effectsOf(event).map(({ step }) => step.before?.[0]?.units);
+    const lots = held.length === sourceIds.length && held.every((units) => units !== undefined) ? sum(held) : undefined;
+    const result = resultIds.map((id) => book.securities.get(id)?.issued?.units)[0];
+    const figures =
+      lots === undefined || result === undefined
+        ? {}
+        : { sourceQuantity: formatUnits(lots), resultQuantity: formatUnits(result) };
     report.add('consolidation_mixed_classes', {
       record,
-      message: `${record.subject} joins securities of ${classes.length} stock classes`,
+      message: `${record.subject} joins securities of ${classes.length} stock classes${
+        lots === undefined || result === undefined
+          ? ''
+          : `: lots of ${formatUnits(lots)} shares become ${formatUnits(result)}`
+      }`,
       securityIds,
-      details: { classIds: classes },
+      details: { classIds: classes, ...figures },
     });
   }
 }
 
-const HANDS_OVER: ReadonlySet<EventAction> = new Set(['transfer', 'cancellation', 'repurchase', 'reissuance']);
+const HANDS_OVER: ReadonlySet<EventAction> = new Set([
+  'transfer',
+  'cancellation',
+  'repurchase',
+  'reissuance',
+  'consolidation',
+]);
 
-/** An event that leaves successors without vesting. */
+/** What one source of an event hands over to successors without vesting. Only a consolidation has several sources. */
 interface Handover {
   readonly event: BookEvent;
   readonly source: SecurityTimeline;
@@ -225,24 +257,40 @@ interface Handover {
   readonly unvesting: readonly SecurityTimeline[];
 }
 
+const isOfClass =
+  ({ classId }: SecurityTimeline) =>
+  (other: SecurityTimeline): boolean =>
+    other.classId === classId;
+
 /** The events that leave successors without vesting, those together that share one of them. */
 function handedOverTogether(book: Book): Handover[][] {
-  const handovers = new Map<BookEvent, Handover>();
+  const handovers = new Map<BookEvent, readonly Handover[]>();
   const sets = new DisjointSets<BookEvent>();
   const claimants = new Set<BookEvent>();
   const seen = new Set<SecurityTimeline>();
   for (const event of book.events) {
-    const [effect] = book.effectsOf(event);
+    const effects = book.effectsOf(event);
+    const [effect] = effects;
     if (effect === undefined || !HANDS_OVER.has(event.action)) continue;
-    const { security: source, step } = effect;
-    const { balanceId, resultIds, record } = event;
+    const { security: source } = effect;
+    const { balanceId, resultIds, sourceIds, record } = event;
     const unvesting = [...(balanceId === undefined ? [] : [balanceId]), ...resultIds]
       .flatMap((id) => successorOf(id, source, book) ?? [])
       .filter(({ issuance, issued }) => !hasVesting(issuance) && issued !== undefined);
     if (unvesting.length === 0) continue;
     // The certificates that carry out a split are in other units than their source.
-    const isComparable = step.endedBy === undefined && textOf(record.data, 'split_transaction_id') === undefined;
-    if (isComparable) handovers.set(event, { event, source, step, unvesting });
+    const isComparable =
+      effects.length === sourceIds.length &&
+      effects.every(({ step }) => step.endedBy === undefined) &&
+      textOf(record.data, 'split_transaction_id') === undefined &&
+      // Lots of several classes have no common unit.
+      (effects.length === 1 || [...effects.map(({ security }) => security), ...unvesting].every(isOfClass(source)));
+    if (isComparable) {
+      handovers.set(
+        event,
+        effects.map(({ security, step }) => ({ event, source: security, step, unvesting }))
+      );
+    }
     for (const successor of unvesting) {
       // Thousands of events can share one certificate, so its claims are read once.
       if (seen.has(successor)) continue;
@@ -256,10 +304,9 @@ function handedOverTogether(book: Book): Handover[][] {
   const groups = new Map<BookEvent, BookEvent[]>();
   for (const event of book.events) if (claimants.has(event)) pushTo(groups, sets.find(event), event);
   // What another kind of event brought to a shared certificate is not known.
-  return [...groups.values()].flatMap((group) => {
-    const all = group.flatMap((event) => handovers.get(event) ?? []);
-    return all.length === group.length ? [all] : [];
-  });
+  return [...groups.values()].flatMap((group) =>
+    group.every((event) => handovers.has(event)) ? [group.flatMap((event) => handovers.get(event) ?? [])] : []
+  );
 }
 
 /**
@@ -283,13 +330,14 @@ function checkVestingLost(
   const held = sum(successors.map(({ issued }) => issued?.units ?? 0n));
   if (held <= vested + sum(handovers.map(({ source }) => roundingTolerance(source, held, vested)))) return;
   const sourceIds = handovers.map(({ source }) => source.securityId);
-  const leave = handovers.length > 1 ? 'together leave' : 'leaves';
+  const events = [...new Set(handovers.map(({ event }) => event))];
+  const leave = events.length > 1 ? 'together leave' : 'leaves';
   report.add('successor_vesting_lost', {
     record: first.event.record,
     message:
-      `${nameSome(handovers.map(({ event }) => event.record.subject))} ${leave} ${formatUnits(held)} shares fully vested, ` +
+      `${nameSome(events.map(({ record }) => record.subject))} ${leave} ${formatUnits(held)} shares fully vested, ` +
       `but at most ${formatUnits(vested)} had vested in ${nameSome(sourceIds)}`,
-    recordIds: handovers.map(({ event }) => event.record.id).filter((id) => id !== ''),
+    recordIds: events.map(({ record }) => record.id).filter((id) => id !== ''),
     securityIds: [...sourceIds, ...successors.map(({ securityId }) => securityId)],
     details: { held: formatUnits(held), vested: formatUnits(vested) },
   });
@@ -322,13 +370,18 @@ function mostVested(
               .map((reading) => reading.units)
           ),
         ]);
-  const { quantity, balanceId } = event;
-  if (!isShared || quantity === undefined || quantity.units < 0n) return byVestings;
+  const { balanceId } = event;
+  // A consolidation states no quantity: it takes all of each lot.
+  const quantity =
+    event.action === 'consolidation'
+      ? step.before && largest(step.before.map(({ units }) => units))
+      : event.quantity?.units;
+  if (!isShared || quantity === undefined || quantity < 0n) return byVestings;
   // Of a shared certificate, an event brings no more than it takes, whether or not all of that had vested.
   const balance = unvesting.find(({ securityId }) => securityId === balanceId);
   const brought = unvesting
     .filter((successor) => successor !== balance)
-    .flatMap(({ issuedOn }) => splits.readingsBetween(exactly(quantity.units), date, issuedOn));
+    .flatMap(({ issuedOn }) => splits.readingsBetween(exactly(quantity), date, issuedOn));
   const most = largest(brought.map(({ units }) => units)) + (balance?.issued?.units ?? 0n);
   return byVestings === undefined ? most : smallest([byVestings, most]);
 }

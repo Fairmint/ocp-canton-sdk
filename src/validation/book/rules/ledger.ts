@@ -6,8 +6,9 @@ import {
 } from '../../../functions/OpenCapTable/capTable/entityTypes';
 import { convertToDaml } from '../../../functions/OpenCapTable/capTable/ocfToDaml';
 import { isRecord } from '../../../utils/typeConversions';
+import { isPlaceholderShareRange, optionalReferenceFields, ZERO_UUID } from '../../../utils/zeroUuidNormalization';
 import type { Book } from '../book';
-import { type BookRecord } from '../records';
+import { forEachObject, type BookRecord } from '../records';
 import { indexPath, type Reporter } from '../report';
 
 /**
@@ -19,6 +20,7 @@ import { indexPath, type Reporter } from '../report';
  */
 export function checkLedger(book: Book, report: Reporter): void {
   for (const record of book.allRecords) {
+    checkPlaceholders(record, report);
     const entityType = mapOcfObjectTypeToEntityType(record.type);
     if (!record.isValid || entityType === null || !isOcfEditableEntityType(entityType)) continue;
     const { ledgerData, refusal } = writeRecord(entityType, record);
@@ -42,6 +44,31 @@ export function checkLedger(book: Book, report: Reporter): void {
         details: { path },
       });
     }
+  }
+}
+
+/** What a source database writes for an absent value: all-zero UUIDs, and share numbers from 0 to 0. */
+function checkPlaceholders(record: BookRecord, report: Reporter): void {
+  const optional = new Set([...optionalReferenceFields(record.type), 'converts_to_stock_class_id']);
+  const found = new Set<string>();
+  forEachObject(record.source, (object) => {
+    for (const field of optional) if (object[field] === ZERO_UUID) found.add(field);
+  });
+  for (const field of found) {
+    report.add('placeholder_reference', {
+      record,
+      path: field,
+      message: `The ${field} of ${record.subject} is the all-zero UUID, which is read as no reference and left out`,
+      details: { field },
+    });
+  }
+  const ranges = record.type === 'TX_STOCK_ISSUANCE' ? record.source.share_numbers_issued : undefined;
+  if (Array.isArray(ranges) && ranges.some(isPlaceholderShareRange)) {
+    report.add('placeholder_share_range', {
+      record,
+      path: 'share_numbers_issued',
+      message: `${record.subject} has the share numbers 0-0, which name no share and are left out`,
+    });
   }
 }
 

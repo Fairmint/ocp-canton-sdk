@@ -18,7 +18,7 @@ export function damlStockReissuanceToNative(d: DamlStockReissuanceData): OcfStoc
     date: damlDateToDateString(d.date, 'stockReissuance.date'),
     security_id: d.security_id,
     resulting_security_ids: d.resulting_security_ids,
-    ...(d.reason_text ? { reason_text: d.reason_text } : {}),
+    ...(typeof d.reason_text === 'string' ? { reason_text: d.reason_text } : {}),
     ...(d.split_transaction_id ? { split_transaction_id: d.split_transaction_id } : {}),
     ...(Array.isArray(d.comments) && d.comments.length ? { comments: d.comments } : {}),
   };

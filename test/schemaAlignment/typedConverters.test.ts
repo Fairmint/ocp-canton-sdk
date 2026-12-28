@@ -56,7 +56,7 @@ function exportedDataToDamlConverters(): ConverterDeclaration[] {
 describe('typed OCF to Daml converters', () => {
   const converters = exportedDataToDamlConverters();
 
-  test('finds the converter of every writable entity kind and the two plan-security aliases', () => {
+  test('finds the converter of every writable entity kind and the plan-security issuance', () => {
     const names = new Set(converters.map(({ name }) => name));
     const writable = Object.keys(ENTITY_REGISTRY).filter(isOcfEditableEntityType);
 
@@ -65,7 +65,6 @@ describe('typed OCF to Daml converters', () => {
       expect(names).toContain(`${entityType}DataToDaml`);
     }
     expect(names).toContain('planSecurityIssuanceDataToDaml');
-    expect(names).toContain('planSecurityExerciseDataToDaml');
   });
 
   test.each(converters.map((converter) => [converter.name, converter] as const))(

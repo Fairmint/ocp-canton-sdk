@@ -68,7 +68,10 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['TX_EQUITY_COMPENSATION_RETRACTION', { action: 'retraction', families: EQUITY }],
   ['TX_WARRANT_RETRACTION', { action: 'retraction', families: WARRANT }],
   ['TX_CONVERTIBLE_RETRACTION', { action: 'retraction', families: CONVERTIBLE }],
-  ['TX_STOCK_PLAN_RETURN_TO_POOL', { action: 'return_to_pool', families: ['equity_compensation', 'stock'] }],
+  [
+    'TX_STOCK_PLAN_RETURN_TO_POOL',
+    { action: 'return_to_pool', families: ['equity_compensation', 'stock', 'warrant', 'convertible'] },
+  ],
 ]);
 
 const TERMINAL_ACTIONS: ReadonlySet<EventAction> = new Set<EventAction>([
@@ -100,7 +103,15 @@ export function mayLeaveRest({ action, balanceId, sourceIds }: BookEvent): boole
 
 /** Whether the results of the event need not be of its own instrument. */
 export function resultsMayChangeFamily(action: EventAction): boolean {
-  return action === 'conversion' || action === 'exercise' || action === 'release';
+  return action === 'conversion' || action === 'exercise' || action === 'release' || action === 'reissuance';
+}
+
+/**
+ * Whether the event ends a convertible, warrant or grant on the ledger. A transfer, conversion or retraction always does,
+ * also when it takes only part and names no balance, and a cancellation when it names one.
+ */
+export function endsOnLedger({ action, balanceId }: BookEvent): boolean {
+  return isTerminal(action) && (action !== 'cancellation' || balanceId !== undefined);
 }
 
 /**
@@ -143,7 +154,7 @@ export interface BookEvent extends EventKind {
   /** The securities acted on: several only for a consolidation. */
   readonly sourceIds: readonly string[];
   readonly balanceId: string | undefined;
-  /** The resulting securities, each once. */
+  /** The resulting securities, each once. One that is also named as the balance is only that. */
   readonly resultIds: readonly string[];
   /** `undefined` when the record states none or an unreadable one. */
   readonly quantity: StatedQuantity | undefined;
@@ -188,16 +199,17 @@ export function readEvent(record: BookRecord): BookEvent | undefined {
   const consolidation = kind.action === 'consolidation';
   const sourceId = textOf(data, 'security_id');
   const consolidated = textOf(data, 'resulting_security_id');
+  const balanceId = textOf(data, 'balance_security_id');
   return {
     ...kind,
     record,
     sourceIds: consolidation ? unique(textsOf(data, 'security_ids')) : sourceId === undefined ? [] : [sourceId],
-    balanceId: textOf(data, 'balance_security_id'),
+    balanceId,
     resultIds: consolidation
       ? consolidated === undefined
         ? []
         : [consolidated]
-      : unique(textsOf(data, 'resulting_security_ids')),
+      : unique(textsOf(data, 'resulting_security_ids')).filter((id) => id !== balanceId),
     quantity: eventQuantity(record),
   };
 }
@@ -209,4 +221,12 @@ function unique(ids: readonly string[]): string[] {
 /** Tells the findings on the sources of a consolidation apart. Every other event has one source. */
 export function sourcePath({ sourceIds }: BookEvent, securityId: string): string | undefined {
   return sourceIds.length > 1 ? securityId : undefined;
+}
+
+/**
+ * The price that a repricing replaces. OCF gives an appreciation right a `base_price` and a repricing only a
+ * `new_exercise_price`, which can then mean nothing else.
+ */
+export function repricedField({ data }: BookRecord): 'exercise_price' | 'base_price' {
+  return objectOf(data, 'exercise_price') === undefined ? 'base_price' : 'exercise_price';
 }

@@ -1,16 +1,18 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
+import { groupBy } from '../collections';
 import { addPeriod, parseDate } from '../dates';
-import { isTerminal, sourcePath, type EventAction } from '../events';
-import { textOf } from '../records';
+import { endsOnLedger, isTerminal, sourcePath, type EventAction } from '../events';
+import { textOf, unitsOf } from '../records';
 import { nameSome, type Reporter } from '../report';
-import type { SecurityTimeline } from '../timeline';
+import type { SecurityStep, SecurityTimeline } from '../timeline';
 
 /** The order of events: nothing before an issuance, nothing after the end, and outputs on the day of their event. */
 export function checkLifecycle(book: Book, report: Reporter): void {
   checkEventDates(book, report);
   checkOutputDates(book, report);
   checkAdjustmentDates(book, report);
+  checkSameDayTotals(book, report);
   for (const security of book.securities.values()) {
     checkEnd(security, report);
     checkAcceptances(security, report);
@@ -151,14 +153,48 @@ function checkAdjustmentDates(book: Book, report: Reporter): void {
   }
 }
 
+/** Adjustments that state a new total, not a change of one. */
+const TOTAL_ADJUSTMENTS = [
+  ['TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'issuer_id', 'new_shares_authorized'],
+  ['TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT', 'stock_class_id', 'new_shares_authorized'],
+  ['TX_STOCK_PLAN_POOL_ADJUSTMENT', 'stock_plan_id', 'shares_reserved'],
+] as const;
+
+function checkSameDayTotals(book: Book, report: Reporter): void {
+  for (const [type, target, field] of TOTAL_ADJUSTMENTS) {
+    const dated = book.ofType(type).filter(({ date }) => date !== undefined);
+    const byDay = groupBy(dated, ({ data, date }) => JSON.stringify([textOf(data, target) ?? '', date]));
+    for (const records of byDay.values()) {
+      const totals = new Set(records.map(({ data }) => unitsOf(data, field)));
+      const [first] = records;
+      if (first === undefined || totals.size < 2) continue;
+      report.add('same_day_totals_differ', {
+        record: first,
+        path: field,
+        message: `${records.length} adjustments dated ${first.date} set different totals, and OCF does not say which one is in force`,
+        recordIds: records.map(({ id }) => id),
+        details: { totals: records.map(({ data }) => textOf(data, field) ?? null) },
+      });
+    }
+  }
+}
+
 function checkEnd(security: SecurityTimeline, report: Reporter): void {
-  const { securityId, steps } = security;
+  const { securityId, steps, family } = security;
   const securityIds = [securityId];
   let exhaustedOn: string | undefined;
+  let endOnLedger: SecurityStep | undefined;
 
   for (const step of steps) {
-    const { event, endedBy, draw, date } = step;
+    const { event, draw, date } = step;
     const { record, action } = event;
+    const terminal = isTerminal(action);
+    const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
+    // Whatever an event that ends its security leaves in it, the ledger takes no second end and no later use. A stock
+    // event that leaves something has a finding of its own.
+    const isRefused = endOnLedger !== undefined && active && (endsOnLedger(event) || date > endOnLedger.date);
+    const endedBy = isRefused ? endOnLedger : step.endedBy;
+    if (family !== 'stock' && endsOnLedger(event)) endOnLedger ??= step;
     if (endedBy === undefined) {
       if (exhaustedOn !== undefined && date > exhaustedOn && (action === 'acceptance' || action === 'repricing')) {
         report.add('record_after_end', {
@@ -176,9 +212,8 @@ function checkEnd(security: SecurityTimeline, report: Reporter): void {
 
     const details = { endedBy: endedBy.event.record.subject, endedOn: endedBy.date };
     const ending = `${securityId} was ended by ${details.endedBy} on ${details.endedOn}`;
-    const terminal = isTerminal(action);
-    const active = terminal || action === 'exercise' || action === 'release' || action === 'repricing';
-    if (active && endedBy.endDoubt !== undefined) {
+    // A retraction undoes the whole security, so none can follow another end, whatever interest that end left out.
+    if (active && !isRefused && action !== 'retraction' && endedBy.endDoubt !== undefined) {
       const check = (terminal ? 'two_terminal_events' : 'event_after_end') satisfies OcfBookRuleId;
       report.add('quantity_mismatch_uncertain', {
         record,

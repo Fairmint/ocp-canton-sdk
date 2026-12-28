@@ -5,10 +5,11 @@ import { addPeriod, laterDate } from '../dates';
 import { EVER, findExcesses, type LevelChange, type LimitChange } from '../levels';
 import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
-import { exactly, type ClassSplits } from '../splits';
+import { exactly, NO_SPLITS, type ClassSplits } from '../splits';
 import { isPerformanceUnit, leavesRest, takesEverything, type SecurityStep, type SecurityTimeline } from '../timeline';
 import type { ValidateOcfBookOptions } from '../types';
 import { formatUnits, largest, ONE, smallest, sum, type Units } from '../units';
+import { sharesTaken } from '../vesting';
 import { latestDate, reportExcesses } from './ceilings';
 
 /**
@@ -33,6 +34,19 @@ export function checkPools(book: Book, report: Reporter, { asOf = EVER }: Valida
     checkReturns(lineage, mixes.get(lineage), report);
     const missing = countLineage(lineage, poolOf, book, lastDay);
     for (const release of missing) if (lineage.planId !== undefined) pushTo(unreturned, lineage.planId, release);
+  }
+
+  // OCF lets a return name a warrant or a convertible, but only stock and plan securities say which plan they came from.
+  for (const security of book.securities.values()) {
+    if (isPooled(security)) continue;
+    for (const { event } of security.steps) {
+      if (event.action !== 'return_to_pool') continue;
+      report.add('return_of_planless_security', {
+        record: event.record,
+        message: `${event.record.subject} returns shares of ${security.securityId}, which came from no stock plan`,
+        securityIds: [security.securityId],
+      });
+    }
   }
 
   const adjustments = groupBy(book.ofType('TX_STOCK_PLAN_POOL_ADJUSTMENT'), ({ data }) =>
@@ -212,7 +226,8 @@ function readLineages(book: Book): { lineages: Lineage[]; mixed: ReadonlyMap<str
         if (action === 'return_to_pool') {
           isUncertain ||= splits.doubtOn(step.date) !== undefined;
           const [units, planId] = [unitsOf(record.data, 'quantity'), textOf(record.data, 'stock_plan_id')];
-          if (units === undefined) isUncertain = true;
+          // A negative return takes back part of another one, which one it does not say.
+          if (units === undefined || units < 0n) isUncertain = true;
           else if (units > 0n) {
             returns.push({
               record,
@@ -542,13 +557,22 @@ function countLineage(lineage: Lineage, poolOf: (planId: string) => Pool, book: 
     const { issued, issuedOn, splits: own } = mixture;
     granted.push({ date: issuedOn, units: own.inUnitsOf(issuedOn, issued.units) });
   }
-  for (const { securityId, issuance, issued, issuedOn, end } of securities) {
+  for (const security of securities) {
+    const { securityId, issuance, issued, issuedOn, end } = security;
     const ownPlan = textOf(issuance.data, 'stock_plan_id');
-    // Successors hold shares that were counted when they were granted, and a retracted grant never took effect.
-    if (book.claims.has(securityId) || ownPlan === undefined || end?.event.action === 'retraction') continue;
-    if (issued === undefined || issued.units < 0n) continue;
-    poolOf(ownPlan).granted.push({ date: issuedOn, units: issued.units, record: issuance });
-    granted.push({ date: issuedOn, units: issued.units });
+    // Successors hold shares that were counted when they were granted.
+    if (book.claims.has(securityId) || ownPlan === undefined || issued === undefined || issued.units < 0n) continue;
+    // A retracted grant never took effect, except for the shares that were exercised or released from it.
+    const units =
+      end?.event.action === 'retraction'
+        ? smallest([
+            issued.units,
+            security.splits.scaleBetween(sharesTaken(security).through(end.date), end.date, issuedOn),
+          ])
+        : issued.units;
+    if (units === 0n && end?.event.action === 'retraction') continue;
+    poolOf(ownPlan).granted.push({ date: issuedOn, units, record: issuance });
+    granted.push({ date: issuedOn, units });
   }
 
   const unreturned = unreturnedOf(lineage);
@@ -705,7 +729,8 @@ function checkReserve(
   book: Book,
   report: Reporter
 ): void {
-  const classIds = textsOf(plan.data, 'stock_class_ids');
+  // OCF lets a plan list a class twice, which makes it no plan of several classes.
+  const classIds = [...new Set(textsOf(plan.data, 'stock_class_ids'))];
   const split = classIds.filter((classId) => {
     const splits = book.splitsOf(classId);
     return splits.splits.length > 0 || splits.hasUnreadable;
@@ -713,11 +738,18 @@ function checkReserve(
   if (split.length > 0 && classIds.length > 1) {
     report.add('plan_split_ambiguous', {
       record: plan,
-      message: `The pool of ${plan.subject} is not checked: it has ${classIds.length} classes, and ${nameSome(split)} splits`,
+      message: `The pool of ${plan.subject} is not checked from the first split on: it has ${classIds.length} classes, and ${nameSome(split)} splits`,
       details: { classIds, splitClassIds: split },
     });
-    return;
+    if (split.some((classId) => book.splitsOf(classId).hasUnreadable)) return;
   }
+  // Until a class of several splits, the shares of all of them are counted alike.
+  const firstSplit =
+    classIds.length > 1
+      ? split.flatMap((classId) => book.splitsOf(classId).splits.map(({ date }) => date)).sort()[0]
+      : undefined;
+  const counted = <T extends { readonly date: string }>(entries: readonly T[]): readonly T[] =>
+    firstSplit === undefined ? entries : entries.filter(({ date }) => date < firstSplit);
 
   const limits: LimitChange[] = [
     { date: EVER, limit: unitsOf(plan.data, 'initial_shares_reserved') },
@@ -726,11 +758,11 @@ function checkReserve(
       return record.date === undefined || limit === undefined ? [] : [{ date: record.date, limit, record }];
     }),
   ];
-  const splits = book.splitsOf(classIds[0]);
+  const splits = firstSplit === undefined ? book.splitsOf(classIds[0]) : NO_SPLITS;
   const { excesses } = findExcesses({
-    changes: granted,
-    limits,
-    additions: fromOthers,
+    changes: counted(granted),
+    limits: counted(limits),
+    additions: counted(fromOthers),
     splits,
     limitIsScaled: true,
     tolerance: splits.splits.length > 0 ? ONE : 0n,

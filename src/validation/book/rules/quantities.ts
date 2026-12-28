@@ -9,7 +9,7 @@ import {
   type BookEvent,
   type EventAction,
 } from '../events';
-import { textOf, unitsOf, type BookRecord } from '../records';
+import { forEachObject, textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import { exactly, MANY, type ClassSplits, type RoundedUnits } from '../splits';
 import {
@@ -28,29 +28,57 @@ export function checkQuantities(book: Book, report: Reporter): void {
 
   for (const event of book.events) {
     for (const effect of book.effectsOf(event)) checkDraw(event, effect, book, report);
+    if (countsOtherUnits(event)) checkConversionBalance(event, book, report);
     if (event.action === 'transfer') checkTransferResults(event, book, report);
     if (event.action === 'consolidation') checkConsolidation(event, book, report);
     if (event.action === 'reissuance') checkReissuance(event, book, report);
   }
 }
 
-// Zero is the normal way to close a plan or class, so only the sign of these is checked.
-const CEILING_FIELDS = [
+/** The numbers beside the quantity of a record. Zero is the normal way to close a plan or class: only signs matter. */
+const NUMBER_FIELDS: ReadonlySet<string> = new Set([
   'initial_shares_authorized',
   'new_shares_authorized',
   'initial_shares_reserved',
   'shares_reserved',
-] as const;
+  'votes_per_share',
+  'liquidation_preference_multiple',
+  'participation_cap_multiple',
+  'converts_to_quantity',
+]);
+
+/** The records whose quantity the register keeps lots with. */
+const LOT_RECORDS: ReadonlySet<string> = new Set([
+  'TX_STOCK_ISSUANCE',
+  'TX_STOCK_CANCELLATION',
+  'TX_STOCK_REPURCHASE',
+  'TX_STOCK_CONVERSION',
+  'TX_STOCK_TRANSFER',
+]);
+
+/** The negative amounts of money and other numbers of a record, by field. */
+function negativeNumbers(data: BookRecord['data']): Map<string, Units> {
+  const found = new Map<string, Units>();
+  forEachObject(data, (object, place) => {
+    const amount = textOf(object, 'currency') === undefined ? undefined : unitsOf(object, 'amount');
+    if (amount !== undefined && amount < 0n) found.set(place, amount);
+    for (const field of Object.keys(object)) {
+      const units = NUMBER_FIELDS.has(field) ? unitsOf(object, field) : undefined;
+      if (units !== undefined && units < 0n) found.set(field, units);
+    }
+  });
+  return found;
+}
 
 function checkSign(record: BookRecord, report: Reporter): void {
   const { data, type } = record;
   const moved = ISSUANCE_FAMILIES.has(type) ? issuedQuantity(record) : eventQuantity(record);
   const securityId = textOf(data, 'security_id');
   const securityIds = securityId === undefined ? [] : [securityId];
-  const stated = CEILING_FIELDS.map((field) => ({ field, units: unitsOf(data, field) }));
-  for (const { field, units } of moved === undefined ? stated : [moved, ...stated]) {
-    if (units === undefined || units >= 0n) continue;
-    report.add('negative_quantity', {
+  const negative = negativeNumbers(data);
+  if (moved !== undefined && moved.units < 0n) negative.set(moved.field, moved.units);
+  for (const [field, units] of negative) {
+    report.add(LOT_RECORDS.has(type) && field === moved?.field ? 'negative_stock_quantity' : 'negative_quantity', {
       record,
       path: field,
       message: `${record.subject} has a negative ${field}: ${formatUnits(units)}`,
@@ -150,6 +178,13 @@ function issuedTo(id: string, source: SecurityTimeline, book: Book): Units | und
     : issued.units;
 }
 
+/** OCF calls a convertible transfer "a transfer or secondary sale", and its amount "monetary value transferred". */
+function priceDoubt({ action }: BookEvent, family: SecurityTimeline['family']): string | undefined {
+  return family === 'convertible' && action === 'transfer'
+    ? 'the amount may be the price of the sale, not the principal'
+    : undefined;
+}
+
 function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book, report: Reporter): void {
   const { draw } = step;
   if (draw === undefined || movesNothing(event)) return;
@@ -162,7 +197,7 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
   // A converted quantity of a convertible counts security units, while the convertible holds money.
   const ownUncertainty = countsOtherUnits(event)
     ? 'the converted quantity may count something other than the principal'
-    : (step.uncertainty ?? book.unitsDoubt(family, security.issuedOn, step.date));
+    : (step.uncertainty ?? priceDoubt(event, family) ?? book.unitsDoubt(family, security.issuedOn, step.date));
   const uncertainty =
     ownUncertainty ?? balance?.uncertainty ?? book.unitsDoubt(family, step.date, balanceOn ?? step.date);
 
@@ -268,9 +303,36 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
   }
 }
 
+/**
+ * The balance of a converted convertible against its principal, whatever the converted quantity counts: what remains of a
+ * note that earns no interest is less than the note.
+ */
+function checkConversionBalance(event: BookEvent, book: Book, report: Reporter): void {
+  const { record, sourceIds, balanceId } = event;
+  const source = book.securities.get(sourceIds[0] ?? '');
+  if (source?.issued === undefined || source.mayVary || balanceId === undefined || balanceId === source.securityId)
+    return;
+  const held = issuedTo(balanceId, source, book);
+  const principal = source.issued.units;
+  if (held === undefined || held < principal || principal <= 0n) return;
+  reportMismatch(
+    'balance_quantity',
+    {
+      event,
+      securityIds: [source.securityId, balanceId],
+      expected: principal,
+      actual: held,
+      message: `${record.subject} converts part of ${source.securityId}, which holds ${formatUnits(principal)}, but its balance ${balanceId} holds ${formatUnits(held)}`,
+      uncertainty: held > principal ? undefined : 'nothing seems to have been converted',
+    },
+    report
+  );
+}
+
 /** Why a truthful history may take more of a security than it was issued for. OCF has no event that raises a quantity. */
 function reasonForMore({ family, issuance }: SecurityTimeline, action: EventAction): string | undefined {
-  if (family === 'warrant') return 'the terms of the warrant may have raised its quantity';
+  if (family === 'warrant' && textOf(issuance.data, 'quantity_source') !== 'INSTRUMENT_FIXED')
+    return 'the terms of the warrant may have raised its quantity';
   if (action === 'release' && textOf(issuance.data, 'compensation_type') === 'RSU')
     return 'performance units may pay out more than was granted';
   return undefined;
@@ -423,6 +485,22 @@ export function transferDoubt(
 
 function checkTransferResults(event: BookEvent, book: Book, report: Reporter): void {
   const { record, quantity, families, resultIds } = event;
+  // What the only result holds as the balance, the transfer brings to nobody.
+  const isAllBalance = resultIds.length === 0 && event.balanceId !== undefined;
+  if (isAllBalance && quantity !== undefined && quantity.units > 0n) {
+    reportMismatch(
+      'transfer_results',
+      {
+        event,
+        securityIds: [...event.sourceIds, event.balanceId],
+        expected: quantity.units,
+        actual: 0n,
+        message: `${record.subject} transfers ${formatUnits(quantity.units)}, but results in nothing beside its balance ${event.balanceId}`,
+        uncertainty: undefined,
+      },
+      report
+    );
+  }
   const results = resultsOf(event, book);
   const [first] = results ?? [];
   if (results === undefined || first === undefined || quantity === undefined || quantity.units < 0n) return;
@@ -452,7 +530,7 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
       expected,
       actual,
       message: `${record.subject} transfers ${formatUnits(quantity.units)}, but its results hold ${formatUnits(actual)}`,
-      uncertainty: transferDoubt(source, results, date, book),
+      uncertainty: transferDoubt(source, results, date, book) ?? priceDoubt(event, source.family),
     },
     report
   );
@@ -569,6 +647,8 @@ function checkReissuance(event: BookEvent, book: Book, report: Reporter): void {
   if (effect === undefined || results === undefined || before === undefined || byDefault === undefined) return;
   const { security, step } = effect;
   const ids = [security.securityId, ...resultIds];
+  // Another instrument counts something else, and `result_not_stock` has said so.
+  if (results.some(({ family }) => family !== 'stock')) return;
 
   const strangers = results.filter(({ classId }) => classId !== security.classId);
   if (strangers.length > 0) {

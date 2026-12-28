@@ -1,5 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
-import { type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
 import { damlDateToDateString, normalizeNumericString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
@@ -32,6 +32,8 @@ export async function getEquityCompensationCancellationAsOcf(
 ): Promise<GetEquityCompensationCancellationAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getEquityCompensationCancellationAsOcf',
+    expectedTemplateId:
+      Fairmint.OpenCapTable.OCF.EquityCompensationCancellation.EquityCompensationCancellation.templateId,
   });
   const contract = createArgument as EquityCompensationCancellationCreateArgument;
   const data = contract.ocf_data;

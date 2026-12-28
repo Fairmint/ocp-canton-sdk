@@ -490,19 +490,9 @@ describe('WarrantIssuance round-trip equivalence', () => {
     );
   });
 
-  it('rejects a negative warrant vesting amount instead of silently filtering it', () => {
-    const error = captureError(() =>
-      warrantIssuanceDataToDaml({
-        ...baseWarrantIssuance,
-        vestings: [{ date: '2024-01-15', amount: '-1' }],
-      })
-    );
-
-    expect(error).toMatchObject({
-      code: OcpErrorCodes.OUT_OF_RANGE,
-      fieldPath: 'warrantIssuance.vestings[0].amount',
-      receivedValue: '-1',
-    });
+  it('keeps a negative warrant vesting amount, which OCF allows', () => {
+    const vestings = [{ date: '2024-01-15', amount: '-1' }];
+    expect(warrantIssuanceDataToDaml({ ...baseWarrantIssuance, vestings }).vestings).toMatchObject([{ amount: '-1' }]);
   });
 
   test.each([

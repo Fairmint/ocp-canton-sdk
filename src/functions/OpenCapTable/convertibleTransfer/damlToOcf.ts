@@ -21,7 +21,7 @@ export function damlConvertibleTransferToNative(d: DamlConvertibleTransferData):
     amount: damlMonetaryToNative(d.amount),
     resulting_security_ids: d.resulting_security_ids,
     ...(d.balance_security_id ? { balance_security_id: d.balance_security_id } : {}),
-    ...(d.consideration_text ? { consideration_text: d.consideration_text } : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     ...(Array.isArray(d.comments) && d.comments.length > 0 ? { comments: d.comments } : {}),
   };
 }

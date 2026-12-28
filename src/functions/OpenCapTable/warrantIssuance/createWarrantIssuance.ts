@@ -10,6 +10,7 @@ import {
   normalizeNumericString,
   optionalDateStringToDAMLDate,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 import { conversionRightToDaml } from '../shared/conversionRightToDaml';
 import { triggerFieldsToDaml } from '../shared/triggerFields';
@@ -74,8 +75,8 @@ function buildWarrantTrigger(
   return {
     type_: typeEnum,
     trigger_id: t.trigger_id,
-    nickname: optionalString(t.nickname),
-    trigger_description: optionalString(t.trigger_description),
+    nickname: optionalText(t.nickname),
+    trigger_description: optionalText(t.trigger_description),
     conversion_right: conversionRightToDaml(t.conversion_right, `${triggerPath}.conversion_right`),
     ...triggerFieldsToDaml(t, triggerPath),
   };
@@ -108,7 +109,7 @@ export function warrantIssuanceDataToDaml(d: OcfWarrantIssuance): PkgWarrantIssu
       d.stockholder_approval_date,
       'warrantIssuance.stockholder_approval_date'
     ),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions,
     quantity: d.quantity != null ? normalizeNumericString(d.quantity, 'warrantIssuance.quantity') : null,
     quantity_source: quantitySourceDaml ?? null,

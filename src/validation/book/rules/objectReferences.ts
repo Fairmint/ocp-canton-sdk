@@ -1,3 +1,4 @@
+import { documentLocationProblem } from '../../../functions/OpenCapTable/shared/contractLimits';
 import { normalizeObjectType } from '../../../utils/planSecurityAliases';
 import type { Book } from '../book';
 import { pushTo } from '../collections';
@@ -10,6 +11,7 @@ import { MissingTargets } from './missingTargets';
 export function checkObjectReferences(book: Book, report: Reporter): void {
   const missing = new MissingTargets(book, report);
   for (const record of book.ofType('DOCUMENT')) {
+    checkLocation(record, report);
     for (const reference of objectsOf(record.data, 'related_objects')) {
       const type = textOf(reference, 'object_type');
       const id = textOf(reference, 'object_id');
@@ -22,9 +24,42 @@ export function checkObjectReferences(book: Book, report: Reporter): void {
   missing.flush();
 }
 
+function checkLocation(record: BookRecord, report: Reporter): void {
+  for (const field of ['path', 'uri'] as const) {
+    const value = textOf(record.data, field);
+    const problem = value === undefined ? undefined : documentLocationProblem(field, value);
+    if (problem === undefined) continue;
+    report.add('document_location_invalid', {
+      record,
+      path: field,
+      message: `The ${field} of ${record.subject} is not valid: ${problem}`,
+      details: { field, value },
+    });
+  }
+  const path = textOf(record.data, 'path');
+  if (path === undefined || !climbsOut(path)) return;
+  report.add('document_path_outside_archive', {
+    record,
+    path: 'path',
+    message: `The path of ${record.subject} leads out of the archive it is in`,
+    details: { path },
+  });
+}
+
+/** Whether a relative path climbs above the folder it starts in, as `../a.pdf` and `a/../../b.pdf` do. */
+function climbsOut(path: string): boolean {
+  let depth = 0;
+  for (const part of path.split(/[/\\]/)) {
+    if (part === '..') depth -= 1;
+    else if (part !== '' && part !== '.') depth += 1;
+    if (depth < 0) return true;
+  }
+  return false;
+}
+
 function checkFinancings(book: Book, report: Reporter, missing: MissingTargets): void {
-  const issuanceIds = new Set<string>();
-  for (const type of ISSUANCE_FAMILIES.keys()) for (const { id } of book.ofType(type)) issuanceIds.add(id);
+  const issuanceIds = new Map<string, string[]>();
+  for (const type of ISSUANCE_FAMILIES.keys()) for (const { id } of book.ofType(type)) pushTo(issuanceIds, id, type);
 
   const financedBy = new Map<string, BookRecord[]>();
   for (const record of book.ofType('FINANCING')) {
@@ -47,6 +82,15 @@ function checkFinancings(book: Book, report: Reporter, missing: MissingTargets):
     }
   }
   for (const [id, financings] of financedBy) {
+    const types = issuanceIds.get(id) ?? [];
+    if (types.length > 1) {
+      report.add('financing_issuance_ambiguous', {
+        subject: `ISSUANCE:${id}`,
+        message: `${nameSome(financings.map(({ subject }) => subject))} may mean any of ${types.length} issuances with the id ${id}: ${types.join(', ')}`,
+        recordIds: [...financings.map((record) => record.id), id],
+        details: { types },
+      });
+    }
     if (financings.length < 2) continue;
     const date = financings[financings.length - 1]?.date;
     report.add('financing_shared_issuance', {

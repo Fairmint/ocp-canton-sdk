@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { OcfEquityCompensationAcceptance } from '../../../types';
 import type { GetByContractIdParams } from '../../../types/common';
@@ -36,6 +37,7 @@ export async function getEquityCompensationAcceptanceAsOcf(
 ): Promise<GetEquityCompensationAcceptanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getEquityCompensationAcceptanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.EquityCompensationAcceptance.EquityCompensationAcceptance.templateId,
   });
   if (!hasEquityCompensationAcceptanceData(createArgument)) {
     throw new OcpParseError('EquityCompensationAcceptance data not found in contract create argument', {

@@ -10,6 +10,7 @@
 
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../src/errors';
+import { ENTITY_REGISTRY } from '../../src/functions/OpenCapTable/capTable/batchTypes';
 import { convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import {
   damlValuationToNative,
@@ -634,6 +635,8 @@ describe('VestingTerms Converters', () => {
       ['negative integer zero', '-0', '0'],
       ['negative decimal zero', '-0.0000000000', '0'],
       ['the full DAML Numeric 10 boundary', maximumDamlNumeric10, maximumDamlNumeric10],
+      ['a negative number', '-1.50', '-1.5'],
+      ['the negative DAML Numeric 10 boundary', `-${maximumDamlNumeric10}`, `-${maximumDamlNumeric10}`],
     ])('canonicalizes OCF quantity with %s', (_case, quantity, expected) => {
       const damlData = vestingTermsDataToDaml(makeOcfQuantityVestingTerms(quantity));
 
@@ -646,8 +649,6 @@ describe('VestingTerms Converters', () => {
       ['a 29-digit integer', '1'.repeat(29), OcpErrorCodes.INVALID_FORMAT],
       ['11 fractional digits', '0.00000000001', OcpErrorCodes.INVALID_FORMAT],
       ['scientific notation', '1e-7', OcpErrorCodes.INVALID_FORMAT],
-      ['a negative quantity', '-1', OcpErrorCodes.INVALID_FORMAT],
-      ['a negative full-boundary quantity', `-${maximumDamlNumeric10}`, OcpErrorCodes.INVALID_FORMAT],
       ['an unreasonably long representation', '1'.repeat(1_000), OcpErrorCodes.INVALID_FORMAT],
       ['a runtime number', 250.5, OcpErrorCodes.INVALID_TYPE],
     ])('rejects OCF quantity with %s using a structured error', (_case, quantity, code) => {
@@ -2034,13 +2035,19 @@ describe('Vesting read-path exact generated wrappers', () => {
     },
   };
 
-  function mockClientWithCreateArgument(createArgument: Record<string, unknown>): LedgerJsonApiClient {
+  type VestingRecordType = 'vestingAcceleration' | 'vestingEvent' | 'vestingStart';
+
+  function mockClientWithCreateArgument(
+    entityType: VestingRecordType,
+    createArgument: Record<string, unknown>
+  ): LedgerJsonApiClient {
     return {
       getEventsByContractId: jest.fn().mockResolvedValue({
         ...baseEventPayload,
         created: {
           createdEvent: {
             signatories: TEST_REGISTER_SIGNATORIES,
+            templateId: ENTITY_REGISTRY[entityType].templateId,
             createArgument: {
               context: {
                 issuer: 'issuer::party',
@@ -2063,7 +2070,7 @@ describe('Vesting read-path exact generated wrappers', () => {
     readonly payload: Readonly<Record<string, unknown>>;
     readonly read: (client: LedgerJsonApiClient) => Promise<unknown>;
     readonly convert: (payload: Record<string, unknown>) => unknown;
-    readonly converterSource: string;
+    readonly converterSource: VestingRecordType;
   }
 
   const dedicatedReadCases: readonly DedicatedReadCase[] = [
@@ -2147,7 +2154,9 @@ describe('Vesting read-path exact generated wrappers', () => {
   test.each(malformedRequiredFieldCases)('$label with a structured exact-path error', async (testCase) => {
     const payload: Record<string, unknown> = { ...testCase.readCase.payload, [testCase.field]: testCase.value };
     if (testCase.remove) delete payload[testCase.field];
-    const client = mockClientWithCreateArgument({ [testCase.readCase.dataField]: payload });
+    const client = mockClientWithCreateArgument(testCase.readCase.converterSource, {
+      [testCase.readCase.dataField]: payload,
+    });
 
     await expect(testCase.readCase.read(client)).rejects.toMatchObject({
       name: OcpParseError.name,
@@ -2157,7 +2166,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test.each(dedicatedReadCases)('$label rejects malformed comment elements at their exact index', async (readCase) => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument(readCase.converterSource, {
       [readCase.dataField]: { ...readCase.payload, comments: [42] },
     });
 
@@ -2171,7 +2180,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   test.each(dedicatedReadCases)(
     '$label rejects unknown generated fields instead of dropping them',
     async (readCase) => {
-      const client = mockClientWithCreateArgument({
+      const client = mockClientWithCreateArgument(readCase.converterSource, {
         [readCase.dataField]: { ...readCase.payload, unexpected: true },
       });
 
@@ -2235,7 +2244,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingStartAsOcf reads canonical ocf_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingStart', {
       ocf_data: {
         id: 'vs-read-001',
         date: '2024-01-01',
@@ -2251,7 +2260,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingStartAsOcf rejects non-generated vesting_start_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingStart', {
       vesting_start_data: {
         id: 'vs-read-legacy-001',
         date: '2024-01-01',
@@ -2269,7 +2278,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingEventAsOcf reads canonical ocf_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingEvent', {
       ocf_data: {
         id: 've-read-001',
         date: '2024-06-01',
@@ -2285,7 +2294,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingEventAsOcf rejects non-generated vesting_event_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingEvent', {
       vesting_event_data: {
         id: 've-read-legacy-001',
         date: '2024-06-01',
@@ -2303,7 +2312,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingAccelerationAsOcf reads canonical ocf_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingAcceleration', {
       ocf_data: {
         id: 'va-read-001',
         date: '2024-12-01',
@@ -2320,7 +2329,7 @@ describe('Vesting read-path exact generated wrappers', () => {
   });
 
   test('getVestingAccelerationAsOcf rejects non-generated vesting_acceleration_data wrapper', async () => {
-    const client = mockClientWithCreateArgument({
+    const client = mockClientWithCreateArgument('vestingAcceleration', {
       vesting_acceleration_data: {
         id: 'va-read-legacy-001',
         date: '2024-12-01',

@@ -3,6 +3,7 @@ import { findings } from './bookFindings';
 import {
   acceleration,
   authorize,
+  definitions,
   exerciseTrigger,
   option,
   optionCancellation,
@@ -362,7 +363,7 @@ describe('a consolidation of lots from both sides of a split day', () => {
     const all = 2n ** 80n - 1n;
     const start = performance.now();
     const merge = (quantity: bigint) =>
-      merged(`${quantity}`, lots, [...split(3), authorize('enough', `${all * 4n}`, { date: D })]);
+      merged(`${quantity}`, lots, [...split(3).slice(0, 1), authorize('enough', `${all * 4n}`, { date: D })]);
     expect(merge(all)).toEqual([]);
     expect(merge(all * 2n)).toEqual(['quantity_mismatch_uncertain?']);
     expect(merge(all * 3n + 1n)).toEqual(['consolidation_sum']);
@@ -635,7 +636,7 @@ describe('a certificate that is dated before its event', () => {
         stock('m', { date, quantity: '200' }),
       ]);
     expect(joined('2020-01-01')).toEqual([EARLY]);
-    expect(joined('2019-12-31')).toEqual(['output_before_source']);
+    expect(joined('2019-12-31')).toEqual(['output_before_source?']);
   });
 
   it('may do so when its sources come from several events', () => {
@@ -649,7 +650,7 @@ describe('a certificate that is dated before its event', () => {
       ]);
     expect(exercised('2020-01-01')).toEqual([EARLY, EARLY]);
     expect(exercised('2020-01-15')).toEqual([EARLY]);
-    expect(exercised('2019-12-31')).toEqual(['output_before_source', 'output_before_source']);
+    expect(exercised('2019-12-31')).toEqual(['output_before_source?', 'output_before_source?']);
     const transferred = (date: string) =>
       findings([
         stock('a'),
@@ -659,7 +660,20 @@ describe('a certificate that is dated before its event', () => {
         stock('m', { date, quantity: '200', stakeholder_id: 'bob' }),
       ]);
     expect(transferred('2020-01-15')).toEqual([EARLY, 'successor_shared?']);
-    expect(transferred('2019-12-31')).toEqual(['output_before_source', 'output_before_source', 'successor_shared?']);
+    expect(transferred('2019-12-31')).toEqual(['output_before_source?', 'output_before_source?', 'successor_shared?']);
+  });
+
+  it('does not stop an exercise, even when its shares are older than the grant', () => {
+    const result = validateOcfBook([
+      ...definitions(),
+      option('o'),
+      optionExercise('x', 'o', '100', ['s']),
+      stock('s', { date: '2019-12-31' }),
+    ]);
+    expect(result.violations.map(({ rule, severity }) => [rule, severity])).toEqual([
+      ['output_before_source', 'warning'],
+    ]);
+    expect(result.ok).toBe(true);
   });
 
   it('may be in the units from before a split in between', () => {
@@ -814,7 +828,7 @@ describe('results that are dated after their event', () => {
         stock('s', { date: '2021-01-20', quantity }),
       ]);
     expect(exercised('1000')).toEqual([LATE]);
-    expect(exercised('1001')).toEqual([LATE, 'warrant_results_exceed?']);
+    expect(exercised('1001')).toEqual(['warrant_results_exceed', LATE]);
   });
 
   it('hold what had vested, in the units of their own date', () => {
@@ -917,7 +931,7 @@ describe('transfers in units that are not known', () => {
       ...sources.flatMap((id) => [grant(id), sale(`sale-${id}`, id)]),
       grant('t', { quantity, date, stakeholder_id: 'bob' }),
       ...more,
-    ]).filter((rule) => !['output_after_event?', 'plan_split_ambiguous?'].includes(rule));
+    ]).filter((rule) => !['output_after_event?', 'plan_split_ambiguous?', 'grant_class_unclear?'].includes(rule));
 
   it('may be scaled by a split of any class of the plan', () => {
     const between = split(2, '2021-01-05');
@@ -956,7 +970,7 @@ describe('a certificate that was reissued ahead of its split', () => {
       stock('m', { date: EARLY, quantity: '200' }),
       ...split(2, '2021-01-10'),
       ...more,
-    ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+    ]).filter((rule) => rule !== 'reissuance_split_mismatch');
   const NEXT = '2021-01-07';
   const cancelled = (from: string, quantity: string) => stockCancellation('z', from, quantity, { date: LATER });
 
@@ -1038,7 +1052,7 @@ describe('a certificate that was reissued ahead of its split', () => {
         stock('m', { date: EARLY, quantity }),
         ...split(3, '2021-01-10'),
         cancelled('m', quantity),
-      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch');
     expect(early('300')).toEqual([]);
     expect(early('600')).toEqual(['split_units_ambiguous?']);
     expect(early('900')).toContain('reissuance_sum');
@@ -1052,7 +1066,7 @@ describe('a certificate that was reissued ahead of its split', () => {
         stock('m', { date: EARLY, quantity: '100' }),
         ...split(2, '2021-01-10'),
         ...more,
-      ]).filter((rule) => rule !== 'reissuance_split_mismatch?');
+      ]).filter((rule) => rule !== 'reissuance_split_mismatch');
     expect(naive([cancelled('m', '200')])).toEqual(['split_units_ambiguous?']);
     expect(naive([cancelled('m', '300')])).toEqual(['overdraw', 'split_units_ambiguous?']);
   });

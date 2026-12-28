@@ -1,5 +1,6 @@
 import type { Book } from '../book';
 import { compareText, countPrefix, take } from '../collections';
+import { addPeriod } from '../dates';
 import { objectsOf, textOf } from '../records';
 import { MAX_KNOWN_IDS, nameSome, type Reporter } from '../report';
 import { usedUpOn, type SecurityStep, type SecurityTimeline } from '../timeline';
@@ -175,6 +176,7 @@ function checkOrder(
   const first = new Map<string, MetCondition>();
   let latest = inherited;
   let earlierEvent: MetCondition | undefined;
+  let firstRoot: MetCondition | undefined;
   let start: MetCondition | undefined;
   for (const condition of met) {
     const { step, conditionId } = condition;
@@ -225,6 +227,21 @@ function checkOrder(
         });
         continue;
       }
+      const taken = graph.hasPredecessor(conditionId) ? dueBefore(condition, latest, first, graph) : undefined;
+      const otherRoot = graph.hasPredecessor(conditionId) ? undefined : firstRoot;
+      if (!graph.hasPredecessor(conditionId)) firstRoot ??= condition;
+      if (taken !== undefined || otherRoot !== undefined) {
+        report.add('vesting_off_path', {
+          record,
+          message:
+            taken === undefined
+              ? `${record.subject} meets the condition ${conditionId} of ${securityId}, but ${otherRoot?.conditionId} was met before, and only one path is taken`
+              : `${record.subject} meets the condition ${conditionId} of ${securityId}, but its terms had gone on to ${taken.id} on ${taken.on}`,
+          securityIds,
+          details: { conditionId, taken: taken?.id ?? otherRoot?.conditionId },
+        });
+        continue;
+      }
     }
     const isFollowed = (id: LastMet): boolean => id !== undefined && comesTo(id, conditionId, graph);
     // Shares that came from another path are still where they were.
@@ -249,6 +266,48 @@ function isOffPath(
   // Part of a book may lack the records before.
   if (latest.length === 0) return full;
   return !latest.some((id) => id === undefined || comesTo(id, conditionId, graph));
+}
+
+/**
+ * The condition that the terms had gone on to when a later one was met. After each condition, OCF takes the first of the
+ * next ones to be met, and of those on one day the first listed. One with a schedule is met by its date alone.
+ */
+function dueBefore(
+  condition: MetCondition,
+  latest: readonly LastMet[],
+  met: ReadonlyMap<string, MetCondition>,
+  graph: VestingGraph
+): { id: string; on: string } | undefined {
+  const [last, ...others] = latest;
+  const { conditionId } = condition;
+  const next = last === undefined ? [] : (graph.nodes.get(last)?.next ?? []);
+  const place = next.indexOf(conditionId);
+  // Shares from several places, or a condition further on, may have come another way.
+  if (others.length > 0 || place < 0) return undefined;
+  for (const [index, id] of next.entries()) {
+    const node = graph.nodes.get(id);
+    if (node === undefined || index === place || graph.leadsTo(id, conditionId)) continue;
+    const from = met.get(node.relativeTo ?? '');
+    const on = node.on ?? (from === undefined ? undefined : firstInstallment(dateOf(from), node.period ?? {}));
+    const date = dateOf(condition);
+    if (on !== undefined && (on < date || (on === date && index < place))) return { id, on };
+  }
+  return undefined;
+}
+
+/** The day a schedule first vests, counted from the day of another condition. */
+function firstInstallment(from: string, period: Readonly<Record<string, unknown>>): string | undefined {
+  const { type, length, cliff_installment: cliff, day_of_month: dayOfMonth } = period;
+  if (typeof length !== 'number') return undefined;
+  const count = length * Math.max(1, typeof cliff === 'number' ? cliff : 1);
+  if (type === 'DAYS') return addPeriod(from, count, 'DAYS');
+  const [day] = typeof dayOfMonth === 'string' ? (/^\d\d/.exec(dayOfMonth) ?? []) : [];
+  if (day === undefined) return addPeriod(from, count, 'MONTHS');
+  const month = addPeriod(`${from.slice(0, 8)}01`, count, 'MONTHS');
+  const end = month && addPeriod(addPeriod(month, 1, 'MONTHS') ?? month, -1, 'DAYS');
+  const stated = month && `${month.slice(0, 8)}${day}`;
+  // The last day of a month that does not have the stated one.
+  return end !== undefined && stated !== undefined && end < stated ? end : stated;
 }
 
 const comesTo = (from: string, to: string, graph: VestingGraph): boolean => from === to || graph.leadsTo(from, to);

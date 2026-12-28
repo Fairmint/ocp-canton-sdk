@@ -31,6 +31,33 @@ describe('findUpdateViolations', () => {
     const book = baseBook().record('financing', wrong);
     expect(rulesOf([{ kind: 'edit', type: 'financing', data: { ...wrong, name: 'Corrected' } }], book)).toEqual([]);
   });
+
+  it('finds an issuance edited to hold shares when an event on a whole lot names it as its balance', () => {
+    // The ledger does not check the event again when only the issuance is edited
+    const issuance = (quantity: string) => stockIssuance({ id: 'ISS-B', security_id: 'S-B', custom_id: 'B', quantity });
+    const book = () =>
+      baseBook().record('stockIssuance', issuance('0')).record('stockCancellation', {
+        object_type: 'TX_STOCK_CANCELLATION',
+        id: 'CX',
+        date: stockIssuance().date,
+        security_id: stockIssuance().security_id,
+        quantity: stockIssuance().quantity,
+        balance_security_id: 'S-B',
+        reason_text: 'Returned',
+      });
+    expect(rulesOf([{ kind: 'edit', type: 'stockIssuance', data: issuance('0.0') }], book())).toEqual([]);
+    expect(rulesOf([{ kind: 'edit', type: 'stockIssuance', data: issuance('500') }], book())).toEqual([
+      'balance_quantity',
+    ]);
+  });
+
+  it('finds another record that names what is missing already', () => {
+    const book = () => baseBook().record('financing', financing('FIN', ['NONE']));
+    expect(rulesOf([{ kind: 'create', type: 'financing', data: financing('FIN-2', ['NONE']) }], book())).not.toEqual(
+      []
+    );
+    expect(rulesOf([{ kind: 'delete', type: 'financing', objectId: 'FIN' }], book())).toEqual([]);
+  });
 });
 
 describe('checkUpdate', () => {

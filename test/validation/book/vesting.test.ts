@@ -500,7 +500,7 @@ describe('explicit vestings', () => {
         security,
         ...split,
         acceleration('a', 'o', '500'),
-      ]);
+      ]).filter((rule) => rule !== 'grant_class_unclear?');
     const split = [
       stockSplit('sp', '10', '1', { date: '2020-06-01' }),
       authorize('au', '900000000', { date: '2020-06-01' }),
@@ -754,6 +754,27 @@ describe('explicit vestings', () => {
     expect(exercised('100', '5')).toContain(unvested);
     // On the day of the split, 60 may have been 6.
     expect(exercised('60', '4', '2020-05-01')).not.toContain(unvested);
+  });
+
+  it('counts what the lots of a consolidation had vested', () => {
+    const joined = (lots: OcfJson[], quantity: string, fields: OcfJson = {}) =>
+      findings([
+        ...lots,
+        tx('TX_STOCK_CONSOLIDATION', 'x', {
+          security_ids: lots.map(({ security_id: id }) => id),
+          resulting_security_id: 't',
+        }),
+        stock('t', { date: D, quantity, ...fields }),
+      ]);
+    const vestingLater = (id: string) => stock(id, tranches(['2025-01-01', '100']));
+    const LOST = ['successor_vesting_lost?'];
+    expect(joined([vestingLater('a'), vestingLater('b')], '200')).toEqual(LOST);
+    expect(joined([vestingLater('a'), stock('b')], '200')).toEqual(LOST);
+    expect(joined([vestingLater('a')], '100')).toEqual(LOST);
+    expect(joined([vestingLater('a'), vestingLater('b')], '200', tranches(['2025-01-01', '200']))).toEqual([]);
+    expect(joined([stock('a', tranches(['2020-06-01', '100'])), stock('b')], '200')).toEqual([]);
+    // Only the terms tell what had vested
+    expect(joined([stock('a', { vesting_terms_id: 'terms' }), stock('b')], '200', {})).not.toContain(LOST[0]);
   });
 
   describe('of several lots sold into one certificate', () => {

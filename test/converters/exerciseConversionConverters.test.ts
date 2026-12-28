@@ -1,5 +1,6 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
 import { OcpContractError, OcpErrorCodes, OcpValidationError } from '../../src/errors';
+import { ENTITY_REGISTRY } from '../../src/functions/OpenCapTable/capTable/batchTypes';
 import { convertToDamlData } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
 import { getConvertibleConversionAsOcf } from '../../src/functions/OpenCapTable/convertibleConversion';
 import { getEquityCompensationExerciseAsOcf } from '../../src/functions/OpenCapTable/equityCompensationExercise';
@@ -8,13 +9,24 @@ import { getWarrantExerciseAsOcf } from '../../src/functions/OpenCapTable/warran
 import type { OcfConvertibleConversion, OcfStockConversion, OcfWarrantExercise } from '../../src/types/native';
 import { TEST_REGISTER_SIGNATORIES } from '../utils/registerEvents';
 
-function createMockClient(createArgument: Record<string, unknown>): LedgerJsonApiClient {
+const TEST_CONTEXT = {
+  issuer: 'issuer::party',
+  system_operator: 'system-operator::party',
+  transfer_agent: 'transfer-agent::party',
+  cap_table_id: 'cap-table-1',
+};
+
+function createMockClient(
+  entityType: 'convertibleConversion' | 'equityCompensationExercise' | 'stockConversion' | 'warrantExercise',
+  createArgument: Record<string, unknown>
+): LedgerJsonApiClient {
   return {
     getEventsByContractId: jest.fn().mockResolvedValue({
       created: {
         createdEvent: {
           signatories: TEST_REGISTER_SIGNATORIES,
-          createArgument,
+          templateId: ENTITY_REGISTRY[entityType].templateId,
+          createArgument: { context: TEST_CONTEXT, ...createArgument },
         },
       },
     }),
@@ -25,7 +37,7 @@ describe('Exercise and Conversion Type Converters', () => {
   describe('EquityCompensationExercise', () => {
     describe('DAML → OCF (getEquityCompensationExerciseAsOcf)', () => {
       test('converts valid nested ocf_data payload', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('equityCompensationExercise', {
           ocf_data: {
             id: 'ece-001',
             date: '2024-01-15',
@@ -48,7 +60,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('rejects legacy root-level payload without ocf_data', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('equityCompensationExercise', {
           id: 'legacy-root-001',
           date: '2024-01-15',
           security_id: 'eq-sec-legacy',
@@ -134,7 +146,7 @@ describe('Exercise and Conversion Type Converters', () => {
 
     describe('DAML → OCF (getWarrantExerciseAsOcf)', () => {
       test('converts valid DAML warrant exercise event', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('warrantExercise', {
           ocf_data: {
             id: 'we-001',
             date: '2024-01-15',
@@ -160,7 +172,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('rejects legacy root-level payload without ocf_data', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('warrantExercise', {
           id: 'we-legacy-001',
           date: '2024-01-15',
           security_id: 'warrant-sec-legacy',
@@ -175,7 +187,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('omits optional fields when not present', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('warrantExercise', {
           ocf_data: {
             id: 'we-003',
             date: '2024-01-15',
@@ -192,7 +204,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('reads an empty resulting_security_ids as held (OCF sets no minItems)', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('warrantExercise', {
           ocf_data: {
             id: 'we-005',
             date: '2024-01-15',
@@ -274,7 +286,7 @@ describe('Exercise and Conversion Type Converters', () => {
 
     describe('DAML → OCF (getConvertibleConversionAsOcf)', () => {
       test('converts valid DAML convertible conversion event', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('convertibleConversion', {
           ocf_data: {
             id: 'cc-001',
             date: '2024-02-20',
@@ -301,7 +313,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('rejects legacy root-level payload without ocf_data', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('convertibleConversion', {
           id: 'cc-legacy-001',
           date: '2024-02-20',
           security_id: 'convertible-sec-legacy',
@@ -314,7 +326,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('omits optional fields when not present', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('convertibleConversion', {
           ocf_data: {
             id: 'cc-002',
             date: '2024-02-20',
@@ -333,7 +345,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('reads an empty resulting_security_ids as held (OCF sets no minItems)', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('convertibleConversion', {
           ocf_data: {
             id: 'cc-003',
             date: '2024-02-20',
@@ -411,7 +423,7 @@ describe('Exercise and Conversion Type Converters', () => {
 
     describe('DAML → OCF (getStockConversionAsOcf)', () => {
       test('converts valid DAML stock conversion event', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('stockConversion', {
           ocf_data: {
             id: 'sc-001',
             date: '2024-03-10',
@@ -436,7 +448,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('rejects legacy root-level payload without ocf_data', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('stockConversion', {
           id: 'sc-legacy-001',
           date: '2024-03-10',
           security_id: 'stock-sec-legacy',
@@ -450,7 +462,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('omits optional fields when not present', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('stockConversion', {
           ocf_data: {
             id: 'sc-003',
             date: '2024-03-10',
@@ -467,7 +479,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('throws OcpValidationError when quantity_converted is missing', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('stockConversion', {
           ocf_data: {
             id: 'sc-004',
             date: '2024-03-10',
@@ -490,7 +502,7 @@ describe('Exercise and Conversion Type Converters', () => {
       });
 
       test('reads an empty resulting_security_ids as held (OCF sets no minItems)', async () => {
-        const mockClient = createMockClient({
+        const mockClient = createMockClient('stockConversion', {
           ocf_data: {
             id: 'sc-005',
             date: '2024-03-10',

@@ -2,6 +2,7 @@ import type { Book } from '../book';
 import type { Reporter } from '../report';
 import type { ValidateOcfBookOptions } from '../types';
 import { checkCeilings } from './ceilings';
+import { checkCodes } from './codes';
 import { checkCurrencies } from './currencies';
 import { checkDateSanity } from './dateSanity';
 import { checkDefinitionReferences } from './definitionReferences';
@@ -17,6 +18,7 @@ import { checkQuantities } from './quantities';
 import { checkSecurityReferences } from './securityReferences';
 import { checkShareNumbers } from './shareNumbers';
 import { checkSplits } from './splits';
+import { checkStakeholders } from './stakeholders';
 import { checkSuccessors } from './successors';
 import { checkSuccessorTerms } from './successorTerms';
 import { checkTriggers } from './triggers';
@@ -53,7 +55,9 @@ export const RULE_GROUPS: readonly RuleGroup[] = [
   checkExpirations,
   checkShareNumbers,
   checkCurrencies,
+  checkCodes,
   checkDateSanity,
+  checkStakeholders,
   checkFieldConflicts,
   checkLedger,
 ];

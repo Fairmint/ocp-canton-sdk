@@ -206,7 +206,7 @@ describe('validateOcfBook on bad data', () => {
         }),
         stock('t', { date: '2021-01-01' }),
       ]).violations.map(({ rule }) => rule);
-    expect(reissued('00000000-0000-0000-0000-000000000000')).toEqual([]);
+    expect(reissued('00000000-0000-0000-0000-000000000000')).toEqual(['placeholder_reference']);
     expect(reissued('gone')).toEqual(['missing_split']);
   });
 
@@ -217,7 +217,10 @@ describe('validateOcfBook on bad data', () => {
         safe('c', { conversion_triggers: [safeTrigger('c1', target)] }),
         warrant('w', { exercise_triggers: [exerciseTrigger('w1', target)] }),
       ]).violations.map(({ rule }) => rule);
-    expect(converting('00000000-0000-0000-0000-000000000000')).toEqual([]);
+    expect(converting('00000000-0000-0000-0000-000000000000')).toEqual([
+      'placeholder_reference',
+      'placeholder_reference',
+    ]);
     expect(converting('gone')).toEqual(['missing_conversion_target']);
   });
 
@@ -372,20 +375,19 @@ describe('validateOcfBook findings', () => {
     const report = validateOcfBook([
       ...definitions(),
       stakeholder(''),
-      stock('s'),
-      stockCancellation('x', 's', '100', { date: '2019-05-05' }),
+      stock('s', { stock_class_id: 'ghost', date: '2019-05-05' }),
     ]);
     expect(report.violations).toMatchObject([
-      { rule: 'event_before_issuance', severity: 'error', date: '2019-05-05' },
+      { rule: 'missing_stock_class', severity: 'error', date: '2019-05-05' },
       { rule: 'empty_identifier', severity: 'warning' },
       { rule: 'not_writable', severity: 'warning' },
     ]);
     expect(report.counts).toEqual({
-      objects: 10,
+      objects: 9,
       errors: 1,
       warnings: 2,
       acknowledged: 0,
-      byRule: { event_before_issuance: 1, empty_identifier: 1, not_writable: 1 },
+      byRule: { missing_stock_class: 1, empty_identifier: 1, not_writable: 1 },
     });
   });
 });
@@ -471,11 +473,12 @@ describe('an acknowledgement', () => {
   const issuance = 'TX_STOCK_ISSUANCE:iss-s';
 
   it('covers one field of a record', () => {
-    expect(leftAfter('negative_quantity', [stock('s', { quantity: '-100', ...vest('1', '-1') })])).toEqual([
-      `${issuance}/vestings[1]`,
-      // Acknowledging what is wrong with the data does not make the object writable.
-      `${issuance}/vestings[1].amount`,
-    ]);
+    const grant = option('s', {
+      quantity: '100',
+      exercise_price: { amount: '-1', currency: 'USD' },
+      ...vest('1', '-1'),
+    });
+    expect(leftAfter('negative_quantity', [grant])).toEqual(['TX_EQUITY_COMPENSATION_ISSUANCE:iss-s/vestings[1]']);
     expect(leftAfter('schema_violation', [stock('s', { quantity: 5, extra: 1, share_price: undefined })])).toEqual([
       `${issuance}/extra`,
       `${issuance}/quantity`,
@@ -625,5 +628,5 @@ describe('the order of the input', () => {
 it('does not hold a passed expiration against part of a book, which may lack its source', () => {
   const late = [option('b', { date: '2022-01-01', expiration_date: '2021-06-01' })];
   expect(findings(late, { scope: 'partial' })).toEqual([]);
-  expect(findings(late)).toEqual(['expiration_before_issuance']);
+  expect(findings(late)).toEqual(['expiration_before_issuance?']);
 });

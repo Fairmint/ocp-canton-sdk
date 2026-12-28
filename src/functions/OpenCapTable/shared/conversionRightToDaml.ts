@@ -18,6 +18,7 @@ import {
   normalizePercentageString,
   optionalDateStringToDAMLDate,
   optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 
 function capitalizationRulesToDaml(
@@ -173,7 +174,7 @@ function convertibleMechanismToDaml(
                   mechanismField('conversion_timing')
                 ),
           exit_multiple: exitMultipleToDaml(mechanism.exit_multiple, mechanismField('exit_multiple')),
-          capitalization_definition: optionalString(mechanism.capitalization_definition),
+          capitalization_definition: optionalText(mechanism.capitalization_definition),
           capitalization_definition_rules: capitalizationRulesToDaml(mechanism.capitalization_definition_rules),
         },
       };
@@ -221,7 +222,7 @@ function convertibleMechanismToDaml(
           conversion_valuation_cap: mechanism.conversion_valuation_cap
             ? monetaryToDaml(mechanism.conversion_valuation_cap, mechanismField('conversion_valuation_cap'))
             : null,
-          capitalization_definition: optionalString(mechanism.capitalization_definition),
+          capitalization_definition: optionalText(mechanism.capitalization_definition),
           capitalization_definition_rules: capitalizationRulesToDaml(mechanism.capitalization_definition_rules),
           exit_multiple: exitMultipleToDaml(mechanism.exit_multiple, mechanismField('exit_multiple')),
           conversion_mfn: typeof mechanism.conversion_mfn === 'boolean' ? mechanism.conversion_mfn : null,
@@ -241,7 +242,7 @@ function convertibleMechanismToDaml(
         tag: 'OcfConvMechPercentCapitalization',
         value: {
           converts_to_percent: normalizePercentageString(convertsToPercent, mechanismField('converts_to_percent')),
-          capitalization_definition: optionalString(mechanism.capitalization_definition),
+          capitalization_definition: optionalText(mechanism.capitalization_definition),
           capitalization_definition_rules: capitalizationRulesToDaml(mechanism.capitalization_definition_rules),
         },
       };
@@ -316,7 +317,7 @@ function warrantMechanismToDaml(
         tag: 'OcfWarrantMechanismPercentCapitalization',
         value: {
           converts_to_percent: normalizePercentageString(m.converts_to_percent, `${mechanismPath}.converts_to_percent`),
-          capitalization_definition: optionalString(m.capitalization_definition),
+          capitalization_definition: optionalText(m.capitalization_definition),
           capitalization_definition_rules: capitalizationRulesToDaml(m.capitalization_definition_rules),
         },
       };
@@ -341,7 +342,7 @@ function warrantMechanismToDaml(
           valuation_amount: m.valuation_amount
             ? monetaryToDaml(m.valuation_amount, `${mechanismPath}.valuation_amount`)
             : null,
-          capitalization_definition: optionalString(m.capitalization_definition),
+          capitalization_definition: optionalText(m.capitalization_definition),
           capitalization_definition_rules: capitalizationRulesToDaml(m.capitalization_definition_rules),
         },
       };

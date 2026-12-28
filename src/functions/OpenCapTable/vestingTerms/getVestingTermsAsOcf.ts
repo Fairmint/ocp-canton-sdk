@@ -359,7 +359,7 @@ function damlVestingConditionToNative(
 
   const common = {
     id: conditionWithId.id,
-    ...(c.description && { description: c.description }),
+    ...(typeof c.description === 'string' ? { description: c.description } : {}),
     trigger: damlVestingTriggerToNative(c.trigger, `${conditionPath}.trigger`),
     next_condition_ids: nextConditionIds,
   };

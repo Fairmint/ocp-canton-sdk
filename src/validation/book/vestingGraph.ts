@@ -1,5 +1,6 @@
 import type { OcfBookRuleId } from './catalogue';
 import { findCycles, pushTo } from './collections';
+import { parseDate } from './dates';
 import { objectOf, objectsOf, textOf, textsOf, unitsOf, type BookRecord } from './records';
 import { formatUnits, scaleUnits, type Units } from './units';
 
@@ -10,6 +11,10 @@ export interface VestingNode {
   /** The conditions that may follow, without the ones the terms do not have. */
   readonly next: readonly string[];
   readonly relativeTo: string | undefined;
+  /** The day of a trigger that states one. */
+  readonly on: string | undefined;
+  /** The period after another condition of a trigger that counts from one. */
+  readonly period: Readonly<Record<string, unknown>> | undefined;
 }
 
 export interface VestingGraphIssue {
@@ -97,7 +102,14 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
         details: { missing },
       });
     }
-    nodes.set(id, { id, trigger: type, next: listed.filter((other) => ids.has(other)), relativeTo });
+    nodes.set(id, {
+      id,
+      trigger: type,
+      next: listed.filter((other) => ids.has(other)),
+      relativeTo,
+      on: type === 'VESTING_SCHEDULE_ABSOLUTE' ? parseDate(trigger.date) : undefined,
+      period: relativeTo === undefined ? undefined : objectOf(trigger, 'period'),
+    });
 
     const isRepeated = type === 'VESTING_SCHEDULE_RELATIVE';
     const amount = readAmount(condition, isRepeated ? objectOf(trigger, 'period')?.occurrences : 1);
@@ -157,6 +169,17 @@ export function readVestingGraph({ data }: BookRecord): VestingGraph {
     }
   }
 
+  for (const { id, condition } of conditions) {
+    const { cliff_installment: cliff, occurrences } = objectOf(objectOf(condition, 'trigger') ?? {}, 'period') ?? {};
+    if (typeof cliff !== 'number' || typeof occurrences !== 'number' || cliff <= occurrences) continue;
+    issues.push({
+      rule: 'vesting_cliff_never_reached',
+      conditionId: id,
+      message: `has its cliff at installment ${cliff}, but only ${occurrences} of them`,
+      details: { cliff, occurrences },
+    });
+  }
+
   const starts = [...nodes.values()].filter(({ trigger }) => trigger === 'VESTING_START_DATE');
   if (starts.length > 1) {
     issues.push({
@@ -187,14 +210,11 @@ function readAmount(condition: Readonly<Record<string, unknown>>, times: unknown
   if (portion === undefined) {
     const quantity = unitsOf(condition, 'quantity');
     if (quantity === undefined) return undefined;
-    if (quantity < 0n) return `vests a negative quantity: ${formatUnits(quantity)}`;
     return occurrences === undefined ? undefined : { portion: 0, ofRemainder: false, quantity, occurrences };
   }
   const [numerator, denominator] = [unitsOf(portion, 'numerator'), unitsOf(portion, 'denominator')];
   if (numerator === undefined || denominator === undefined) return undefined;
-  if (denominator === 0n || numerator < 0n || denominator < 0n) {
-    return `vests an impossible portion: ${formatUnits(numerator)}/${formatUnits(denominator)}`;
-  }
+  if (denominator === 0n) return `vests an undefined portion: ${formatUnits(numerator)}/0`;
   if (occurrences === undefined) return undefined;
   return {
     portion: Number(numerator) / Number(denominator),

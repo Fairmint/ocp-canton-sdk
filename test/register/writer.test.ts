@@ -4,7 +4,7 @@ import type { RegisterIndex } from '../../src/register/registerIndex';
 import { RegisterWriter, type RegisterWriterOptions } from '../../src/register/writer';
 import type { UpdateOperation } from '../../src/types/register';
 import { ANCHOR, anchorExercise, EMPTY_BOOK_RESULT } from '../capTable/capTableFixtures';
-import { baseBook, financing, stakeholder } from './bookFixtures';
+import { baseBook, stakeholder, stockIssuance } from './bookFixtures';
 import { deferred, FakeLedger, settle, type LedgerEffects } from './fakeLedger';
 import { anchorEvent, CONTEXT, damlData, recordEvent } from './registerLedgerFixtures';
 
@@ -77,7 +77,16 @@ describe('RegisterWriter', () => {
       effects: { exercised: [anchorExercise('CapTable_Update', EMPTY_BOOK_RESULT).ExercisedEvent as never] },
     });
     const writer = writerOf(ledger);
-    const wrong: UpdateOperation = { kind: 'create', type: 'financing', data: financing('FIN', ['NONE']) };
+    const wrong: UpdateOperation = {
+      kind: 'create',
+      type: 'stockIssuance',
+      data: stockIssuance({
+        id: 'ISS-N',
+        security_id: 'S-N',
+        quantity: '10',
+        share_numbers_issued: [{ starting_share_number: '1', ending_share_number: '9' }],
+      }),
+    };
 
     await expect(writer.update([wrong])).rejects.toThrow(OcpBookUpdateError);
     expect(ledger.submitted).toEqual([]);

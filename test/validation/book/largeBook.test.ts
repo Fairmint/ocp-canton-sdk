@@ -242,7 +242,7 @@ describe('one list for thousands of events', () => {
           option(`o${index}`, { stock_plan_id: 'wide', stock_class_id: undefined }),
         ]),
       ],
-      [],
+      ['grant_class_unclear?'],
     ],
   ])(
     'is read once: %s',
@@ -357,7 +357,7 @@ describe('one list for thousands of events', () => {
       const changes = Array.from({ length: 150_000 }, (_, index) =>
         authorize(`a${index}`, `${index}`, { date: day(index % 700) })
       );
-      expect(findings(changes)).toEqual([]);
+      expect(new Set(findings(changes))).toEqual(new Set(['same_day_totals_differ?']));
     },
     TIMEOUT_MS
   );

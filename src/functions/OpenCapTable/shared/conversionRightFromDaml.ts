@@ -87,7 +87,7 @@ function optionalCapitalizationRulesFromDaml(
 }
 
 function optionalDescription(value: unknown): string | undefined {
-  return typeof value === 'string' && value.length > 0 ? value : undefined;
+  return typeof value === 'string' ? value : undefined;
 }
 
 function convertibleMechanismFromDaml(m: unknown, mechanismPath: string): ConvertibleConversionMechanism {
@@ -301,7 +301,7 @@ function warrantMechanismFromDaml(m: unknown, mechanismPath: string): WarrantCon
       return {
         type: 'FIXED_PERCENT_OF_CAPITALIZATION_CONVERSION',
         converts_to_percent: numericFromDaml(value.converts_to_percent, `${mechanismPath}.converts_to_percent`),
-        ...(value.capitalization_definition && typeof value.capitalization_definition === 'string'
+        ...(typeof value.capitalization_definition === 'string'
           ? { capitalization_definition: value.capitalization_definition }
           : {}),
         ...(capitalizationRules ? { capitalization_definition_rules: capitalizationRules } : {}),
@@ -333,7 +333,7 @@ function warrantMechanismFromDaml(m: unknown, mechanismPath: string): WarrantCon
           `${mechanismPath}.valuation_type`
         ),
         ...(valuationAmount ? { valuation_amount: valuationAmount } : {}),
-        ...(value.capitalization_definition && typeof value.capitalization_definition === 'string'
+        ...(typeof value.capitalization_definition === 'string'
           ? { capitalization_definition: value.capitalization_definition }
           : {}),
         ...(capitalizationRules ? { capitalization_definition_rules: capitalizationRules } : {}),

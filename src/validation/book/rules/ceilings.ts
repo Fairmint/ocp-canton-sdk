@@ -205,6 +205,8 @@ export function reportExcesses(
   report: Reporter
 ): void {
   for (const { from, to, peak, records } of excesses) {
+    // Nothing is over a limit below zero, which `negative_quantity` reports
+    if (peak.total <= 0n) continue;
     const excess: Units = peak.total - peak.limit;
     report.add(rule, {
       subject: from === EVER ? definition.subject : `${definition.subject}/${from}`,

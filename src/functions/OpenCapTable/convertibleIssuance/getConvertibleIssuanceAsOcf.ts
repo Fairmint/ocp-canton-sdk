@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError, OcpValidationError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type {
@@ -24,6 +25,17 @@ export interface GetConvertibleIssuanceAsOcfParams extends GetByContractIdParams
 export interface GetConvertibleIssuanceAsOcfResult {
   event: OcfConvertibleIssuanceEvent;
   contractId: string;
+}
+
+/** A Daml `Int` has 64 bits. One that a number cannot hold exactly is refused, not rounded. */
+function seniorityToNative(value: unknown): number {
+  const seniority = typeof value === 'string' ? Number(value) : value;
+  if (typeof seniority === 'number' && Number.isSafeInteger(seniority) && value !== '') return seniority;
+  throw new OcpValidationError('convertibleIssuance.seniority', 'Expected an integer that a number holds exactly', {
+    code: OcpErrorCodes.INVALID_FORMAT,
+    expectedType: 'safe integer',
+    receivedValue: value,
+  });
 }
 
 const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigger[] => {
@@ -53,17 +65,17 @@ const convertTriggers = (ts: unknown[] | undefined): ConvertibleConversionTrigge
       });
     }
     const { trigger_id } = r as { trigger_id: string };
-    const nickname: string | undefined = typeof r.nickname === 'string' && r.nickname.length ? r.nickname : undefined;
+    const nickname: string | undefined = typeof r.nickname === 'string' ? r.nickname : undefined;
     const trigger_description: string | undefined =
-      typeof r.trigger_description === 'string' && r.trigger_description.length ? r.trigger_description : undefined;
+      typeof r.trigger_description === 'string' ? r.trigger_description : undefined;
     const triggerFields = triggerFieldsFromDaml(r, type, triggerPath);
     const conversion_right = conversionRightFromDaml(r.conversion_right, `${triggerPath}.conversion_right`);
 
     const trigger: ConvertibleConversionTrigger = {
       trigger_id,
       conversion_right,
-      ...(nickname ? { nickname } : {}),
-      ...(trigger_description ? { trigger_description } : {}),
+      ...(nickname !== undefined ? { nickname } : {}),
+      ...(trigger_description !== undefined ? { trigger_description } : {}),
       ...triggerFields,
     };
     return trigger;
@@ -141,9 +153,7 @@ export function damlConvertibleIssuanceDataToNative(d: Record<string, unknown>):
       amount: normalizeNumericString(investmentAmountStr),
       currency: investmentAmount.currency,
     },
-    ...(typeof d.consideration_text === 'string' && d.consideration_text.length
-      ? { consideration_text: d.consideration_text }
-      : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     convertible_type: (() => {
       const ct = typeof d.convertible_type === 'string' ? d.convertible_type : '';
       if (!isDamlEnumConstructor('OcfConvertibleType', ct)) {
@@ -164,7 +174,7 @@ export function damlConvertibleIssuanceDataToNative(d: Record<string, unknown>):
           pro_rata: normalizeNumericString(typeof d.pro_rata === 'number' ? d.pro_rata.toString() : d.pro_rata),
         }
       : {}),
-    seniority: typeof d.seniority === 'number' ? d.seniority : Number(d.seniority),
+    seniority: seniorityToNative(d.seniority),
     security_law_exemptions: d.security_law_exemptions as Array<{
       description: string;
       jurisdiction: string;
@@ -182,6 +192,7 @@ export async function getConvertibleIssuanceAsOcf(
 ): Promise<GetConvertibleIssuanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getConvertibleIssuanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.ConvertibleIssuance.ConvertibleIssuance.templateId,
   });
   const arg = createArgument;
   if (typeof arg !== 'object' || !('ocf_data' in arg)) {

@@ -10,7 +10,7 @@ import {
   dateStringToDAMLDate,
   ensureArray,
   initialSharesAuthorizedToDaml,
-  optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 import type { IssuerDataInput } from './types';
 
@@ -84,10 +84,10 @@ function issuerDataToDamlInternal(
     id: normalizedData.id,
     legal_name: normalizedData.legal_name,
     country_of_formation: normalizedData.country_of_formation,
-    dba: optionalString(normalizedData.dba),
+    dba: optionalText(normalizedData.dba),
     formation_date: dateStringToDAMLDate(normalizedData.formation_date, 'issuer.formation_date'),
-    country_subdivision_of_formation: optionalString(normalizedData.country_subdivision_of_formation),
-    country_subdivision_name_of_formation: optionalString(normalizedData.country_subdivision_name_of_formation),
+    country_subdivision_of_formation: optionalText(normalizedData.country_subdivision_of_formation),
+    country_subdivision_name_of_formation: optionalText(normalizedData.country_subdivision_name_of_formation),
     tax_ids: normalizedData.tax_ids ?? [],
     email: normalizedData.email ? emailToDaml(normalizedData.email) : null,
     phone: normalizedData.phone ? phoneToDaml(normalizedData.phone) : null,

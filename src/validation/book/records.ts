@@ -1,7 +1,7 @@
 import { getOcfSchema, OCF_OBJECT_SCHEMA_PATHS } from '../../utils/ocfZodSchemas';
 import { normalizeObjectType } from '../../utils/planSecurityAliases';
 import { isRecord } from '../../utils/typeConversions';
-import { normalizeZeroUuidReferences, optionalReferenceFields } from '../../utils/zeroUuidNormalization';
+import { normalizePlaceholders, optionalReferenceFields } from '../../utils/zeroUuidNormalization';
 import { compareText, pushTo } from './collections';
 import { parseDate } from './dates';
 import type { Reporter } from './report';
@@ -159,7 +159,7 @@ function plainCopy(entry: unknown): { value: unknown; text: string } | { failure
  * readable here, and removes fields that rules compare, such as `option_grant_type`.
  */
 function normalize(type: string, source: JsonObject): JsonObject {
-  const data: Record<string, unknown> = { ...normalizeZeroUuidReferences(source) };
+  const data: Record<string, unknown> = { ...normalizePlaceholders(source) };
   const move = (from: string, to: string, convert: (value: unknown) => unknown = (value) => value): void => {
     if (data[to] === undefined && data[from] !== undefined) data[to] = convert(data[from]);
     delete data[from];

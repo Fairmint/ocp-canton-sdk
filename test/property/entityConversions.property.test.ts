@@ -61,7 +61,7 @@ describe('Property-based tests: Entity Conversions', () => {
       );
     });
 
-    test('empty optional fields are normalized', () => {
+    test('empty optional fields are kept', () => {
       fc.assert(
         fc.property(
           fc.record({
@@ -69,22 +69,17 @@ describe('Property-based tests: Entity Conversions', () => {
             country: countryCodeArb,
             street_suite: fc.constant(''),
             city: fc.constant(''),
-            country_subdivision: fc.constant(''),
             postal_code: fc.constant(''),
           }) as fc.Arbitrary<Address>,
           (address) => {
             const daml = addressToDaml(address);
 
-            expect(daml.street_suite).toBeNull();
-            expect(daml.city).toBeNull();
+            expect(daml.street_suite).toBe('');
+            expect(daml.city).toBe('');
             expect(daml.country_subdivision).toBeNull();
-            expect(daml.postal_code).toBeNull();
+            expect(daml.postal_code).toBe('');
 
-            const native = damlAddressToNative(daml);
-            expect(native.street_suite).toBeUndefined();
-            expect(native.city).toBeUndefined();
-            expect(native.country_subdivision).toBeUndefined();
-            expect(native.postal_code).toBeUndefined();
+            expect(damlAddressToNative(daml)).toEqual(address);
           }
         ),
         { numRuns: 100 }

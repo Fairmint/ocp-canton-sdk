@@ -94,14 +94,12 @@ describe('an event that takes part of a security and names no balance', () => {
       [safe('s', { investment_amount: usd('300') })],
       (id, quantity, date) => [cancelSafe(id, 's', quantity, { date })],
     ],
-  ])('leaves the rest in the same security: %s', (name, issued, take) => {
+  ])('leaves the rest in the same security: %s', (_, issued, take) => {
     // Only what is said of the source counts here.
     const left = (...events: OcfJson[][]) =>
       findings([...issued, ...events.flat()]).filter(
         (rule) => !rule.startsWith('stock_class_conversion') && !rule.startsWith('class_not_convertible')
       );
-    // As before, more than a warrant holds may come from its terms.
-    const tooMany = name.startsWith('warrant') ? 'quantity_mismatch_uncertain?' : 'overdraw';
     const first = take('x', '100', D);
     const partial = issued.some(({ object_type: type }) => type === 'TX_STOCK_ISSUANCE') ? STOCK_PARTIAL : PARTIAL;
     expect(left(first)).toContain(partial);
@@ -115,8 +113,8 @@ describe('an event that takes part of a security and names no balance', () => {
     };
     expect(errors(first, take('y', '200', NEXT))).toEqual([]);
     expect(errors(first, take('y', '50', NEXT), take('z', '150', LATER))).toEqual([]);
-    expect(errors(first, take('y', '201', NEXT))).toEqual([tooMany]);
-    expect(errors(first, take('y', '50', NEXT), take('z', '151', LATER))).toEqual([tooMany]);
+    expect(errors(first, take('y', '201', NEXT))).toEqual(['overdraw']);
+    expect(errors(first, take('y', '50', NEXT), take('z', '151', LATER))).toEqual(['overdraw']);
     expect(errors(first, take('y', '200', NEXT), take('z', '1', LATER))).toEqual(['two_terminal_events']);
   });
 
@@ -243,23 +241,23 @@ describe('an event that takes part of a security and names no balance', () => {
     ];
     const errors = (...history: OcfJson[][]) =>
       findings([safe300, ...history.flat()]).filter((rule) => !rule.endsWith('?'));
-    expect(errors(convert('x', D), convert('y', NEXT), [cancelSafe('z', 's', '300', { date: LATER })])).toEqual([]);
-    // But no more than the security ever held.
-    expect(errors(convert('x', D), [cancelSafe('z', 's', '301', { date: LATER })])).toEqual(['two_terminal_events']);
-    expect(
-      errors([cancelSafe('w', 's', '100')], convert('x', NEXT), [cancelSafe('z', 's', '201', { date: LATER })])
-    ).toEqual(['two_terminal_events']);
+    expect(errors([cancelSafe('w', 's', '100')], convert('x', NEXT))).toEqual([]);
+    // Without a balance, the ledger has nothing left to convert or cancel.
+    const twice = ['two_terminal_events'];
+    expect(errors(convert('x', D), convert('y', NEXT))).toEqual(twice);
+    expect(errors(convert('x', D), [cancelSafe('z', 's', '1', { date: LATER })])).toEqual(twice);
 
-    // On one day it comes before what ends the security, whatever the ids say.
+    // On one day only what ends the security again is wrong, whatever the ids say.
     const named = { balance_security_id: 'b' };
     const balance = safe('b', { date: D, investment_amount: usd('50') });
     for (const [first, second] of [
       ['x', 'y'],
       ['y', 'x'],
     ] as const) {
-      expect(errors(convert(first, D), [cancelSafe(second, 's', '100', named), balance])).toEqual([]);
-      expect(errors(convert(first, D), convert(second, D, named), [balance])).toEqual([]);
-      expect(errors(convert(first, D), convert(second, D, { quantity_converted: undefined }))).toEqual([]);
+      expect(errors(convert(first, D), [cancelSafe(second, 's', '100')])).toEqual([]);
+      expect(errors(convert(first, D), [cancelSafe(second, 's', '100', named), balance])).toEqual(twice);
+      expect(errors(convert(first, D), convert(second, D, named), [balance])).toEqual(twice);
+      expect(errors(convert(first, D), convert(second, D, { quantity_converted: undefined }))).toEqual(twice);
     }
   });
 

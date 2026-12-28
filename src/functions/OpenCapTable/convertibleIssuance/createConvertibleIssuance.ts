@@ -14,7 +14,7 @@ import {
   monetaryToDaml,
   normalizeNumericString,
   optionalDateStringToDAMLDate,
-  optionalString,
+  optionalText,
 } from '../../../utils/typeConversions';
 import { conversionRightToDaml } from '../shared/conversionRightToDaml';
 import { triggerFieldsToDaml } from '../shared/triggerFields';
@@ -69,8 +69,8 @@ function buildTriggerToDaml(
   return {
     type_: triggerTypeToDamlEnum(normalized, `${triggerPath}.type`),
     trigger_id: t.trigger_id,
-    nickname: optionalString(t.nickname),
-    trigger_description: optionalString(t.trigger_description),
+    nickname: optionalText(t.nickname),
+    trigger_description: optionalText(t.trigger_description),
     conversion_right: conversionRightToDaml(t.conversion_right, `${triggerPath}.conversion_right`),
     ...triggerFieldsToDaml(t, triggerPath),
   };
@@ -94,7 +94,7 @@ export function convertibleIssuanceDataToDaml(d: OcfConvertibleIssuance): PkgCon
       d.stockholder_approval_date,
       'convertibleIssuance.stockholder_approval_date'
     ),
-    consideration_text: optionalString(d.consideration_text),
+    consideration_text: optionalText(d.consideration_text),
     security_law_exemptions: d.security_law_exemptions,
     investment_amount: monetaryToDaml(d.investment_amount, 'convertibleIssuance.investment_amount'),
     convertible_type: convertibleTypeToDaml(d.convertible_type),

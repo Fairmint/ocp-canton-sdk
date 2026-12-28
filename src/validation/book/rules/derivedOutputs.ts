@@ -115,6 +115,8 @@ interface Settlement {
     readonly source: SecurityTimeline;
   }>;
   readonly results: readonly SecurityTimeline[];
+  /** Whether something other than stock resulted too, so less stock than was taken is no fault. */
+  readonly hasOtherResults: boolean;
   readonly delivered: Units;
   readonly securityIds: readonly string[];
 }
@@ -133,15 +135,22 @@ function settlementOf(
     events.push({ event, date: effect.step.date, quantity: quantity.units, source: effect.security });
   }
   const results: SecurityTimeline[] = [];
+  let hasOtherResults = false;
   for (const id of resultIds) {
     const result = book.securities.get(id);
-    if (result?.family !== 'stock' || result.issued === undefined || result.issued.units < 0n) return undefined;
+    // The remainder of a grant, or a warrant, is no delivery. Without it the stock alone may still be too much.
+    if (result !== undefined && result.family !== 'stock') {
+      hasOtherResults = true;
+      continue;
+    }
+    if (result?.issued === undefined || result.issued.units < 0n) return undefined;
     if (book.issuances.get(id)?.length !== 1) return undefined;
     results.push(result);
   }
   return {
     events,
     results,
+    hasOtherResults,
     delivered: sum(results.map(({ issued }) => issued?.units ?? 0n)),
     securityIds: [...events.map(({ source }) => source.securityId), ...results.map(({ securityId }) => securityId)],
   };
@@ -240,14 +249,17 @@ function checkDelivered(
   if (first === undefined || firstResult === undefined) return false;
   const partsOfEvents: Parts[][] = [];
   const held = results.map(({ issued, issuedOn }) => ({ on: issuedOn, units: issued?.units ?? 0n }));
-  let doubt: string | undefined;
+  // Performance units may pay out more than their target.
+  let doubt = events.every(({ event }) => event.action === 'release')
+    ? 'performance units may pay out more than was released'
+    : undefined;
   for (const { event, quantity, date, source } of events) {
     // The quantity may be from before a split of its day, and a grant may not have been adjusted for one at all.
     const parts: Parts[] = [];
     const grantedOn = origins.dateOf(source);
     for (const id of event.resultIds) {
       const result = book.securities.get(id);
-      if (result === undefined || someResults?.has(id) === false) continue;
+      if (result?.family !== 'stock' || someResults?.has(id) === false) continue;
       const { splits, issuedOn, issued } = result;
       // Shares of another class, or in units that no known split explains, cannot be compared.
       if (splits.hasUnreadable || isOtherClass(source.classId, result)) return false;
@@ -268,6 +280,7 @@ function checkDelivered(
       const days = [grantedOn, date, issuedOn];
       doubt ??= days.map((day) => splits.doubtOn(day)).find(Boolean) ?? book.unitsDoubt(source.family, ...days);
     }
+    if (parts.length === 0) return false;
     partsOfEvents.push(parts);
   }
 
@@ -328,7 +341,7 @@ function checkDelivered(
     }
     return true;
   }
-  if (someResults !== undefined) return false;
+  if (someResults !== undefined || settlement.hasOtherResults) return false;
   const less = comparisons.find(({ isLess }) => isLess);
   if (less === undefined) return false;
   // Shares are withheld for tax on a release, and an appreciation right delivers only the gain.
@@ -354,21 +367,39 @@ function checkDelivered(
   return false;
 }
 
+/** A conversion ratio with how its mechanism rounds the shares it gives. */
+interface Ratio {
+  readonly ratio: Fraction;
+  readonly rounding: string | undefined;
+}
+
 /** The one ratio right of a class, with the class it names. */
-function ratioRightOf(stockClass: BookRecord): { targetId: string; ratio: Fraction } | undefined {
+function ratioRightOf(stockClass: BookRecord): (Ratio & { targetId: string }) | undefined {
   const [right, ...others] = objectsOf(stockClass.data, 'conversion_rights');
   if (right === undefined || others.length > 0 || right.converts_to_future_round === true) return undefined;
   const targetId = textOf(right, 'converts_to_stock_class_id');
   const ratio = ratioOf(objectOf(right, 'conversion_mechanism'));
-  return targetId === undefined || ratio === undefined ? undefined : { targetId, ratio };
+  return targetId === undefined || ratio === undefined ? undefined : { targetId, ...ratio };
 }
 
-function ratioOf(mechanism: Readonly<Record<string, unknown>> | undefined): Fraction | undefined {
-  const ratio = objectOf(mechanism ?? {}, 'ratio');
+function ratioOf(mechanism: Readonly<Record<string, unknown>> = {}): Ratio | undefined {
+  const ratio = objectOf(mechanism, 'ratio');
   const [numerator, denominator] = [unitsOf(ratio ?? {}, 'numerator'), unitsOf(ratio ?? {}, 'denominator')];
   return numerator === undefined || denominator === undefined || numerator <= 0n || denominator <= 0n
     ? undefined
-    : [numerator, denominator];
+    : { ratio: [numerator, denominator], rounding: textOf(mechanism, 'rounding_type') };
+}
+
+/** Whether shares are what a ratio gives, rounded per certificate or per holder the way the mechanism says. */
+function isRounded(delivered: Units, { units, tolerance }: RoundedUnits, rounding: string | undefined, most: Units) {
+  const difference = delivered - units;
+  // A split in between rounds either way.
+  const [below, above] = [rounding === 'CEILING' ? 0n : most, rounding === 'FLOOR' ? 0n : most];
+  return (
+    difference > -below - tolerance - 1n &&
+    difference < above + tolerance + 1n &&
+    absolute(difference) < most + tolerance
+  );
 }
 
 function checkConverted(
@@ -385,7 +416,7 @@ function checkConverted(
   if (stockClass === undefined || classId === undefined) return;
   const right = ratioRightOf(stockClass);
   const settlement = settlementOf(group, book);
-  if (right === undefined || settlement === undefined) return;
+  if (right === undefined || settlement === undefined || settlement.hasOtherResults) return;
   const { events, results, delivered, securityIds } = settlement;
   const [{ date } = { date: '' }] = events;
   if (events.some((other) => other.source.classId !== classId || other.date !== date)) return;
@@ -393,15 +424,15 @@ function checkConverted(
   if (results.some(({ classId: to, issuedOn }) => to !== right.targetId || issuedOn !== first?.issuedOn)) return;
 
   const converted = sum(events.map(({ quantity }) => quantity));
-  // Fractions are rounded per certificate or per holder, up or down.
   const tolerance = ONE * BigInt(events.length + results.length);
   const ratios = ratiosInForce(right, classId, adjustments.get(classId) ?? [], date, book);
-  const expected = ratios.flatMap(([numerator, denominator]) => {
+  const expected = ratios.flatMap(({ ratio: [numerator, denominator], rounding }) => {
     const shares = exactly((converted * numerator) / denominator);
-    return first === undefined ? [shares] : first.splits.readingsBetween(shares, date, first.issuedOn);
+    const readings = first === undefined ? [shares] : first.splits.readingsBetween(shares, date, first.issuedOn);
+    return readings.map((reading) => ({ reading, rounding }));
   });
-  if (expected.some((shares) => absolute(shares.units - delivered) < tolerance + shares.tolerance)) return;
-  const byDefault = expected[0]?.units ?? 0n;
+  if (expected.some(({ reading, rounding }) => isRounded(delivered, reading, rounding, tolerance))) return;
+  const byDefault = expected[0]?.reading.units ?? 0n;
   report.add('stock_conversion_ratio', {
     record: event.record,
     message:
@@ -413,8 +444,7 @@ function checkConverted(
   });
 }
 
-interface DatedRatio {
-  readonly ratio: Fraction;
+interface DatedRatio extends Ratio {
   readonly since: string;
 }
 
@@ -427,7 +457,7 @@ function readAdjustments(book: Book): Map<string, DatedRatio[]> {
       ratioOf(objectOf(data, 'new_ratio_conversion_mechanism')),
     ];
     if (classId !== undefined && ratio !== undefined && date !== undefined)
-      pushTo(adjustments, classId, { ratio, since: date });
+      pushTo(adjustments, classId, { ...ratio, since: date });
   }
   for (const ratios of adjustments.values()) ratios.sort((a, b) => compareText(a.since, b.since));
   return adjustments;
@@ -438,14 +468,14 @@ function readAdjustments(book: Book): Map<string, DatedRatio[]> {
  * the splits of either class since then, or not scaled where an adjustment is still to be recorded.
  */
 function ratiosInForce(
-  right: { targetId: string; ratio: Fraction },
+  right: Ratio & { targetId: string },
   classId: string,
   adjustments: readonly DatedRatio[],
   date: string,
   book: Book
-): Fraction[] {
+): Ratio[] {
   const before = countPrefix(adjustments, ({ since }) => since < date);
-  const earlier = adjustments[before - 1] ?? { ratio: right.ratio, since: '' };
+  const earlier = adjustments[before - 1] ?? { ...right, since: '' };
   const sameDay = adjustments
     .slice(
       before,
@@ -454,14 +484,17 @@ function ratiosInForce(
     .reverse();
 
   const [source, target] = [book.splitsOf(classId), book.splitsOf(right.targetId)];
-  return [...sameDay, earlier].flatMap(({ ratio, since }) => {
+  return [...sameDay, earlier].flatMap(({ ratio, rounding, since }) => {
     const factors = (splits: typeof source): Fraction[] => [
       splits.factor(splits.countThrough(since), splits.countThrough(date)),
       splits.factor(splits.countThrough(since), Math.max(splits.countThrough(since), splits.countBefore(date))),
       [1n, 1n],
     ];
     return factors(target).flatMap(([gain, loss]) =>
-      factors(source).map(([more, fewer]): Fraction => [ratio[0] * gain * fewer, ratio[1] * loss * more])
+      factors(source).map(([more, fewer]): Ratio => ({
+        ratio: [ratio[0] * gain * fewer, ratio[1] * loss * more],
+        rounding,
+      }))
     );
   });
 }

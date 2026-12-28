@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfVestingStart } from '../../../types/native';
 import { extractGeneratedCreateArgumentData } from '../../../utils/generatedDamlValidation';
@@ -19,6 +20,7 @@ export async function getVestingStartAsOcf(
 ): Promise<GetVestingStartAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getVestingStartAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.VestingStart.VestingStart.templateId,
   });
 
   const vestingData = extractGeneratedCreateArgumentData(createArgument, 'VestingStart.createArgument', {

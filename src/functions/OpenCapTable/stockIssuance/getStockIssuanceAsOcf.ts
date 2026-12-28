@@ -67,12 +67,12 @@ function damlShareNumberRangeToNative(value: unknown, index: number): ShareNumbe
   const fieldPath = `stockIssuance.share_numbers_issued[${index}]`;
   const range = requireStockIssuanceCollectionRecord(value, fieldPath);
   return {
-    starting_share_number: requireStockIssuanceCollectionString(
-      range.starting_share_number,
+    starting_share_number: normalizeNumericString(
+      requireStockIssuanceCollectionString(range.starting_share_number, `${fieldPath}.starting_share_number`),
       `${fieldPath}.starting_share_number`
     ),
-    ending_share_number: requireStockIssuanceCollectionString(
-      range.ending_share_number,
+    ending_share_number: normalizeNumericString(
+      requireStockIssuanceCollectionString(range.ending_share_number, `${fieldPath}.ending_share_number`),
       `${fieldPath}.ending_share_number`
     ),
   };
@@ -175,7 +175,7 @@ export function damlStockIssuanceDataToNative(
     stakeholder_id: stakeholderId,
     ...(boardApprovalDate !== undefined ? { board_approval_date: boardApprovalDate } : {}),
     ...(stockholderApprovalDate !== undefined ? { stockholder_approval_date: stockholderApprovalDate } : {}),
-    ...(d.consideration_text && { consideration_text: d.consideration_text }),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     security_law_exemptions: securityLawExemptions,
     stock_class_id: stockClassId,
     ...(d.stock_plan_id && { stock_plan_id: d.stock_plan_id }),

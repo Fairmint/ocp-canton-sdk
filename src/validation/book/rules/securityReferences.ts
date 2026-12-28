@@ -3,7 +3,7 @@ import { take } from '../collections';
 import { resultsMayChangeFamily, type BookEvent, type SecurityFamily } from '../events';
 import { textOf, textsOf } from '../records';
 import { MAX_KNOWN_IDS, nameSome, type Reporter } from '../report';
-import { takesEverything, type SecurityTimeline } from '../timeline';
+import type { SecurityTimeline } from '../timeline';
 import { MissingTargets } from './missingTargets';
 
 /** References by `security_id`, and what hangs on them: the split of a reissuance and the trigger of a conversion. */
@@ -58,11 +58,7 @@ function checkSecurities(event: BookEvent, book: Book, report: Reporter, missing
   const sourceField = action === 'consolidation' ? 'security_ids' : 'security_id';
   for (const sourceId of sourceIds) check(sourceId, sourceField, families);
 
-  // `balance_on_full_event` covers a balance that is named without need and therefore was never issued.
-  const needless = book.effectsOf(event).some(({ step }) => step.draw !== undefined && takesEverything(step.draw));
-  if (balanceId !== undefined && !(needless && !book.securities.has(balanceId))) {
-    check(balanceId, 'balance_security_id', families);
-  }
+  if (balanceId !== undefined) check(balanceId, 'balance_security_id', families);
 
   const resultField = action === 'consolidation' ? 'resulting_security_id' : 'resulting_security_ids';
   for (const resultId of resultIds) {
@@ -84,11 +80,11 @@ function checkResultList(event: BookEvent, book: Book, report: Reporter): void {
   }
 
   // The schemas of transfers and consolidations refuse repeated ids themselves.
-  if (resultsMayChangeFamily(action) || action === 'reissuance') {
+  if (resultsMayChangeFamily(action)) {
     const listed = textsOf(record.data, 'resulting_security_ids');
-    if (listed.length > resultIds.length) {
-      const seen = new Set<string>();
-      const repeated = [...new Set(listed.filter((id) => seen.size === seen.add(id).size))];
+    const seen = new Set<string>();
+    const repeated = [...new Set(listed.filter((id) => seen.size === seen.add(id).size))];
+    if (repeated.length > 0) {
       report.add('repeated_result', {
         record,
         message: `${record.subject} lists a resulting security more than once: ${nameSome(repeated)}`,

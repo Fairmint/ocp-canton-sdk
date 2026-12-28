@@ -1,7 +1,7 @@
 import type { CompensationType } from '../types/native';
 import { mergeStakeholderRelationships } from './stakeholderRelationships';
 import { isRecord, normalizeNumericString } from './typeConversions';
-import { normalizeZeroUuidReferences } from './zeroUuidNormalization';
+import { normalizePlaceholders } from './zeroUuidNormalization';
 
 /**
  * Plan Security to Equity Compensation alias mappings.
@@ -274,41 +274,6 @@ function normalizeQuantitySource(data: Record<string, unknown>): Record<string, 
 }
 
 /**
- * Fields on OCF Document objects that the DAML contract does not model.
- *
- * The OCF standard includes a `date` field on Document, but the DAML
- * DocumentOcfData type only stores: id, md5, path, uri, comments,
- * related_objects.  Because Canton never stores `date`, it will always
- * be absent from the Canton read-back, causing a phantom diff on every
- * replication run.  Stripping these fields during normalization keeps
- * both sides comparable.
- */
-const DOCUMENT_NON_DAML_FIELDS: ReadonlySet<string> = new Set(['date']);
-
-/**
- * Strip fields from Document OCF data that the DAML contract cannot store.
- *
- * @param data - OCF data object (only modified when object_type is DOCUMENT)
- * @returns Data with non-DAML Document fields removed (shallow copy if modified)
- */
-function stripDocumentNonDamlFields(data: Record<string, unknown>): Record<string, unknown> {
-  const objectType = data.object_type;
-  if (objectType !== 'DOCUMENT') return data;
-
-  // Check if any non-DAML fields are present before copying
-  const hasNonDamlFields = Object.keys(data).some((k) => DOCUMENT_NON_DAML_FIELDS.has(k));
-  if (!hasNonDamlFields) return data;
-
-  const result: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(data)) {
-    if (!DOCUMENT_NON_DAML_FIELDS.has(key)) {
-      result[key] = value;
-    }
-  }
-  return result;
-}
-
-/**
  * Name the types of a document's related objects canonically, as the writer does: the ledger's object types have no
  * `TX_PLAN_SECURITY_*` alias, so a reference that uses one is read back with its `TX_EQUITY_COMPENSATION_*` type.
  */
@@ -474,32 +439,6 @@ function normalizeStockConsolidationResultingSecurityId(data: Record<string, unk
 }
 
 /**
- * Canonicalize stock conversion quantity field.
- *
- * OCF uses `quantity_converted`, while legacy payloads may send `quantity`.
- */
-function normalizeStockConversionQuantityConverted(data: Record<string, unknown>): Record<string, unknown> {
-  if (data.object_type !== 'TX_STOCK_CONVERSION') return data;
-
-  const result: Record<string, unknown> = { ...data };
-  const quantityConverted = result.quantity_converted;
-  const legacyQuantity = result.quantity;
-
-  if (legacyQuantity !== undefined) {
-    if (typeof legacyQuantity !== 'string' && typeof legacyQuantity !== 'number') {
-      throw new Error(`Invalid stock conversion quantity: expected string or number, got ${typeof legacyQuantity}`);
-    }
-    const normalizedLegacyQuantity = normalizeNumericString(legacyQuantity, 'quantity');
-    if (quantityConverted === undefined) {
-      result.quantity_converted = normalizedLegacyQuantity;
-    }
-    delete result.quantity;
-  }
-
-  return result;
-}
-
-/**
  * Canonicalize stock class split ratio fields.
  *
  * OCF uses nested `split_ratio`, while legacy payloads may send
@@ -572,15 +511,9 @@ function normalizeStockClassConversionRatioAdjustmentMechanism(data: Record<stri
     }
 
     if (ratioMechanism === undefined) {
-      result.new_ratio_conversion_mechanism = {
-        type: 'RATIO_CONVERSION',
-        conversion_price: { amount: '0', currency: 'USD' },
-        ratio: {
-          numerator: normalizeNumericString(legacyNumerator, 'new_ratio_numerator'),
-          denominator: normalizeNumericString(legacyDenominator, 'new_ratio_denominator'),
-        },
-        rounding_type: 'NORMAL',
-      };
+      throw new Error(
+        'Invalid stock class conversion ratio adjustment: the legacy ratio fields carry no conversion_price or rounding_type; give new_ratio_conversion_mechanism'
+      );
     }
 
     delete result.new_ratio_numerator;
@@ -608,7 +541,7 @@ function normalizeStockReissuanceSplitTransactionId(data: Record<string, unknown
  *
  * This function applies normalizations to ensure semantically equivalent data compares as equal,
  * including:
- * - Treating the all-zero UUID in known optional references as absent (see normalizeZeroUuidReferences)
+ * - Treating the all-zero UUID in known optional references as absent (see normalizePlaceholders)
  * - Converting PlanSecurity object_type to the EquityCompensation equivalent
  * - Normalizing quantity_source based on quantity presence (see normalizeQuantitySource)
  * - Stripping Document fields that the DAML contract does not model (e.g. `date`)
@@ -649,7 +582,7 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   if (prototype !== Object.prototype && prototype !== null) {
     throw new Error('Invalid OCF data: expected a plain object');
   }
-  const input = normalizeZeroUuidReferences(data as Record<string, unknown>);
+  const input = normalizePlaceholders(data as Record<string, unknown>);
   // First normalize quantity_source for consistent comparison
   let result: Record<string, unknown> = normalizeQuantitySource(input);
 
@@ -663,7 +596,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   }
 
   // Strip Document fields that DAML cannot store (e.g. `date`)
-  result = stripDocumentNonDamlFields(result);
 
   // Name the types of a document's related objects canonically
   result = normalizeRelatedObjectTypes(result);
@@ -684,7 +616,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   result = normalizeStockConsolidationResultingSecurityId(result);
 
   // Canonicalize deprecated stock conversion quantity field
-  result = normalizeStockConversionQuantityConverted(result);
 
   // Canonicalize deprecated stock class split ratio fields
   result = normalizeStockClassSplitRatio(result);

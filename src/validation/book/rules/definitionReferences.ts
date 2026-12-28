@@ -1,7 +1,9 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { objectOf, objectsOf, textOf, textsOf, type BookRecord } from '../records';
+import { pushTo } from '../collections';
+import { objectOf, objectsOf, textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
+import { formatUnits } from '../units';
 import { MissingTargets } from './missingTargets';
 
 /** References to stakeholders, classes, plans, terms, legends and the issuer. */
@@ -41,6 +43,13 @@ export function checkDefinitionReferences(book: Book, report: Reporter): void {
       ? 'ignored_vesting_terms_missing'
       : 'missing_vesting_terms', 'VESTING_TERMS', record, 'vesting_terms_id');
     for (const id of conversionTargets(record)) {
+      if (type === 'STOCK_CLASS' && id === record.id) {
+        report.add('class_converts_to_itself', {
+          record,
+          message: `${record.subject} has a conversion right into itself`,
+          details: { classId: id },
+        });
+      }
       missing.requireObject('missing_conversion_target', 'STOCK_CLASS', id, record, 'converts_to_stock_class_id');
     }
   }
@@ -82,9 +91,18 @@ function checkPlanClasses(book: Book, report: Reporter): void {
     book.ofType('STOCK_PLAN').map(({ id, data }) => [id, new Set(textsOf(data, 'stock_class_ids'))])
   );
   const excluded = new Map<string, { planId: string; classId: string; records: BookRecord[] }>();
+  const unclear = new Map<string, BookRecord[]>();
   for (const { issuance } of book.securities.values()) {
     const planId = textOf(issuance.data, 'stock_plan_id');
     const classId = textOf(issuance.data, 'stock_class_id');
+    if (
+      issuance.type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+      planId !== undefined &&
+      classId === undefined &&
+      (listed.get(planId)?.size ?? 0) > 1
+    ) {
+      pushTo(unclear, planId, issuance);
+    }
     if (planId === undefined || classId === undefined || book.find('STOCK_CLASS', classId) === undefined) continue;
     const classes = listed.get(planId);
     if (classes === undefined || classes.has(classId)) continue;
@@ -92,6 +110,16 @@ function checkPlanClasses(book: Book, report: Reporter): void {
     const group = excluded.get(subject) ?? { planId, classId, records: [] };
     group.records.push(issuance);
     excluded.set(subject, group);
+  }
+  // A plan whose grants name no class gives one finding, not one for every grant.
+  for (const [planId, records] of unclear) {
+    report.add('grant_class_unclear', {
+      subject: `STOCK_PLAN:${planId}`,
+      message: `${records.length} grant(s) from plan ${planId} name no stock class, and the plan has several`,
+      recordIds: records.map(({ id }) => id),
+      securityIds: records.map(({ data }) => textOf(data, 'security_id') ?? ''),
+      details: { planId, classIds: [...(listed.get(planId) ?? [])] },
+    });
   }
   for (const [subject, { planId, classId, records }] of excluded) {
     report.add('plan_excludes_class', {
@@ -110,10 +138,12 @@ function checkRatioAdjustments(book: Book, report: Reporter): void {
     if (stockClass === undefined) continue;
     const rights = objectsOf(stockClass.data, 'conversion_rights');
     const mechanisms = rights.map((right) => textOf(objectOf(right, 'conversion_mechanism') ?? {}, 'type'));
-    if (mechanisms.includes('RATIO_CONVERSION')) continue;
-    // The field is optional, so a class that leaves it out does not deny that it has the right.
-    const deniesRights = Array.isArray(stockClass.data.conversion_rights) && rights.length === 0;
-    report.add(deniesRights ? 'ratio_adjustment_without_right' : 'ratio_adjustment_without_ratio', {
+    if (mechanisms.includes('RATIO_CONVERSION')) {
+      checkAdjustedRatio(record, stockClass, book, report);
+      continue;
+    }
+    // The ledger does not keep whether the class left the field out or gave an empty list, so both say the same.
+    report.add('ratio_adjustment_without_ratio', {
       record,
       message: `${record.subject} adjusts the conversion ratio of ${stockClass.subject}, which ${
         rights.length === 0 ? 'states no conversion right' : 'has no conversion right by ratio'
@@ -121,4 +151,35 @@ function checkRatioAdjustments(book: Book, report: Reporter): void {
       details: { mechanisms },
     });
   }
+}
+
+/** Ratios are commonly stated to a few digits, so they are compared to one part in a hundred. */
+const RATIO_TOLERANCE = 100n;
+
+/** OCF bases the new ratio on "original issue price to new conversion price". */
+function checkAdjustedRatio(record: BookRecord, stockClass: BookRecord, book: Book, report: Reporter): void {
+  const mechanism = objectOf(record.data, 'new_ratio_conversion_mechanism') ?? {};
+  const [issued, price, ratio] = [
+    objectOf(stockClass.data, 'price_per_share') ?? {},
+    objectOf(mechanism, 'conversion_price') ?? {},
+    objectOf(mechanism, 'ratio') ?? {},
+  ];
+  // A split of the class changes what its original price stands for.
+  if (textOf(issued, 'currency') !== textOf(price, 'currency') || book.splitsOf(stockClass.id).countThrough('9999') > 0)
+    return;
+  const [issuedAt, convertsAt, numerator, denominator] = [
+    unitsOf(issued, 'amount') ?? 0n,
+    unitsOf(price, 'amount') ?? 0n,
+    unitsOf(ratio, 'numerator') ?? 0n,
+    unitsOf(ratio, 'denominator') ?? 0n,
+  ];
+  if (issuedAt <= 0n || convertsAt <= 0n || numerator <= 0n || denominator <= 0n) return;
+  const [stated, expected] = [numerator * convertsAt, denominator * issuedAt];
+  const difference = stated > expected ? stated - expected : expected - stated;
+  if (difference * RATIO_TOLERANCE <= expected) return;
+  report.add('ratio_adjustment_price_mismatch', {
+    record,
+    message: `${record.subject} has a ratio of ${formatUnits(numerator)}/${formatUnits(denominator)}, but a price per share of ${formatUnits(issuedAt)} and a conversion price of ${formatUnits(convertsAt)}`,
+    details: { pricePerShare: formatUnits(issuedAt), conversionPrice: formatUnits(convertsAt) },
+  });
 }

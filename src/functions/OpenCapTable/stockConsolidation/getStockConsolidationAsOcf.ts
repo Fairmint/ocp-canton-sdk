@@ -1,5 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
-import { type Fairmint } from '@fairmint/open-captable-protocol-daml-js';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import type { GetByContractIdParams } from '../../../types/common';
 import { damlDateToDateString } from '../../../utils/typeConversions';
 import { readSingleContract } from '../shared/singleContractRead';
@@ -28,6 +28,7 @@ export async function getStockConsolidationAsOcf(
 ): Promise<GetStockConsolidationAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getStockConsolidationAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.StockConsolidation.StockConsolidation.templateId,
   });
   const contract = createArgument as StockConsolidationCreateArgument;
   const data = contract.ocf_data;
@@ -38,7 +39,7 @@ export async function getStockConsolidationAsOcf(
     date: damlDateToDateString(data.date, 'stockConsolidation.date'),
     security_ids: data.security_ids,
     resulting_security_id: data.resulting_security_id,
-    ...(data.reason_text ? { reason_text: data.reason_text } : {}),
+    ...(typeof data.reason_text === 'string' ? { reason_text: data.reason_text } : {}),
     ...(Array.isArray(data.comments) && data.comments.length ? { comments: data.comments } : {}),
   };
   return { event, contractId: params.contractId };

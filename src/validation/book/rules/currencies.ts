@@ -1,7 +1,7 @@
 import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { pushTo } from '../collections';
-import type { BookEvent } from '../events';
+import { repricedField, type BookEvent } from '../events';
 import { forEachObject, objectOf, objectsOf, textOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import type { SecurityTimeline } from '../timeline';
@@ -75,7 +75,7 @@ function checkBalancePrices(event: BookEvent, source: SecurityTimeline, book: Bo
 }
 
 function checkRepricings({ issuance, steps, securityId }: SecurityTimeline, report: Reporter): void {
-  let current = currencyOf(issuance, 'exercise_price');
+  let current = currencyOf(issuance, repricedField(issuance));
   for (const { event } of steps) {
     if (event.action !== 'repricing') continue;
     const next = currencyOf(event.record, 'new_exercise_price');

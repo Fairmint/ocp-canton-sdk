@@ -36,6 +36,7 @@ import {
   consumedSecurities,
   createdRecords,
   ISSUANCE_TYPES,
+  namedBalance,
   nonStockBalanceOf,
   objectKeyOf,
   outputSecurities,
@@ -106,8 +107,8 @@ class InputCollector {
   private readonly missing: MissingInput[] = [];
   private readonly missingKeys = new Set<string>();
   private readonly createdKeys = new Set<string>();
-  /** The securities whose issuance the update writes, by an edit that renames one too */
-  private readonly createdSecurities = new Set<string>();
+  /** The issuances the update writes, by their security; by an edit that renames one too */
+  private readonly createdSecurities = new Map<string, object>();
   /** The records the update deletes, by entity kind and object ID */
   private readonly deleted = new Set<string>();
   /** The events whose totals or balance holder are given already, so that one with many outputs stays cheap */
@@ -124,7 +125,9 @@ class InputCollector {
         operation.kind === 'edit' ? [{ entityType: operation.type, data: operation.data }] : createdRecords(operation);
       for (const { entityType, data } of written) {
         if (operation.kind === 'create') this.createdKeys.add(`${entityType}:${idOf(data)}`);
-        if (ISSUANCE_TYPES.has(entityType)) this.createdSecurities.add((data as OcfStockIssuance).security_id);
+        if (ISSUANCE_TYPES.has(entityType)) {
+          this.createdSecurities.set((data as OcfStockIssuance).security_id, data);
+        }
       }
     }
   }
@@ -173,6 +176,15 @@ class InputCollector {
     else if (!this.createdSecurities.has(securityId)) this.miss('security', securityId);
   }
 
+  /** Give the issuance with an object ID, of whichever instrument has one the update leaves in the book. */
+  private anyIssuance(id: string): void {
+    const types = [...ISSUANCE_TYPES];
+    if (types.some((type) => this.createdKeys.has(`${type}:${id}`))) return;
+    const found = types.find((type) => !this.deleted.has(`${type}:${id}`) && this.index.record(type, id) !== null);
+    if (found === undefined) this.miss('record', id);
+    else this.record(found, id);
+  }
+
   shard(namespace: IdNamespace, id: string): void {
     const shard = this.index.shardFor(claimHash(namespace, id));
     if (shard === null) this.miss('shard', `${namespace} ${id}`);
@@ -211,12 +223,31 @@ class InputCollector {
 
   private references(entityType: OcfEntityType, data: object, old?: object): void {
     const made = old === undefined ? null : referencesOf(entityType, old);
-    const { records, triggerOf } = referencesOf(entityType, data);
+    const { records, issuanceIds, triggerOf, vestingConditionOf } = referencesOf(entityType, data);
     for (const { entityType: type, objectId } of records) {
       if (made?.records.some((known) => known.entityType === type && known.objectId === objectId) === true) continue;
       this.record(type, objectId);
     }
+    const namedBefore = new Set(made?.issuanceIds);
+    for (const id of issuanceIds) if (!namedBefore.has(id)) this.anyIssuance(id);
     if (triggerOf !== null) this.issuance(triggerOf);
+    const condition = (record: object | undefined): unknown =>
+      (record as { vesting_condition_id?: unknown } | undefined)?.vesting_condition_id;
+    if (vestingConditionOf === null) return;
+    // As with the records above, the ledger checks what an edit newly names.
+    if (made?.vestingConditionOf === vestingConditionOf && condition(old) === condition(data)) return;
+    this.vestingTermsOf(vestingConditionOf);
+  }
+
+  /** Give the issuance of a security and its vesting terms, whose conditions a vesting start or event names. */
+  private vestingTermsOf(securityId: string): void {
+    this.issuance(securityId);
+    const issuance = this.index.issuanceOf(securityId);
+    const data = this.createdSecurities.get(securityId) ?? (issuance === null ? null : recordData(issuance));
+    if (data === null) return;
+    for (const { entityType, objectId } of referencesOf('stockIssuance', data).records) {
+      if (entityType === 'vestingTerms') this.record(entityType, objectId);
+    }
   }
 
   /** The shards of the IDs a record claims, or gives up. */
@@ -265,10 +296,13 @@ class InputCollector {
         )
       );
     const [before, after] = [usesOf(entityType, old), usesOf(entityType, next)];
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
+    const usesDiffer = JSON.stringify(before) !== JSON.stringify(after);
+    // The ledger keeps the dates of what ends a security and of what acts on it
+    const isDated = after.some(({ kind }) => kind === 'ends' || kind === 'acts');
+    if (usesDiffer || (isDated && !same('date'))) {
       for (const { securityId } of [...before, ...after]) this.security(securityId);
-      this.leaveResults(before);
     }
+    if (usesDiffer) this.leaveResults(before);
     if (ISSUANCE_TYPES.has(entityType)) {
       this.editIssuance(entityType, old as OcfStockIssuance, next as OcfStockIssuance, same);
     } else if (entityType === 'stockClassSplit') {
@@ -358,6 +392,9 @@ class InputCollector {
     const { entityType } = record;
     const data = recordData(record);
     this.references(entityType, data);
+    // A balance that an event on a whole lot names, and another event wrote or none, holds no shares
+    const balance = namedBalance(entityType, data);
+    if (balance !== null) this.security(balance);
     const wrote = new Set<string>();
     for (const securityId of consumedSecurities(entityType, data)) {
       this.lot(securityId)?.lot.ended?.wrote.forEach((output) => wrote.add(output));
@@ -436,7 +473,8 @@ class InputCollector {
 /**
  * The inputs of a `CapTable_Update`, from its book's key index at the update's submission.
  *
- * The index must hold record payloads (read without `retainPayloads: false`) where the update corrects a record.
+ * The index must hold record payloads (read without `retainPayloads: false`) where the update corrects a record, or
+ * writes a vesting start or event on a security it does not issue.
  */
 export function resolveUpdateInputs(index: RegisterIndex, operations: readonly UpdateOperation[]): ResolvedInputs {
   const collector = new InputCollector(index, operations);

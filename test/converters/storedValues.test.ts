@@ -237,7 +237,7 @@ describe('values that the contract stores', () => {
     expect(readFromLedgerData('vestingTerms', vestingTerms(stored))).toMatchObject({ vesting_conditions: [expected] });
   });
 
-  test('a negative vesting amount is read, and refused on write', () => {
+  test('a negative vesting amount is written and read', () => {
     const source = { ...warrant, vestings: [{ date: '2025-01-01', amount: '1' }] };
     const stored = {
       ...writeToLedgerData('warrantIssuance', source),
@@ -245,8 +245,8 @@ describe('values that the contract stores', () => {
     };
 
     expect(readFromLedgerData('warrantIssuance', stored)).toMatchObject({ vestings: [{ amount: '-1' }] });
-    expect(() =>
+    expect(
       writeToLedgerData('warrantIssuance', { ...source, vestings: [{ date: '2025-01-01', amount: '-1' }] })
-    ).toThrow('must not be negative');
+    ).toMatchObject({ vestings: [{ amount: '-1' }] });
   });
 });

@@ -215,6 +215,7 @@ export interface NonStockSecurityPayload {
   written_by: unknown;
   ended: unknown;
   references: string;
+  acts: unknown[];
 }
 
 export function nonStockEvent(
@@ -230,6 +231,7 @@ export function nonStockEvent(
     written_by: null,
     ended: null,
     references: '0',
+    acts: [],
     ...payload,
   };
   return createdEvent(

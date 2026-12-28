@@ -1,6 +1,6 @@
-import { normalizeZeroUuidReferences, ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
+import { normalizePlaceholders, ZERO_UUID } from '../../src/utils/zeroUuidNormalization';
 
-describe('normalizeZeroUuidReferences', () => {
+describe('normalizePlaceholders', () => {
   it.each([
     ['TX_STOCK_ISSUANCE', ['stock_plan_id', 'vesting_terms_id']],
     ['TX_EQUITY_COMPENSATION_ISSUANCE', ['stock_class_id', 'stock_plan_id', 'vesting_terms_id']],
@@ -11,7 +11,7 @@ describe('normalizeZeroUuidReferences', () => {
   ])('clears the optional references of %s', (objectType, fields) => {
     const placeholders = Object.fromEntries(fields.map((field) => [field, ZERO_UUID]));
 
-    expect(normalizeZeroUuidReferences({ object_type: objectType, id: 'tx-1', ...placeholders })).toEqual({
+    expect(normalizePlaceholders({ object_type: objectType, id: 'tx-1', ...placeholders })).toEqual({
       object_type: objectType,
       id: 'tx-1',
     });
@@ -34,7 +34,7 @@ describe('normalizeZeroUuidReferences', () => {
     };
     const before = structuredClone(input);
 
-    expect(normalizeZeroUuidReferences(input)).toEqual({
+    expect(normalizePlaceholders(input)).toEqual({
       object_type: objectType,
       id: 'object-1',
       [field]: [other, wrap({ converts_to_future_round: true }), null],
@@ -51,7 +51,7 @@ describe('normalizeZeroUuidReferences', () => {
       nested: { balance_security_id: ZERO_UUID },
     };
 
-    expect(normalizeZeroUuidReferences(input)).toBe(input);
+    expect(normalizePlaceholders(input)).toBe(input);
   });
 
   it('keeps the value in the other fields of a trigger', () => {
@@ -60,6 +60,18 @@ describe('normalizeZeroUuidReferences', () => {
       exercise_triggers: [{ trigger_id: ZERO_UUID, conversion_right: { converts_to_stock_class_id: 'class-1' } }],
     };
 
-    expect(normalizeZeroUuidReferences(input)).toEqual(input);
+    expect(normalizePlaceholders(input)).toEqual(input);
+  });
+
+  it('leaves out share numbers from 0 to 0, and the field when nothing else is listed', () => {
+    const range = (start: unknown, end: unknown) => ({ starting_share_number: start, ending_share_number: end });
+    const issuance = { object_type: 'TX_STOCK_ISSUANCE', id: 'tx-1' };
+    const withRanges = (...share_numbers_issued: unknown[]) => ({ ...issuance, share_numbers_issued });
+
+    expect(normalizePlaceholders(withRanges(range('0', '0')))).toEqual(issuance);
+    expect(normalizePlaceholders(withRanges(range(0, '0.00')))).toEqual(issuance);
+    expect(normalizePlaceholders(withRanges(range('0', '0'), range('1', '9')))).toEqual(withRanges(range('1', '9')));
+    const invalid = withRanges(range('0', '9'), range('0', null));
+    expect(normalizePlaceholders(invalid)).toBe(invalid);
   });
 });

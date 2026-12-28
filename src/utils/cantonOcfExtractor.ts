@@ -101,13 +101,17 @@ const ISSUANCE_OBJECT_TYPES: ReadonlySet<string> = new Set([
  * libs/api/service-ocp/utils/transactionSort.js (buildConversionResultSecurityIds).
  * This sort must mirror DB ordering exactly, or portals that process cleanly on
  * the DB side would newly diverge on the Canton side. Expanding the parent set
- * (e.g. TX_STOCK_CONSOLIDATION, which reads the singular resulting_security_id,
- * or TX_PLAN_SECURITY_EXERCISE) must happen in libs/api first, in lockstep.
+ * (e.g. TX_PLAN_SECURITY_EXERCISE) must happen in both, in lockstep.
  */
 export function buildConversionResultSecurityIds(transactions: ReadonlyArray<Record<string, unknown>>): Set<string> {
   const ids = new Set<string>();
   for (const tx of transactions) {
     const objectType = typeof tx['object_type'] === 'string' ? tx['object_type'] : undefined;
+    // A consolidation names its one result in the singular resulting_security_id.
+    const consolidated = tx['resulting_security_id'];
+    if (objectType === 'TX_STOCK_CONSOLIDATION' && typeof consolidated === 'string' && consolidated.length > 0) {
+      ids.add(consolidated);
+    }
     if (objectType === undefined || !REPAPER_PARENT_TYPES.has(objectType)) continue;
     const resulting = tx['resulting_security_ids'];
     if (Array.isArray(resulting)) {
@@ -457,7 +461,9 @@ function emptyManifest(): OcfManifest {
 export interface BuildOcfManifestOptions {
   /**
    * Include the Fairmint OCF extension's hold pair (`TX_STOCK_HOLD`, `TX_STOCK_HOLD_CANCELLATION`) in `transactions`.
-   * Default `false`: a strict OCF export, which OCF's own schemas validate.
+   * Default `false`: an export of OCF's own object types only. OCF has a schema for each of them, but its
+   * `TransactionsFile` does not list four: `CE_STAKEHOLDER_RELATIONSHIP`, `CE_STAKEHOLDER_STATUS`,
+   * `TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT` and `TX_EQUITY_COMPENSATION_REPRICING`. They are exported with the others.
    */
   includeHoldRecords?: boolean;
 }

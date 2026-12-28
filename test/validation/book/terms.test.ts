@@ -71,6 +71,54 @@ describe('the price of a balance', () => {
   });
 });
 
+describe('a repricing', () => {
+  const reprice = (id: string, price = usd('0.1')) =>
+    tx('TX_EQUITY_COMPENSATION_REPRICING', id, { security_id: 'o', new_exercise_price: price });
+  const right = (id: string, fields: OcfJson = {}) =>
+    option(id, { compensation_type: 'CSAR', exercise_price: undefined, base_price: usd('0.25'), ...fields });
+
+  it('of an appreciation right replaces its base price', () => {
+    const left = (price: string) => [
+      right('o'),
+      reprice('r'),
+      optionCancellation('x', 'o', '40', { balance_security_id: 'b', date: LATER }),
+      right('b', { date: LATER, quantity: '60', base_price: usd(price) }),
+    ];
+    expect(findings([right('o'), reprice('r')])).toEqual([]);
+    expect(findings(left('0.1'))).toEqual([]);
+    expect(findings(left('0.25'))).toEqual(['balance_terms_differ?']);
+    expect(findings([right('o'), reprice('r', eur('0.1'))])).toEqual(['repricing_currency?']);
+  });
+
+  it('to another price on the same day is another event', () => {
+    expect(findings([option('o'), reprice('r'), reprice('s', usd('0.2'))])).toEqual([]);
+    expect(findings([option('o'), reprice('r'), reprice('s', usd('0.10'))])).toEqual(['probable_duplicate_record?']);
+  });
+});
+
+describe('the sale of a convertible', () => {
+  const sale = (amount: string, fields: OcfJson = {}) =>
+    tx('TX_CONVERTIBLE_TRANSFER', 'x', {
+      security_id: 'c',
+      amount: usd(amount),
+      resulting_security_ids: ['d'],
+      ...fields,
+    });
+  const held = (id: string, amount: string, holder = 'bob') =>
+    safe(id, { date: D, stakeholder_id: holder, investment_amount: usd(amount) });
+
+  it('may state its price, which is not the principal', () => {
+    expect(findings([safe('c'), sale('100'), held('d', '100')])).toEqual([]);
+    for (const price of ['150', '80']) {
+      const found = findings([safe('c'), sale(price), held('d', '100')]);
+      expect(found).toContain('quantity_mismatch_uncertain?');
+      expect(found.filter((rule) => !rule.endsWith('?'))).toEqual([]);
+    }
+    const part = [safe('c'), sale('60', { balance_security_id: 'b' }), held('d', '40'), held('b', '60', 'alice')];
+    expect(findings(part).filter((rule) => !rule.endsWith('?'))).toEqual([]);
+  });
+});
+
 describe('what exercises deliver', () => {
   const exercise = (delivered: string, fields: OcfJson = {}, grant: OcfJson = {}, between: OcfJson[] = []) =>
     findings([
@@ -537,7 +585,7 @@ describe('warrants', () => {
 
   it('deliver no more than a fixed quantity, scaled by splits', () => {
     expect(exercised('200', {}, forward)).toEqual([]);
-    expect(exercised('201', {}, forward)).toEqual(['warrant_results_exceed?']);
+    expect(exercised('201', {}, forward)).toEqual(['warrant_results_exceed']);
     expect(exercised('500', { quantity_source: 'MACHINE_ESTIMATED' })).toEqual([]);
     expect(exercised('500', { quantity: undefined, quantity_source: undefined })).toEqual([]);
   });
@@ -546,7 +594,7 @@ describe('warrants', () => {
     const inRange = { ...exerciseTrigger('t1'), type: 'ELECTIVE_IN_RANGE', start_date: D, end_date: LATER };
     expect(exercised('100', { exercise_triggers: [inRange] })).toEqual([]);
     expect(exercised('100', { exercise_triggers: [{ ...inRange, end_date: '2021-12-31' }] })).toEqual([
-      'trigger_outside_range?',
+      'trigger_outside_range',
     ]);
   });
 });
@@ -588,6 +636,32 @@ describe('expiration', () => {
   it('forgets a termination when the holder returns', () => {
     const left = leave('a', 'TERMINATION_VOLUNTARY_OTHER', '2020-02-01');
     expect(exercisedAfter([window(3)], [left, leave('b', 'ACTIVE', '2020-04-01')])).toEqual([]);
+  });
+
+  it('has no window from a day with two statuses, whatever their ids', () => {
+    for (const [a, b] of ['ab', 'ba']) {
+      const statuses = [leave(a!, 'TERMINATION_VOLUNTARY_OTHER', '2020-02-01'), leave(b!, 'ACTIVE', '2020-02-01')];
+      expect(exercisedAfter([window(3)], statuses)).toEqual(['status_conflict?']);
+    }
+  });
+
+  it('has no window from before the grant, unless the grant is the balance of an earlier one', () => {
+    const windows = { termination_exercise_windows: [window(1)] };
+    const left = leave('a', 'TERMINATION_VOLUNTARY_OTHER', '2020-02-01');
+    const exercised = (id: string, quantity: string) => [
+      optionExercise('x', id, quantity, ['s'], { date: '2021-03-01' }),
+      stock('s', { date: '2021-03-01', quantity }),
+    ];
+    expect(findings([left, option('o', { ...windows, date: '2020-06-01' }), ...exercised('o', '100')])).toEqual([]);
+    expect(
+      findings([
+        option('o', windows),
+        left,
+        optionCancellation('c', 'o', '40', { date: '2020-02-05', balance_security_id: 'p' }),
+        option('p', { ...windows, date: '2020-02-05', quantity: '60' }),
+        ...exercised('p', '60'),
+      ])
+    ).toEqual(['exercise_after_termination_window?']);
   });
 
   it('is only checked for remainders on a given day', () => {
@@ -914,12 +988,17 @@ describe('dates', () => {
 
 describe('what the ledger does not keep', () => {
   it.each<[string, OcfJson, string, RegExp]>([
-    ['an empty comment', stock('s', { comments: ['', 'Paid', ''] }), 'TX_STOCK_ISSUANCE:iss-s/comments[0,2]', /ledger/],
+    [
+      'an empty comment',
+      stock('s', { comments: ['', 'Paid', ''] }),
+      'TX_STOCK_ISSUANCE:iss-s/comments[0,2]',
+      /empty text in comments\[0,2\]$/,
+    ],
     [
       'an empty optional text',
       stakeholder('carol', { name: { legal_name: 'Carol', first_name: '' } }),
       'STAKEHOLDER:carol/name.first_name',
-      /ledger does not keep/,
+      /empty text in name.first_name$/,
     ],
     [
       'an empty optional reference, which counts as none',
@@ -934,7 +1013,11 @@ describe('what the ledger does not keep', () => {
   });
 
   it.each<[string, OcfJson, OcfBookRuleId]>([
-    ['an international option', option('o', { option_grant_type: 'INTL' }), 'option_grant_type_conflict'],
+    [
+      'an international option',
+      option('o', { option_grant_type: 'INTL', compensation_type: 'OPTION_NSO' }),
+      'option_grant_type_conflict',
+    ],
     [
       'a vesting of zero',
       stock('s', {
@@ -944,11 +1027,6 @@ describe('what the ledger does not keep', () => {
         ],
       }),
       'zero_vesting_amount',
-    ],
-    [
-      'the share numbers 0 to 0',
-      stock('s', { share_numbers_issued: [{ starting_share_number: '0', ending_share_number: '0' }] }),
-      'placeholder_share_range',
     ],
   ])('is not %s: that is reported without a word about the ledger', (_name, record, rule) => {
     const { violations } = validateOcfBook([...definitions(), record]);
@@ -1000,7 +1078,7 @@ describe('what the ledger does not keep', () => {
     expect(violations.map(({ message }) => message).sort()).toEqual([
       `${place}.conversion_right.conversion_mechanism.custom_conversion_description`,
       `${place}.trigger_condition`,
-      `${place}.trigger_description, which the ledger does not keep`,
+      `${place}.trigger_description`,
       `${place}.trigger_id`,
     ]);
   });
@@ -1025,6 +1103,6 @@ describe('contradicting fields', () => {
   it('accept every pair that agrees', () => {
     const grant = (fields: OcfJson) => findings([option('o', fields)]);
     expect(grant({ option_grant_type: 'ISO', compensation_type: 'OPTION_ISO' })).toEqual([]);
-    expect(grant({ option_grant_type: 'INTL', compensation_type: 'OPTION' })).toEqual(['option_grant_type_conflict?']);
+    expect(grant({ option_grant_type: 'INTL', compensation_type: 'OPTION' })).toEqual([]);
   });
 });

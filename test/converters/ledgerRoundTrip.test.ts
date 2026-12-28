@@ -227,27 +227,22 @@ describe('ledger round trip', () => {
     });
   });
 
+  test('share numbers from 0 to 0 are written as none, and the stored record needs no edit', () => {
+    const placeholder = { starting_share_number: '0', ending_share_number: '0' };
+    const source = { ...stockIssuance, share_numbers_issued: [placeholder] };
+
+    expect(expectConvergentRoundTrip('stockIssuance', source)).not.toHaveProperty('share_numbers_issued');
+  });
+
   test('every share number range is kept as written, and only a changed one is an edit', () => {
     const range = (start: string, end: string) => ({ starting_share_number: start, ending_share_number: end });
     const source = {
       ...stockIssuance,
-      share_numbers_issued: [
-        range('0.0', '+0'),
-        range('0', '100'),
-        range('9', '3'),
-        range('-1', '100'),
-        range('0.5', '1'),
-      ],
+      share_numbers_issued: [range('+201', '300.0'), range('1', '100'), range('150', '150')],
     };
     const readBack = expectConvergentRoundTrip('stockIssuance', source);
 
-    expect(readBack.share_numbers_issued).toEqual([
-      range('0', '0'),
-      range('0', '100'),
-      range('9', '3'),
-      range('-1', '100'),
-      range('0.5', '1'),
-    ]);
+    expect(readBack.share_numbers_issued).toEqual([range('201', '300'), range('1', '100'), range('150', '150')]);
     const without = { ...source, share_numbers_issued: source.share_numbers_issued.slice(1) };
     expect(replicationEdits('stockIssuance', without, readBack)).toBe(1);
   });
@@ -377,7 +372,7 @@ describe('ledger round trip', () => {
     expect(trigger?.conversion_right.conversion_mechanism).not.toHaveProperty('discount');
   });
 
-  test('empty trigger texts on a warrant are written as absent', () => {
+  test('empty trigger texts on a warrant are kept', () => {
     const source = warrantWithRight({
       type: 'WARRANT_CONVERSION_RIGHT',
       conversion_mechanism: { type: 'CUSTOM_CONVERSION', custom_conversion_description: 'As agreed' },
@@ -386,18 +381,16 @@ describe('ledger round trip', () => {
 
     expectConvergentRoundTrip('warrantIssuance', { ...source, exercise_triggers: triggers });
     expect(writeToLedgerData('warrantIssuance', { ...source, exercise_triggers: triggers })).toMatchObject({
-      exercise_triggers: [{ nickname: null, trigger_description: null }],
+      exercise_triggers: [{ nickname: '', trigger_description: '' }],
     });
   });
 
   test.each([{ emails: [] }, { phone_numbers: [] }, { phone_numbers: [], emails: [] }])(
-    'contact details without a phone number or an email (%j) are written as empty lists and do not cause an edit',
+    'contact details without a phone number or an email (%j) are kept as given',
     (contact_info) => {
       const source = { ...stakeholder, contact_info };
 
-      expect(expectConvergentRoundTrip('stakeholder', source)).toMatchObject({
-        contact_info: { phone_numbers: [], emails: [] },
-      });
+      expect(expectConvergentRoundTrip('stakeholder', source).contact_info).toEqual(contact_info);
     }
   );
 
@@ -501,12 +494,16 @@ describe('ledger round trip', () => {
     ).toMatchObject({ object_type: 'TX_EQUITY_COMPENSATION_ACCEPTANCE' });
   });
 
-  test('a comment of spaces is kept, and an empty one, which the writer leaves out, does not cause an edit', () => {
+  test('an empty comment and a comment of spaces are kept, and each is a difference', () => {
     const source = { ...stockIssuance, comments: ['', '   ', 'Board note'] };
-    expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({ comments: ['   ', 'Board note'] });
+    expect(expectConvergentRoundTrip('stockIssuance', source)).toMatchObject({
+      comments: ['', '   ', 'Board note'],
+    });
 
     const ledgerObject = expectConvergentRoundTrip('stockIssuance', stockIssuance);
-    expect(replicationEdits('stockIssuance', { ...stockIssuance, comments: ['   '] }, ledgerObject)).toBe(1);
+    for (const comment of ['', '   ']) {
+      expect(replicationEdits('stockIssuance', { ...stockIssuance, comments: [comment] }, ledgerObject)).toBe(1);
+    }
   });
 
   test('an issuer with a blank subdivision name can be read back', () => {

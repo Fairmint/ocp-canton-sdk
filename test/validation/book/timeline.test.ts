@@ -22,6 +22,7 @@ import {
   stockTransfer,
   tx,
   usd,
+  vestingStart,
   warrant,
   type OcfJson,
 } from './bookFixtures';
@@ -193,7 +194,8 @@ describe('splits', () => {
 
   it('may share a day in no known order, which leaves the quantities of that day open', () => {
     const splits = [...forward('x'), stockSplit('y', '3', '1'), authorize('z', '60000000')];
-    const quiet = (history: OcfJson[]) => findings(history).filter((rule) => rule !== 'output_after_event?');
+    const quiet = (history: OcfJson[]) =>
+      findings(history).filter((rule) => rule !== 'output_after_event?' && rule !== 'same_day_totals_differ?');
     for (const between of ['200', '300']) {
       const cancelled = [stock('s'), ...splits, stockCancellation('c', 's', between)];
       expect(quiet(cancelled)).toEqual(['quantity_mismatch_uncertain?']);
@@ -214,7 +216,7 @@ describe('splits', () => {
       expect(quiet(sold)).toEqual(['quantity_mismatch_uncertain?']);
     }
     const later = [stock('s'), ...splits, stockCancellation('c', 's', '200', { date: LATER })];
-    expect(findings(later)).toEqual(['stock_partial_without_balance']);
+    expect(findings(later)).toEqual(['stock_partial_without_balance', 'same_day_totals_differ?']);
   });
 
   it('may leave a grant from the day of an earlier split unadjusted', () => {
@@ -243,7 +245,7 @@ describe('splits', () => {
     expect(findings(reissued(D, '100', named))).toEqual([]);
     expect(findings(reissued('2021-02-01', '100', named))).toEqual([]);
     // Prepared before the split takes effect. The new certificates are not scaled once more.
-    expect(findings(reissued('2020-12-01', '100', named))).toEqual(['reissuance_split_mismatch?']);
+    expect(findings(reissued('2020-12-01', '100', named))).toEqual(['reissuance_split_mismatch']);
     expect(findings(reissued('2021-02-01', '50', named))).toEqual(['reissuance_sum']);
   });
 
@@ -270,9 +272,13 @@ describe('splits', () => {
     const plan = stockPlan('wide', { stock_class_ids: ['common', 'b'] });
     const grant = option('o', { stock_plan_id: 'wide', stock_class_id: undefined });
     const cancel = optionCancellation('x', 'o', '70', { date: LATER });
-    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual(['partial_without_balance?']);
+    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual([
+      'partial_without_balance?',
+      'grant_class_unclear?',
+    ]);
     expect(findings([stockClass('b'), plan, grant, cancel, ...forward()])).toEqual([
       'quantity_mismatch_uncertain?',
+      'grant_class_unclear?',
       'plan_split_ambiguous?',
     ]);
   });
@@ -292,6 +298,7 @@ describe('splits', () => {
       findings(
         [
           option('o', { quantity: '101', vesting_terms_id: 'terms', expiration_date: '2020-12-31' }),
+          vestingStart('vs', 'o'),
           stockSplit('split', '1', '2', { date: '2020-06-01' }),
           optionExercise('x', 'o', quantity, ['s'], { date: '2020-07-01' }),
           stock('s', { date: '2020-07-01', quantity }),
@@ -299,7 +306,7 @@ describe('splits', () => {
         { asOf: '2021-01-01' }
       );
     expect(exercised('50')).toEqual([]);
-    expect(exercised('49')).toEqual(['vesting_not_started?', 'expired_outstanding?']);
+    expect(exercised('49')).toEqual(['expired_outstanding?']);
   });
 
   it('need no authorization in part of a book, which may lack it', () => {
@@ -377,7 +384,11 @@ describe('warrants', () => {
   });
 
   it('may grow by their own terms, but do not shrink', () => {
-    expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['quantity_mismatch_uncertain?']);
+    const largest = { quantity_source: 'INSTRUMENT_MAX' };
+    expect(findings([warrant('w', largest), warrantCancellation('x', 'w', '120')])).toEqual([
+      'quantity_mismatch_uncertain?',
+    ]);
+    expect(findings([warrant('w'), warrantCancellation('x', 'w', '120')])).toEqual(['overdraw']);
     expect(findings([warrant('w'), warrantCancellation('x', 'w', '80')])).toEqual(['partial_without_balance?']);
   });
 
@@ -414,7 +425,7 @@ describe('convertibles', () => {
       safe('b', { date: D, investment_amount: usd(balance) }),
     ];
     expect(findings(history('60'))).toEqual([]);
-    expect(findings(history('61'))).toEqual(['balance_quantity']);
+    expect(findings(history('61'))).toEqual(['quantity_mismatch_uncertain?']);
     expect(
       findings([
         safe('c'),
@@ -424,10 +435,10 @@ describe('convertibles', () => {
     ).toEqual(['partial_without_balance?']);
   });
 
-  it('may transfer more than the principal only where interest can accrue', () => {
+  it('may transfer more than the principal, as interest or as the price of the sale', () => {
     const transfer = (from: OcfJson, to: OcfJson) => findings([from, convertibleTransfer('x', 'c', '110', ['d']), to]);
     const grown = { date: D, investment_amount: usd('110'), stakeholder_id: 'bob' };
-    expect(transfer(safe('c'), safe('d', grown))).toEqual(['overdraw']);
+    expect(transfer(safe('c'), safe('d', grown))).toEqual(['quantity_mismatch_uncertain?']);
     expect(transfer(note('c'), note('d', grown))).toEqual(['quantity_mismatch_uncertain?']);
   });
 

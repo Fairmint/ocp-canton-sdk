@@ -196,11 +196,11 @@ describe('OCF-valid edge cases the SDK accepts and keeps', () => {
       expect(() => convertToDaml('stakeholder', placeholder as never)).toThrow(/placeholder/);
     });
 
-    test('a whitespace-only comment is kept; only the empty string is dropped', () => {
+    test('whitespace-only and empty comments are kept', () => {
       const input = stakeholder({ comments: ['', ' ', 'a'] });
       expectOcfValid(input);
 
-      expect(convertToDamlData('stakeholder', input as never).comments).toEqual([' ', 'a']);
+      expect(convertToDamlData('stakeholder', input as never).comments).toEqual(['', ' ', 'a']);
     });
 
     test('an optional property set to undefined is treated as absent, as JSON does', () => {

@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpErrorCodes, OcpParseError } from '../../../errors';
 import type { OcfStockAcceptance } from '../../../types';
 import type { GetByContractIdParams } from '../../../types/common';
@@ -36,6 +37,7 @@ export async function getStockAcceptanceAsOcf(
 ): Promise<GetStockAcceptanceAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getStockAcceptanceAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.StockAcceptance.StockAcceptance.templateId,
   });
   if (!hasStockAcceptanceData(createArgument)) {
     throw new OcpParseError('StockAcceptance data not found in contract create argument', {

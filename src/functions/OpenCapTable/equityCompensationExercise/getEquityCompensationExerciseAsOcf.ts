@@ -1,4 +1,5 @@
 import type { LedgerJsonApiClient } from '@fairmint/canton-node-sdk';
+import { Fairmint } from '@fairmint/open-captable-protocol-daml-js';
 import { OcpContractError, OcpErrorCodes, OcpValidationError } from '../../../errors';
 import type { GetByContractIdParams } from '../../../types/common';
 import type { OcfEquityCompensationExercise } from '../../../types/native';
@@ -41,7 +42,7 @@ export function damlEquityCompensationExerciseDataToNative(d: Record<string, unk
     date: damlDateToDateString(d.date, 'equityCompensationExercise.date'),
     security_id: d.security_id,
     quantity: normalizeNumericString(typeof d.quantity === 'number' ? d.quantity.toString() : d.quantity),
-    ...(d.consideration_text ? { consideration_text: d.consideration_text as string } : {}),
+    ...(typeof d.consideration_text === 'string' ? { consideration_text: d.consideration_text } : {}),
     resulting_security_ids: Array.isArray(d.resulting_security_ids) ? (d.resulting_security_ids as string[]) : [],
     ...(Array.isArray(d.comments) && d.comments.length ? { comments: d.comments as string[] } : {}),
   };
@@ -61,6 +62,7 @@ export async function getEquityCompensationExerciseAsOcf(
 ): Promise<GetEquityCompensationExerciseAsOcfResult> {
   const { createArgument } = await readSingleContract(client, params, {
     operation: 'getEquityCompensationExerciseAsOcf',
+    expectedTemplateId: Fairmint.OpenCapTable.OCF.EquityCompensationExercise.EquityCompensationExercise.templateId,
   });
 
   const exerciseData = createArgument.ocf_data;

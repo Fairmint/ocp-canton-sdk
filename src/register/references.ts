@@ -1,13 +1,16 @@
 /**
  * What an OCF record points at, as `CapTable_Update` reads it (a port of `Fairmint.OpenCapTable.References`): the
  * references the ledger checks when a record is written, what it does to the securities it names, and the securities a
- * stock event ends and names as its outputs. References the ledger only stores (a document's related objects, a
- * financing's issuances, legends, ...) are not listed.
+ * stock event ends and names as its outputs. The IDs in a capitalization definition, which the ledger only stores, are
+ * not listed.
  */
 
 import { ENTITY_REGISTRY } from '../functions/OpenCapTable/capTable/batchTypes';
-import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
+import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { OcfObjectKey, UpdateOperation } from '../types/register';
+import { normalizeObjectType } from '../utils/planSecurityAliases';
+import { isRecord } from '../utils/typeConversions';
+import { ZERO_UUID } from '../utils/zeroUuidNormalization';
 
 /** The issuance kinds, of every instrument, whose `security_id` names a security. */
 export const ISSUANCE_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
@@ -34,6 +37,7 @@ const STOCK_CLASS_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
   'stockClassAuthorizedSharesAdjustment',
   'stockClassConversionRatioAdjustment',
   'stockClassSplit',
+  'valuation',
 ]);
 
 /** A record named by its entity kind and object ID. */
@@ -45,18 +49,39 @@ export interface RecordName {
 /** The references of one record that the ledger checks. */
 export interface RecordReferences {
   records: RecordName[];
+  /** The object IDs of a financing's issuances: OCF names no type, so an issuance of any instrument has each */
+  issuanceIds: string[];
   /** The security whose issuance must have the conversion or exercise trigger the record names, or `null` */
   triggerOf: string | null;
+  /** The security whose vesting terms must have the condition the record names, or `null` */
+  vestingConditionOf: string | null;
+}
+
+/** Whether a value names something: the all-zero UUID and an empty text stand for no reference. */
+function isName(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value !== ZERO_UUID;
 }
 
 function text(data: Record<string, unknown>, field: string): string[] {
   const value = data[field];
-  return typeof value === 'string' ? [value] : [];
+  return isName(value) ? [value] : [];
 }
 
 function texts(data: Record<string, unknown>, field: string): string[] {
   const value = data[field];
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  return Array.isArray(value) ? value.filter(isName) : [];
+}
+
+/** The classes that the conversion rights of a class, a warrant or a convertible convert into. */
+function conversionTargets(data: Record<string, unknown>): string[] {
+  const items = (field: string): unknown[] => (Array.isArray(data[field]) ? data[field] : []);
+  const rights = [
+    ...items('conversion_rights'),
+    ...[...items('conversion_triggers'), ...items('exercise_triggers')].map((trigger) =>
+      isRecord(trigger) ? trigger.conversion_right : undefined
+    ),
+  ];
+  return rights.flatMap((right) => (isRecord(right) ? text(right, 'converts_to_stock_class_id') : []));
 }
 
 function fieldsOf(data: object): Record<string, unknown> {
@@ -82,13 +107,32 @@ export function referencesOf(entityType: OcfEntityType, record: object): RecordR
   if (ISSUANCE_TYPES.has(entityType) && entityType !== 'convertibleIssuance') {
     name('vestingTerms', text(data, 'vesting_terms_id'));
   }
-  if (entityType === 'stockPlanPoolAdjustment' || entityType === 'stockPlanReturnToPool') {
+  if (entityType === 'stockClass' || entityType === 'warrantIssuance' || entityType === 'convertibleIssuance') {
+    name('stockClass', conversionTargets(data));
+  }
+  if (entityType === 'stockIssuance') name('stockLegendTemplate', texts(data, 'stock_legend_ids'));
+  if (
+    entityType === 'stockIssuance' ||
+    entityType === 'equityCompensationIssuance' ||
+    entityType === 'stockPlanPoolAdjustment' ||
+    entityType === 'stockPlanReturnToPool'
+  ) {
     name('stockPlan', text(data, 'stock_plan_id'));
   }
   if (entityType === 'issuerAuthorizedSharesAdjustment') name('issuer', text(data, 'issuer_id'));
   if (entityType === 'stockReissuance') name('stockClassSplit', text(data, 'split_transaction_id'));
+  if (entityType === 'document' && Array.isArray(data.related_objects)) {
+    for (const reference of data.related_objects as unknown[]) {
+      if (!isRecord(reference) || typeof reference.object_type !== 'string') continue;
+      const type = mapOcfObjectTypeToEntityType(normalizeObjectType(reference.object_type));
+      if (type !== null) name(type, text(reference, 'object_id'));
+    }
+  }
+  const issuanceIds = entityType === 'financing' ? texts(data, 'issuance_ids') : [];
   const triggers = entityType === 'convertibleConversion' || entityType === 'warrantExercise';
-  return { records, triggerOf: triggers ? (text(data, 'security_id')[0] ?? null) : null };
+  const conditions = entityType === 'vestingStart' || entityType === 'vestingEvent';
+  const on = text(data, 'security_id')[0] ?? null;
+  return { records, issuanceIds, triggerOf: triggers ? on : null, vestingConditionOf: conditions ? on : null };
 }
 
 /** The key of a record. */
@@ -123,7 +167,12 @@ export function usesOf(entityType: OcfEntityType, record: object): SecurityUse[]
   const uses = (kind: UseKind, ids: readonly string[]): SecurityUse[] =>
     [...new Set(ids)].map((securityId) => ({ securityId, kind }));
   const on = text(data, 'security_id');
-  if (entityType === 'vestingStart' || entityType === 'vestingEvent' || entityType === 'vestingAcceleration') {
+  if (
+    entityType === 'vestingStart' ||
+    entityType === 'vestingEvent' ||
+    entityType === 'vestingAcceleration' ||
+    entityType === 'stockPlanReturnToPool'
+  ) {
     return uses('names', on);
   }
   const event = INSTRUMENT_EVENT.exec(entityType)?.[2];

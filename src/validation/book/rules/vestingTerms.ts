@@ -1,12 +1,14 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
-import { objectOf, objectsOf } from '../records';
+import { objectOf, objectsOf, textOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
+import { formatUnits } from '../units';
 import { PORTION_TOLERANCE } from '../vestingGraph';
 
 /** Each VestingTerms object as a graph: OCF asks for a directed, acyclic one of which only one path is ever taken. */
 export function checkVestingTerms(book: Book, report: Reporter): void {
   for (const record of book.ofType('VESTING_TERMS')) {
+    checkSigns(record, report);
     const graph = book.vestingGraphOf(record.id);
     if (graph === undefined) continue;
     for (const { rule, conditionId, message, details } of graph.issues) {
@@ -38,5 +40,28 @@ export function checkVestingTerms(book: Book, report: Reporter): void {
         : '';
       reportTotal('vesting_terms_below_whole', 'only a part', hint);
     }
+  }
+}
+
+/** OCF allows a negative portion or quantity and does not say what it means. */
+function checkSigns(record: BookRecord, report: Reporter): void {
+  for (const condition of objectsOf(record.data, 'vesting_conditions')) {
+    const conditionId = textOf(condition, 'id') ?? '';
+    const portion = objectOf(condition, 'portion');
+    const [numerator, denominator] = [unitsOf(portion ?? {}, 'numerator'), unitsOf(portion ?? {}, 'denominator')];
+    const quantity = portion === undefined ? unitsOf(condition, 'quantity') : undefined;
+    const isNegative =
+      numerator !== undefined && denominator !== undefined ? numerator * denominator < 0n : (quantity ?? 0n) < 0n;
+    if (!isNegative) continue;
+    const value =
+      quantity === undefined
+        ? `${formatUnits(numerator ?? 0n)}/${formatUnits(denominator ?? 0n)}`
+        : formatUnits(quantity);
+    report.add('negative_quantity', {
+      record,
+      subject: `${record.subject}/${conditionId}`,
+      message: `The condition ${conditionId} of ${record.subject} vests a negative amount: ${value}`,
+      details: { conditionId, value },
+    });
   }
 }

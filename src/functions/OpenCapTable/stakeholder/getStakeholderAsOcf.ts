@@ -45,27 +45,23 @@ function damlContactInfoToNative(damlInfo: Fairmint.OpenCapTable.OCF.Stakeholder
 
   const name: Name = {
     legal_name: damlInfo.name.legal_name,
-    ...(damlInfo.name.first_name ? { first_name: damlInfo.name.first_name } : {}),
-    ...(damlInfo.name.last_name ? { last_name: damlInfo.name.last_name } : {}),
+    ...(typeof damlInfo.name.first_name === 'string' ? { first_name: damlInfo.name.first_name } : {}),
+    ...(typeof damlInfo.name.last_name === 'string' ? { last_name: damlInfo.name.last_name } : {}),
   };
-  const phones: Phone[] = damlInfo.phone_numbers.map(damlPhoneToNative);
-  const emails: Email[] = damlInfo.emails.map(damlEmailToNative);
-  return {
-    name,
-    phone_numbers: phones,
-    emails,
-  };
+  return { name, ...damlContactInfoWithoutNameToNative(damlInfo) };
 }
 
 function damlContactInfoWithoutNameToNative(
-  damlInfo: Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfoWithoutName
+  damlInfo: Pick<Fairmint.OpenCapTable.OCF.Stakeholder.OcfContactInfo, 'phone_numbers' | 'emails'>
 ): ContactInfoWithoutName {
-  const phones: Phone[] = damlInfo.phone_numbers.map(damlPhoneToNative);
-  const emails: Email[] = damlInfo.emails.map(damlEmailToNative);
-  return {
-    phone_numbers: phones,
-    emails,
-  };
+  const phoneNumbers = damlInfo.phone_numbers?.map(damlPhoneToNative);
+  const emails = damlInfo.emails?.map(damlEmailToNative);
+  if (emails !== undefined) return { ...(phoneNumbers !== undefined ? { phone_numbers: phoneNumbers } : {}), emails };
+  if (phoneNumbers !== undefined) return { phone_numbers: phoneNumbers };
+  throw new OcpValidationError('contactInfo', 'Contact details have neither phone numbers nor e-mail addresses', {
+    code: OcpErrorCodes.REQUIRED_FIELD_MISSING,
+    receivedValue: damlInfo,
+  });
 }
 
 export function damlStakeholderDataToNative(
@@ -98,12 +94,8 @@ export function damlStakeholderDataToNative(
   const nameRecord = nameData as Record<string, unknown>;
   const name: Name = {
     legal_name: legalName,
-    ...(typeof nameRecord.first_name === 'string' && nameRecord.first_name.length > 0
-      ? { first_name: nameRecord.first_name }
-      : {}),
-    ...(typeof nameRecord.last_name === 'string' && nameRecord.last_name.length > 0
-      ? { last_name: nameRecord.last_name }
-      : {}),
+    ...(typeof nameRecord.first_name === 'string' ? { first_name: nameRecord.first_name } : {}),
+    ...(typeof nameRecord.last_name === 'string' ? { last_name: nameRecord.last_name } : {}),
   };
   const relationships: StakeholderRelationshipType[] = Array.isArray(dAny.current_relationships)
     ? (dAny.current_relationships as string[]).map((r) =>
@@ -115,7 +107,7 @@ export function damlStakeholderDataToNative(
     id,
     name,
     stakeholder_type: damlStakeholderTypeToNative(damlData.stakeholder_type),
-    ...(damlData.issuer_assigned_id ? { issuer_assigned_id: damlData.issuer_assigned_id } : {}),
+    ...(typeof damlData.issuer_assigned_id === 'string' ? { issuer_assigned_id: damlData.issuer_assigned_id } : {}),
     current_relationships: relationships,
     ...(dAny.current_status
       ? {

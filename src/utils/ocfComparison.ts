@@ -10,6 +10,7 @@
 import { isImpliedConversionRightTypePair } from './conversionRightType';
 import { canonicalizeNumeric10 } from './numeric10';
 import { tryIsoDateToDateString } from './typeConversions';
+import { OPTIONAL_REFERENCE_FIELDS } from './zeroUuidNormalization';
 
 /**
  * Default internal fields added by the database/SDK that should be ignored during comparison.
@@ -196,7 +197,6 @@ function isSameNumberAcrossTypes(a: unknown, b: unknown): boolean {
  * Handles OCF-specific patterns where empty/null/placeholder values should match:
  *
  * - Null, undefined
- * - Empty strings, which the writer drops; a string of spaces is stored, so it counts as a value
  * - Empty arrays or arrays where all elements are undefined-like
  * - Empty objects or objects where all values are undefined-like
  *
@@ -206,8 +206,6 @@ function isSameNumberAcrossTypes(a: unknown, b: unknown): boolean {
 function isUndefinedLike(value: unknown): boolean {
   // Null or undefined
   if (value === undefined || value === null) return true;
-
-  if (value === '') return true;
 
   // Arrays: treat as undefined-like if empty or every element is undefined-like
   if (Array.isArray(value)) {
@@ -227,9 +225,15 @@ function isUndefinedLike(value: unknown): boolean {
   return false;
 }
 
+/** The value of a field as the writer keeps it: an empty text counts, but an empty optional reference is none. */
+function fieldValue(object: Readonly<Record<string, unknown>>, field: string): unknown {
+  const value = object[field];
+  return value === '' && OPTIONAL_REFERENCE_FIELDS.has(field) ? undefined : value;
+}
+
 /**
- * Pair up two arrays for comparison. When one is longer only by undefined-like elements (an empty comment),
- * which the writer drops, those are left out wherever they stand so the remaining elements line up.
+ * Pair up two arrays for comparison. When one is longer only by undefined-like elements, which the writer drops, those
+ * are left out wherever they stand so the remaining elements line up.
  */
 function alignArrays(a: readonly unknown[], b: readonly unknown[]): [readonly unknown[], readonly unknown[]] {
   if (a.length === b.length) return [a, b];
@@ -709,8 +713,8 @@ export function ocfCompare(a: unknown, b: unknown, options?: OcfComparisonOption
 
       // Check if all keys match
       for (const key of allKeys) {
-        const childValA = objA[key];
-        const childValB = objB[key];
+        const childValA = fieldValue(objA, key);
+        const childValB = fieldValue(objB, key);
         const childPath = path ? `${path}.${key}` : key;
 
         if (isSchemaDefaultEquivalentWithContext(childPath, childValA, childValB, cmpContext)) continue;
@@ -861,8 +865,8 @@ export function diffOcfObjects(
 
     for (const key of keys) {
       const subPath = path ? `${path}.${key}` : key;
-      const av = objA[key];
-      const bv = objB[key];
+      const av = fieldValue(objA, key);
+      const bv = fieldValue(objB, key);
 
       if (isSchemaDefaultEquivalentWithContext(subPath, av, bv, cmpContext)) continue;
       if (key === 'type' && isImpliedConversionRightTypePair(objA, objB)) continue;
