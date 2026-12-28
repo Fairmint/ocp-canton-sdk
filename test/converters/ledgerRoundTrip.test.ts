@@ -231,23 +231,11 @@ describe('ledger round trip', () => {
     const range = (start: string, end: string) => ({ starting_share_number: start, ending_share_number: end });
     const source = {
       ...stockIssuance,
-      share_numbers_issued: [
-        range('0.0', '+0'),
-        range('0', '100'),
-        range('9', '3'),
-        range('-1', '100'),
-        range('0.5', '1'),
-      ],
+      share_numbers_issued: [range('+201', '300.0'), range('1', '100'), range('150', '150')],
     };
     const readBack = expectConvergentRoundTrip('stockIssuance', source);
 
-    expect(readBack.share_numbers_issued).toEqual([
-      range('0', '0'),
-      range('0', '100'),
-      range('9', '3'),
-      range('-1', '100'),
-      range('0.5', '1'),
-    ]);
+    expect(readBack.share_numbers_issued).toEqual([range('201', '300'), range('1', '100'), range('150', '150')]);
     const without = { ...source, share_numbers_issued: source.share_numbers_issued.slice(1) };
     expect(replicationEdits('stockIssuance', without, readBack)).toBe(1);
   });

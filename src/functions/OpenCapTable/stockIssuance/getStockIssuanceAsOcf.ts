@@ -67,12 +67,12 @@ function damlShareNumberRangeToNative(value: unknown, index: number): ShareNumbe
   const fieldPath = `stockIssuance.share_numbers_issued[${index}]`;
   const range = requireStockIssuanceCollectionRecord(value, fieldPath);
   return {
-    starting_share_number: requireStockIssuanceCollectionString(
-      range.starting_share_number,
+    starting_share_number: normalizeNumericString(
+      requireStockIssuanceCollectionString(range.starting_share_number, `${fieldPath}.starting_share_number`),
       `${fieldPath}.starting_share_number`
     ),
-    ending_share_number: requireStockIssuanceCollectionString(
-      range.ending_share_number,
+    ending_share_number: normalizeNumericString(
+      requireStockIssuanceCollectionString(range.ending_share_number, `${fieldPath}.ending_share_number`),
       `${fieldPath}.ending_share_number`
     ),
   };

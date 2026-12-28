@@ -362,7 +362,7 @@ describe('a consolidation of lots from both sides of a split day', () => {
     const all = 2n ** 80n - 1n;
     const start = performance.now();
     const merge = (quantity: bigint) =>
-      merged(`${quantity}`, lots, [...split(3), authorize('enough', `${all * 4n}`, { date: D })]);
+      merged(`${quantity}`, lots, [...split(3).slice(0, 1), authorize('enough', `${all * 4n}`, { date: D })]);
     expect(merge(all)).toEqual([]);
     expect(merge(all * 2n)).toEqual(['quantity_mismatch_uncertain?']);
     expect(merge(all * 3n + 1n)).toEqual(['consolidation_sum']);
@@ -917,7 +917,7 @@ describe('transfers in units that are not known', () => {
       ...sources.flatMap((id) => [grant(id), sale(`sale-${id}`, id)]),
       grant('t', { quantity, date, stakeholder_id: 'bob' }),
       ...more,
-    ]).filter((rule) => !['output_after_event?', 'plan_split_ambiguous?'].includes(rule));
+    ]).filter((rule) => !['output_after_event?', 'plan_split_ambiguous?', 'grant_class_unclear?'].includes(rule));
 
   it('may be scaled by a split of any class of the plan', () => {
     const between = split(2, '2021-01-05');

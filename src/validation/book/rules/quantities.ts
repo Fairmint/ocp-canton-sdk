@@ -178,6 +178,13 @@ function issuedTo(id: string, source: SecurityTimeline, book: Book): Units | und
     : issued.units;
 }
 
+/** OCF calls a convertible transfer "a transfer or secondary sale", and its amount "monetary value transferred". */
+function priceDoubt({ action }: BookEvent, family: SecurityTimeline['family']): string | undefined {
+  return family === 'convertible' && action === 'transfer'
+    ? 'the amount may be the price of the sale, not the principal'
+    : undefined;
+}
+
 function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book, report: Reporter): void {
   const { draw } = step;
   if (draw === undefined || movesNothing(event)) return;
@@ -190,7 +197,7 @@ function checkDraw(event: BookEvent, { security, step }: EventEffect, book: Book
   // A converted quantity of a convertible counts security units, while the convertible holds money.
   const ownUncertainty = countsOtherUnits(event)
     ? 'the converted quantity may count something other than the principal'
-    : (step.uncertainty ?? book.unitsDoubt(family, security.issuedOn, step.date));
+    : (step.uncertainty ?? priceDoubt(event, family) ?? book.unitsDoubt(family, security.issuedOn, step.date));
   const uncertainty =
     ownUncertainty ?? balance?.uncertainty ?? book.unitsDoubt(family, step.date, balanceOn ?? step.date);
 
@@ -523,7 +530,7 @@ function checkTransferResults(event: BookEvent, book: Book, report: Reporter): v
       expected,
       actual,
       message: `${record.subject} transfers ${formatUnits(quantity.units)}, but its results hold ${formatUnits(actual)}`,
-      uncertainty: transferDoubt(source, results, date, book),
+      uncertainty: transferDoubt(source, results, date, book) ?? priceDoubt(event, source.family),
     },
     report
   );

@@ -1,5 +1,6 @@
 import { OcpValidationError } from '../../src/errors';
 import { convertToDaml } from '../../src/functions/OpenCapTable/capTable/ocfToDaml';
+import { stockIssuance } from '../register/bookFixtures';
 
 const money = { amount: '100', currency: 'USD' };
 const customRight = {
@@ -92,6 +93,14 @@ const range = (start_date: string, end_date: string) => ({
 
 type EntityType = Parameters<typeof convertToDaml>[0];
 
+const numbered = (...ranges: Array<[string, string]>) => ({
+  ...stockIssuance({ quantity: '20' }),
+  share_numbers_issued: ranges.map(([starting_share_number, ending_share_number]) => ({
+    starting_share_number,
+    ending_share_number,
+  })),
+});
+
 function refusal(entityType: EntityType, data: object): OcpValidationError | undefined {
   try {
     convertToDaml(entityType, data as never);
@@ -134,6 +143,11 @@ describe('values the contract refuses are refused first, naming the field', () =
       stockClass('1', 'CLS'),
       'conversion_rights[0].converts_to_stock_class_id',
     ],
+    ['a share number below 1', 'stockIssuance', numbered(['0', '0']), 'share_numbers_issued[0].starting_share_number'],
+    ['a share number with a fraction', 'stockIssuance', numbered(['1', '2.5']), 'issued[0].ending_share_number'],
+    ['a reversed range of share numbers', 'stockIssuance', numbered(['1', '2'], ['5', '4']), 'issued[1].ending'],
+    ['overlapping share numbers', 'stockIssuance', numbered(['10', '20'], ['1', '10']), 'share_numbers_issued[0]'],
+    ['a date in the year 0', 'stockIssuance', { ...numbered(), date: '0000-02-29' }, 'stockIssuance.date'],
     ['an empty path', 'document', document({ path: '' }), 'document.path'],
     ['an absolute path', 'document', document({ path: '/a.pdf' }), 'document.path'],
     ['a path on a drive', 'document', document({ path: 'C:\\a.pdf' }), 'document.path'],
@@ -146,6 +160,7 @@ describe('values the contract refuses are refused first, naming the field', () =
   });
 
   test.each<[string, EntityType, object]>([
+    ['share numbers in any order', 'stockIssuance', numbered(['11', '20.0'], ['+1', '10'], ['21', '21'])],
     ['a range of one day', 'warrantIssuance', warrant(range('2024-02-01', '2024-02-01'))],
     [
       'a ratio of zero',

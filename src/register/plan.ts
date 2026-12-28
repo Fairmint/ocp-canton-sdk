@@ -210,7 +210,10 @@ function unitKey({ record }: Unit, stockSecurities: ReadonlySet<string>): UnitKe
 }
 
 /** The units of a book, and the records that the ledger takes only in one update. */
-function buildUnits(records: readonly SourceRecord[]): { units: Unit[]; together: SourceRecord[][] } {
+function buildUnits(
+  records: readonly SourceRecord[],
+  known: ReadonlySet<string>
+): { units: Unit[]; together: SourceRecord[][] } {
   const issuances = new Map<string, SourceRecord>();
   for (const record of records) {
     const securityId = record.entityType === 'stockIssuance' ? field(record.data, 'security_id') : null;
@@ -249,6 +252,7 @@ function buildUnits(records: readonly SourceRecord[]): { units: Unit[]; together
     .map((record) => {
       const unit = { record, ...outputsOf(record) };
       const refusal =
+        missingReference(unit, known) ??
         disputeOver(record, issuances, claims.disputed) ??
         missingResult(unit, issuances) ??
         unitsRefusal(unit, issuances, splitDates) ??
@@ -351,6 +355,18 @@ function disputeOver(
     : `Several events result in security ${disputedId}, but the balance of an event, or the result of a consolidation, holds what that one event left`;
 }
 
+/** Why the ledger refuses a unit for what its records name; `undefined` when the source has all of it. */
+function missingReference(unit: Unit, known: ReadonlySet<string>): string | undefined {
+  for (const { entityType, data } of membersOf(unit)) {
+    const { records, issuanceIds } = referencesOf(entityType, data);
+    const missing = records.find((name) => !known.has(keyOf(name.entityType, name.objectId)));
+    if (missing !== undefined) return `The source has no ${missing.entityType} ${missing.objectId}, which it names`;
+    const missingId = issuanceIds.find((id) => ![...ISSUANCE_TYPES].some((type) => known.has(keyOf(type, id))));
+    if (missingId !== undefined) return `The source has no issuance ${missingId}, which it names`;
+  }
+  return undefined;
+}
+
 /** Why an event cannot be written without a stock issuance; a conversion or a reissuance may name other instruments. */
 function missingResult(
   { record: { entityType, data }, resulting, balance }: Unit,
@@ -413,12 +429,16 @@ interface Holdings {
  * Why the ledger refuses an event for what it leaves of its lot (`StockEvents.checkBalance`): the lot's quantity goes
  * through its class's splits exactly, a split comes first on its day, and what the event does not take is its balance.
  */
-function quantityRefusal({ record, balance }: Unit, { issuances, securities, splits }: Holdings): string | undefined {
+function quantityRefusal(
+  { record, resulting, balance }: Unit,
+  { issuances, securities, splits }: Holdings
+): string | undefined {
   const { entityType, data } = record;
   const balanceId = namedBalance(entityType, data);
   if (balanceId !== null && !securities.has(balanceId)) {
     return `The source has no stock issuance of its balance security ${balanceId}`;
   }
+  if (entityType === 'stockConsolidation') return consolidationRefusal(data, resulting, issuances, splits);
   const taken = field(data, entityType === 'stockConversion' ? 'quantity_converted' : 'quantity');
   const [sourceId] = consumedSecurities(entityType, data);
   const lot = sourceId === undefined ? undefined : issuances.get(sourceId);
@@ -445,6 +465,32 @@ function quantityRefusal({ record, balance }: Unit, { issuances, securities, spl
     : `It takes ${taken} of the ${held} shares that security ${sourceId} holds on ${through}, but ${said}${splitNote}`;
 }
 
+/** Why the ledger refuses a consolidation: within one class its result holds exactly the sum of its lots on its date. */
+function consolidationRefusal(
+  data: SourceRecord['data'],
+  resulting: readonly SourceRecord[],
+  issuances: ReadonlyMap<string, SourceRecord>,
+  splits: Holdings['splits']
+): string | undefined {
+  const date = field(data, 'date') ?? '';
+  const [written] = resulting;
+  const lots = consumedSecurities('stockConsolidation', data).map(
+    (id) => issuances.get(id)?.data as OcfStockIssuance | undefined
+  );
+  if (written === undefined || lots.includes(undefined)) return undefined;
+  const result = written.data as OcfStockIssuance;
+  if (lots.some((lot) => lot?.stock_class_id !== result.stock_class_id)) return undefined;
+  const ofClass = splits.get(result.stock_class_id) ?? [];
+  let held = 0n;
+  for (const lot of lots) {
+    if (lot === undefined || toUnits(lot.quantity) < 0n) return undefined;
+    held += toUnits(scaleQuantityAcross(lot.quantity, ofClass, lot.date, maxDate(lot.date, date)));
+  }
+  return held === toUnits(result.quantity)
+    ? undefined
+    : `Its lots hold ${fromUnits(held)} shares on ${date}, but its result ${result.security_id} holds ${result.quantity}`;
+}
+
 /** The lots issued after the date of an event that takes shares of them, by their issuances. */
 function lotsAhead({ entityType, data }: SourceRecord, issuances: ReadonlyMap<string, SourceRecord>): SourceRecord[] {
   // A retraction and a reissuance state no quantity
@@ -462,11 +508,14 @@ function unitsRefusal(
   splitDates: SplitDates
 ): string | undefined {
   const { entityType, data } = record;
-  // A reissuance states no quantity, and a transfer's is compared with every result's, also one it only names
+  // A reissuance states no quantity, a conversion's is compared with its balance's alone, and a transfer's is compared
+  // with every result's, also one it only names
   const named =
     entityType === 'stockTransfer'
       ? resultingSecurities(entityType, data).flatMap((securityId) => issuances.get(securityId) ?? [])
-      : resulting;
+      : entityType === 'stockConversion'
+        ? resulting.filter((lot) => field(lot.data, 'security_id') === namedBalance(entityType, data))
+        : resulting;
   const outputs = entityType === 'stockReissuance' ? [] : [...named, ...(balance === null ? [] : [balance])];
   for (const lot of [...lotsAhead(record, issuances), ...outputs]) {
     const between = splitBetween(record, lot, splitDates);
@@ -536,10 +585,16 @@ function needsOf(sorted: readonly Unit[]): Needs[] {
       if (other !== undefined && other !== place) needed.add(other);
     };
     for (const { entityType, data } of membersOf(unit)) {
-      const { records, triggerOf } = referencesOf(entityType, data);
+      const { records, issuanceIds, triggerOf } = referencesOf(entityType, data);
       for (const { entityType: type, objectId } of records) {
-        // Classes may convert into each other
-        need(entityType === 'stockClass' ? results : before, writers.get(keyOf(type, objectId)));
+        // Classes may convert into each other, and documents may relate to each other
+        need(
+          entityType === 'stockClass' || entityType === 'document' ? results : before,
+          writers.get(keyOf(type, objectId))
+        );
+      }
+      for (const id of issuanceIds) {
+        for (const type of ISSUANCE_TYPES) need(before, writers.get(keyOf(type, id)));
       }
       // What an event names and does not write exists before it
       for (const { securityId, kind } of usesOf(entityType, data)) {
@@ -659,7 +714,10 @@ export function planBook(source: Iterable<unknown>, options: PlanBookOptions = {
   const [issuer, ...otherIssuers] = records.filter(({ entityType }) => entityType === 'issuer');
   for (const other of otherIssuers) leaveOut(other, 'A cap table has one issuer');
 
-  const { units, together } = buildUnits(records.filter(({ entityType }) => entityType !== 'issuer'));
+  const { units, together } = buildUnits(
+    records.filter(({ entityType }) => entityType !== 'issuer'),
+    new Set(records.map(({ entityType, id }) => keyOf(entityType, id)))
+  );
 
   const updates: UpdateOperation[][] = [];
   let current: UpdateOperation[] = [];

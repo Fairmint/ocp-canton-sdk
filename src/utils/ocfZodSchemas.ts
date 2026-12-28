@@ -406,6 +406,14 @@ function createSchemaForObjectType(objectType: OcfSchemaObjectType): ZodType<Rec
     const valid = validator(value);
     if (valid) return;
 
+    // The schema says so with a `not`, whose error names neither field.
+    if (objectType === 'STOCK_PLAN' && 'stock_class_id' in value && 'stock_class_ids' in value) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['stock_class_id'],
+        message: 'Give stock_class_ids or the deprecated stock_class_id, not both',
+      });
+    }
     const errors = validator.errors ?? [];
     for (const error of errors) {
       ctx.addIssue({

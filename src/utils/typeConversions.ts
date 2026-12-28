@@ -85,6 +85,15 @@ function requireIsoDate(value: unknown, fieldPath: string): string {
   const date = tryIsoDateToDateString(value);
   if (date !== null) return date;
 
+  // OCF's calendar has a year 0000, a leap year, and Daml's starts at 0001.
+  if (value.startsWith('0000') && tryIsoDateToDateString(`2000${value.slice(4)}`) !== null) {
+    throw new OcpValidationError(fieldPath, 'The contract cannot store a date before the year 0001', {
+      code: OcpErrorCodes.OUT_OF_RANGE,
+      classification: 'contract_limit',
+      receivedValue: value,
+    });
+  }
+
   throw new OcpValidationError(fieldPath, `Expected a valid ${DATE_EXPECTED_TYPE}`, {
     expectedType: DATE_EXPECTED_TYPE,
     receivedValue: value,

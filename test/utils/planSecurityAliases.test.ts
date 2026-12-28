@@ -633,24 +633,6 @@ describe('PlanSecurity alias utilities', () => {
       expect(() => normalizeOcfData(input)).toThrow('Conflicting stock consolidation resulting security IDs');
     });
 
-    it('canonicalizes stock conversion quantity to quantity_converted', async () => {
-      const input = {
-        object_type: 'TX_STOCK_CONVERSION',
-        id: 'stock-conversion-1',
-        date: '2024-01-15',
-        security_id: 'sec-1',
-        quantity: '100',
-        resulting_security_ids: ['sec-new-1'],
-      };
-
-      const result = normalizeOcfData(input);
-      const resultRecord = result;
-      await validateOcfObject(resultRecord);
-
-      expect(resultRecord.quantity_converted).toBe('100');
-      expect(resultRecord).not.toHaveProperty('quantity');
-    });
-
     it('canonicalizes stock class split legacy ratio fields to split_ratio', async () => {
       const input = {
         object_type: 'TX_STOCK_CLASS_SPLIT',

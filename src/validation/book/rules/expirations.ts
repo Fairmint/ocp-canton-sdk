@@ -25,7 +25,7 @@ export function checkExpirations(book: Book, report: Reporter, options: Validate
     }
     if (security.family === 'equity_compensation' && exercises.length > 0) {
       const changes = statuses.get(security.stakeholderId ?? '') ?? [];
-      if (changes.length > 0) checkTerminationWindows(security, exercises, changes, report);
+      if (changes.length > 0) checkTerminationWindows(security, exercises, changes, book, report);
     }
   }
 }
@@ -84,6 +84,7 @@ function checkTerminationWindows(
   { securityId, issuance }: SecurityTimeline,
   exercises: readonly SecurityStep[],
   changes: readonly BookRecord[],
+  book: Book,
   report: Reporter
 ): void {
   const windows = objectsOf(issuance.data, 'termination_exercise_windows');
@@ -93,10 +94,19 @@ function checkTerminationWindows(
     const { date } = record;
     if (date === undefined) continue;
     // The status in force: a holder who came back has no window running.
-    const change = changes[countPrefix(changes, (candidate) => (candidate.date ?? '') <= date) - 1];
+    const through = countPrefix(changes, (candidate) => (candidate.date ?? '') <= date);
+    const change = changes[through - 1];
     const status = textOf(change?.data ?? {}, 'new_status');
     if (change?.date === undefined || status === undefined) continue;
+    // OCF does not order the events of a day, so two statuses of one day leave none in force (`status_conflict`).
     const terminatedOn = change.date;
+    const sameDay = changes.slice(
+      countPrefix(changes, (other) => (other.date ?? '') < terminatedOn),
+      through
+    );
+    if (sameDay.some(({ data }) => textOf(data, 'new_status') !== status)) continue;
+    // A new grant made after its holder left has no window from that day. A balance or transferred grant keeps its own.
+    if (issuance.date !== undefined && issuance.date > terminatedOn && !book.claims.has(securityId)) continue;
 
     let closesOn: string | undefined;
     for (const window of windows) {

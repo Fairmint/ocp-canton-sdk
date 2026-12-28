@@ -37,9 +37,9 @@ export const OCF_BOOK_RULES = {
   missing_stock_class: error('prose', 'A stock class id names no stock class.'),
   missing_stock_plan: error('prose', 'A stock_plan_id names no stock plan.'),
   missing_vesting_terms: error('prose', 'A vesting_terms_id that applies names no vesting terms.'),
-  ignored_vesting_terms_missing: warning(
-    'prose',
-    'A vesting_terms_id names no vesting terms, but explicit vestings replace it.'
+  ignored_vesting_terms_missing: error(
+    'ledger',
+    'A vesting_terms_id names no vesting terms. Explicit vestings replace it, but the register refuses the name.'
   ),
   missing_stock_legend: error('prose', 'A stock legend id names no legend template.'),
   missing_conversion_target: error('prose', 'A conversion right converts to a stock class that does not exist.'),
@@ -47,6 +47,10 @@ export const OCF_BOOK_RULES = {
   grant_without_class_or_plan: warning(
     'prose',
     'Equity compensation names neither a stock class nor a stock plan, so nothing tells which shares it is for.'
+  ),
+  grant_class_unclear: warning(
+    'prose',
+    'Equity compensation names no stock class, and its plan has several, so nothing tells which shares it is for.'
   ),
   plan_excludes_class: warning('prose', 'Securities issued from a plan are of a class the plan does not list.'),
   class_converts_to_itself: error('prose', 'A stock class has a conversion right into itself.'),
@@ -80,6 +84,10 @@ export const OCF_BOOK_RULES = {
   // References that may name any kind of object
   missing_document_object: error('prose', 'A document relates to an object that does not exist.'),
   missing_financing_issuance: error('prose', 'A financing names an issuance that does not exist.'),
+  financing_issuance_ambiguous: warning(
+    'prose',
+    'A financing names an issuance ID that issuances of different types share; OCF gives no way to say which.'
+  ),
   financing_shared_issuance: warning('prose', 'Two financings name the same issuance.'),
   missing_capitalization_target: error(
     'prose',
@@ -110,6 +118,10 @@ export const OCF_BOOK_RULES = {
     'A resulting or balance security is dated more than a week after the event that creates it.'
   ),
   release_settlement_before_release: warning('prose', 'A release settles before its own date.'),
+  same_day_totals_differ: warning(
+    'prose',
+    'Two adjustments of one day set different totals. OCF dates have no time, so nothing says which one is in force.'
+  ),
   adjustment_before_definition: warning('prose', 'A class or plan changes before its board approval date.'),
 
   // End of a security
@@ -358,7 +370,7 @@ export const OCF_BOOK_RULES = {
     'accounting',
     'The share numbers of an issuance do not match its quantity, which has a fraction of a share.'
   ),
-  placeholder_share_range: warning('prose', 'A range of share numbers is 0 to 0, which names no share.'),
+  placeholder_share_range: error('prose', 'A range of share numbers is 0 to 0, which names no share.'),
   share_numbers_reused: warning('prose', 'Two outstanding securities of a stock class have the same share number.'),
   successor_share_numbers: warning('prose', 'A successor has share numbers that its source did not have.'),
   share_numbers_lost: warning('prose', 'A source has share numbers, but none of its successors has any.'),
@@ -378,14 +390,35 @@ export const OCF_BOOK_RULES = {
 
   // Dates
   transaction_after_as_of: warning('prose', 'A transaction is dated after the asOf date.'),
+  placeholder_date: warning(
+    'accounting',
+    'The issuer was formed on 1970-01-01, which is what a database writes for a date that was never entered.'
+  ),
+  formation_after_as_of: warning('prose', 'The issuer was formed after the asOf date.'),
   before_formation: warning('prose', 'Transactions are dated more than 31 days before the issuer was formed.'),
   approval_after_transaction: warning('prose', 'A transaction was approved after its own date.'),
+  valuation_without_board_approval: warning(
+    'prose',
+    'A 409A valuation has no board_approval_date, which OCF calls essential for one.'
+  ),
+  issued_before_plan_approval: warning(
+    'accounting',
+    'A security was issued from a plan more than 31 days before the board approved the plan. OCF states no order of these dates.'
+  ),
   issued_before_class_approval: warning(
     'prose',
     'Stock was issued more than 31 days before the board approved its class.'
   ),
-  repricing_without_price: warning('prose', 'A repricing is of compensation that has no exercise price.'),
+  repricing_without_price: warning(
+    'prose',
+    'A repricing is of compensation that has neither an exercise price nor a base price.'
+  ),
+  status_conflict: warning('prose', 'Status events of one day give a stakeholder different statuses.'),
   status_unchanged: warning('prose', 'A stakeholder status event states the status that was already in force.'),
+  relationship_unchanged: warning(
+    'prose',
+    'A relationship event starts what had already started, ends what had already ended, or starts and ends the same.'
+  ),
   current_status_differs: warning(
     'prose',
     "A stakeholder's current_status is not the one that its latest status event sets."
@@ -400,7 +433,7 @@ export const OCF_BOOK_RULES = {
   seniority_below_highest: warning('prose', 'A convertible has a seniority below 1, which OCF calls the highest.'),
   option_grant_type_conflict: warning(
     'prose',
-    'An option_grant_type is not what the compensation_type says. INTL never is, as there is no such compensation_type.'
+    'An option_grant_type is not what the compensation_type says. INTL goes with a plain OPTION.'
   ),
   relationship_conflict: warning(
     'prose',

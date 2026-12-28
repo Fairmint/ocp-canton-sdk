@@ -133,6 +133,19 @@ describe('planBook', () => {
     ]);
   });
 
+  it('leaves out a record that names a definition the source does not have', () => {
+    const adjustment = {
+      object_type: 'TX_STOCK_CLASS_AUTHORIZED_SHARES_ADJUSTMENT',
+      id: 'ADJ',
+      date: '2024-01-01',
+      stock_class_id: 'NONE',
+      new_shares_authorized: '1000',
+    };
+    const { updates, unplanned } = planBook([...DEFINITIONS, adjustment]);
+    expect(updates.flat().map(shape)).not.toContain('ADJ');
+    expect(unplanned).toMatchObject([{ objectId: 'ADJ', reason: 'The source has no stockClass NONE, which it names' }]);
+  });
+
   it.each([
     ['after', '2024-05-31', '2024-06-01'],
     ['before', '2024-06-01', '2024-05-31'],
@@ -144,6 +157,7 @@ describe('planBook', () => {
       lot('ISS-B1', 'S-B1', issueDate),
       stockClassSplit('SPLIT', 'CLS-A', '2024-06-01'),
       stockClassSplit('SPLIT-OTHER', 'CLS-B', '2024-05-31'),
+      stockClass('CLS-B'),
     ]);
     expect(updates.flat().map(shape)).not.toContain('TR-1(ISS-B1)');
     expect(unplanned).toMatchObject([

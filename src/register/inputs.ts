@@ -36,6 +36,7 @@ import {
   consumedSecurities,
   createdRecords,
   ISSUANCE_TYPES,
+  namedBalance,
   nonStockBalanceOf,
   objectKeyOf,
   outputSecurities,
@@ -175,6 +176,15 @@ class InputCollector {
     else if (!this.createdSecurities.has(securityId)) this.miss('security', securityId);
   }
 
+  /** Give the issuance with an object ID, of whichever instrument has one the update leaves in the book. */
+  private anyIssuance(id: string): void {
+    const types = [...ISSUANCE_TYPES];
+    if (types.some((type) => this.createdKeys.has(`${type}:${id}`))) return;
+    const found = types.find((type) => !this.deleted.has(`${type}:${id}`) && this.index.record(type, id) !== null);
+    if (found === undefined) this.miss('record', id);
+    else this.record(found, id);
+  }
+
   shard(namespace: IdNamespace, id: string): void {
     const shard = this.index.shardFor(claimHash(namespace, id));
     if (shard === null) this.miss('shard', `${namespace} ${id}`);
@@ -213,11 +223,13 @@ class InputCollector {
 
   private references(entityType: OcfEntityType, data: object, old?: object): void {
     const made = old === undefined ? null : referencesOf(entityType, old);
-    const { records, triggerOf, vestingConditionOf } = referencesOf(entityType, data);
+    const { records, issuanceIds, triggerOf, vestingConditionOf } = referencesOf(entityType, data);
     for (const { entityType: type, objectId } of records) {
       if (made?.records.some((known) => known.entityType === type && known.objectId === objectId) === true) continue;
       this.record(type, objectId);
     }
+    const namedBefore = new Set(made?.issuanceIds);
+    for (const id of issuanceIds) if (!namedBefore.has(id)) this.anyIssuance(id);
     if (triggerOf !== null) this.issuance(triggerOf);
     const condition = (record: object | undefined): unknown =>
       (record as { vesting_condition_id?: unknown } | undefined)?.vesting_condition_id;
@@ -284,10 +296,13 @@ class InputCollector {
         )
       );
     const [before, after] = [usesOf(entityType, old), usesOf(entityType, next)];
-    if (JSON.stringify(before) !== JSON.stringify(after)) {
+    const usesDiffer = JSON.stringify(before) !== JSON.stringify(after);
+    // The ledger keeps the dates of what ends a security and of what acts on it
+    const isDated = after.some(({ kind }) => kind === 'ends' || kind === 'acts');
+    if (usesDiffer || (isDated && !same('date'))) {
       for (const { securityId } of [...before, ...after]) this.security(securityId);
-      this.leaveResults(before);
     }
+    if (usesDiffer) this.leaveResults(before);
     if (ISSUANCE_TYPES.has(entityType)) {
       this.editIssuance(entityType, old as OcfStockIssuance, next as OcfStockIssuance, same);
     } else if (entityType === 'stockClassSplit') {
@@ -377,6 +392,9 @@ class InputCollector {
     const { entityType } = record;
     const data = recordData(record);
     this.references(entityType, data);
+    // A balance that an event on a whole lot names, and another event wrote or none, holds no shares
+    const balance = namedBalance(entityType, data);
+    if (balance !== null) this.security(balance);
     const wrote = new Set<string>();
     for (const securityId of consumedSecurities(entityType, data)) {
       this.lot(securityId)?.lot.ended?.wrote.forEach((output) => wrote.add(output));

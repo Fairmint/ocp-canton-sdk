@@ -67,8 +67,8 @@ describe('authorized shares', () => {
   it('take the higher of two numbers of one day, whose order is unknown', () => {
     const history = [small('100'), lot('s', { quantity: '150' })];
     const both = [raise('up', '150', '2020-01-01'), raise('down', '120', '2020-01-01')];
-    expect(findings([...history, ...both])).toEqual([]);
-    expect(findings([...history, ...both.reverse()])).toEqual([]);
+    expect(findings([...history, ...both])).toEqual(['same_day_totals_differ?']);
+    expect(findings([...history, ...both.reverse()])).toEqual(['same_day_totals_differ?']);
   });
 
   it('do not count a transferred lot twice, or a retracted one at all', () => {
@@ -372,6 +372,32 @@ describe('stock plan pools', () => {
     expect(history('old')).toEqual(['plan_over_reserved?']);
   });
 
+  const adjust = (id: string, shares: string, date: string, fields: OcfJson = {}) =>
+    tx('TX_STOCK_PLAN_POOL_ADJUSTMENT', id, { stock_plan_id: 'small', shares_reserved: shares, date, ...fields });
+
+  it('hold what an adjustment says from its day on, up or down', () => {
+    const history = (shares: string, date: string) =>
+      findings([plan('100'), grant('o', { quantity: '150' }), adjust('a', shares, date)]);
+    expect(history('150', '2019-12-31')).toEqual([]);
+    expect(history('+0150.0', '2020-01-01')).toEqual([]);
+    expect(history('150', '2020-01-02')).toEqual(['plan_over_reserved?']);
+    expect(findings([plan('150'), grant('o', { quantity: '150' }), adjust('a', '149', LATER)])).toEqual([
+      'plan_over_reserved?',
+    ]);
+  });
+
+  it('of several classes are checked until one of them splits', () => {
+    const history = (date: string) =>
+      findings([
+        stockClass('b'),
+        plan('100', { stock_class_ids: ['common', 'b'] }),
+        grant('o', { date, quantity: '101' }),
+        stockSplit('split', '1', '2'),
+      ]);
+    expect(history('2020-12-31').sort()).toEqual(['plan_over_reserved?', 'plan_split_ambiguous?']);
+    expect(history(D)).toEqual(['plan_split_ambiguous?']);
+  });
+
   it('scale with the splits of their only class', () => {
     const history = [
       plan('100'),
@@ -535,9 +561,21 @@ describe('stock plan pools', () => {
           ? []
           : [stockSplit('split', '2', '1', { date: split }), authorize('a', '20000000', { date: split })]),
         poolReturn('r', 'o', '200', { stock_plan_id: 'wide', date: LATER }),
-      ]).filter((rule) => rule !== 'plan_split_ambiguous?');
+      ]).filter((rule) => rule !== 'plan_split_ambiguous?' && rule !== 'grant_class_unclear?');
     expect(history('2021-01-05')).toEqual(['return_quantity_uncertain?']);
     expect(history('')).toEqual(['return_exceeds_released']);
+  });
+
+  it('are checked after a split when the plan lists its one class twice', () => {
+    const history = (quantity: string) =>
+      findings([
+        plan('100', { stock_class_ids: ['common', 'common'] }),
+        stockSplit('split', '2', '1', { date: D }),
+        authorize('a', '20000000', { date: D }),
+        grant('o', { date: LATER, quantity }),
+      ]);
+    expect(history('200')).toEqual([]);
+    expect(history('201')).toEqual(['plan_over_reserved?']);
   });
 
   it('need not get back the fraction of a share that a reverse split leaves', () => {

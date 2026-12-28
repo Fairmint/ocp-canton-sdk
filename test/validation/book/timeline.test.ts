@@ -194,7 +194,8 @@ describe('splits', () => {
 
   it('may share a day in no known order, which leaves the quantities of that day open', () => {
     const splits = [...forward('x'), stockSplit('y', '3', '1'), authorize('z', '60000000')];
-    const quiet = (history: OcfJson[]) => findings(history).filter((rule) => rule !== 'output_after_event?');
+    const quiet = (history: OcfJson[]) =>
+      findings(history).filter((rule) => rule !== 'output_after_event?' && rule !== 'same_day_totals_differ?');
     for (const between of ['200', '300']) {
       const cancelled = [stock('s'), ...splits, stockCancellation('c', 's', between)];
       expect(quiet(cancelled)).toEqual(['quantity_mismatch_uncertain?']);
@@ -215,7 +216,7 @@ describe('splits', () => {
       expect(quiet(sold)).toEqual(['quantity_mismatch_uncertain?']);
     }
     const later = [stock('s'), ...splits, stockCancellation('c', 's', '200', { date: LATER })];
-    expect(findings(later)).toEqual(['stock_partial_without_balance']);
+    expect(findings(later)).toEqual(['stock_partial_without_balance', 'same_day_totals_differ?']);
   });
 
   it('may leave a grant from the day of an earlier split unadjusted', () => {
@@ -271,9 +272,13 @@ describe('splits', () => {
     const plan = stockPlan('wide', { stock_class_ids: ['common', 'b'] });
     const grant = option('o', { stock_plan_id: 'wide', stock_class_id: undefined });
     const cancel = optionCancellation('x', 'o', '70', { date: LATER });
-    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual(['partial_without_balance?']);
+    expect(findings([stockClass('b'), plan, grant, cancel])).toEqual([
+      'partial_without_balance?',
+      'grant_class_unclear?',
+    ]);
     expect(findings([stockClass('b'), plan, grant, cancel, ...forward()])).toEqual([
       'quantity_mismatch_uncertain?',
+      'grant_class_unclear?',
       'plan_split_ambiguous?',
     ]);
   });
@@ -420,7 +425,7 @@ describe('convertibles', () => {
       safe('b', { date: D, investment_amount: usd(balance) }),
     ];
     expect(findings(history('60'))).toEqual([]);
-    expect(findings(history('61'))).toEqual(['balance_quantity']);
+    expect(findings(history('61'))).toEqual(['quantity_mismatch_uncertain?']);
     expect(
       findings([
         safe('c'),
@@ -430,10 +435,10 @@ describe('convertibles', () => {
     ).toEqual(['partial_without_balance?']);
   });
 
-  it('may transfer more than the principal only where interest can accrue', () => {
+  it('may transfer more than the principal, as interest or as the price of the sale', () => {
     const transfer = (from: OcfJson, to: OcfJson) => findings([from, convertibleTransfer('x', 'c', '110', ['d']), to]);
     const grown = { date: D, investment_amount: usd('110'), stakeholder_id: 'bob' };
-    expect(transfer(safe('c'), safe('d', grown))).toEqual(['overdraw']);
+    expect(transfer(safe('c'), safe('d', grown))).toEqual(['quantity_mismatch_uncertain?']);
     expect(transfer(note('c'), note('d', grown))).toEqual(['quantity_mismatch_uncertain?']);
   });
 

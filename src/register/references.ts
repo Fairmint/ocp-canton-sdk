@@ -1,13 +1,14 @@
 /**
  * What an OCF record points at, as `CapTable_Update` reads it (a port of `Fairmint.OpenCapTable.References`): the
  * references the ledger checks when a record is written, what it does to the securities it names, and the securities a
- * stock event ends and names as its outputs. References the ledger only stores (a document's related objects, a
- * financing's issuances and the IDs in a capitalization definition) are not listed.
+ * stock event ends and names as its outputs. The IDs in a capitalization definition, which the ledger only stores, are
+ * not listed.
  */
 
 import { ENTITY_REGISTRY } from '../functions/OpenCapTable/capTable/batchTypes';
-import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
+import { mapOcfObjectTypeToEntityType, type OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { OcfObjectKey, UpdateOperation } from '../types/register';
+import { normalizeObjectType } from '../utils/planSecurityAliases';
 import { isRecord } from '../utils/typeConversions';
 import { ZERO_UUID } from '../utils/zeroUuidNormalization';
 
@@ -48,6 +49,8 @@ export interface RecordName {
 /** The references of one record that the ledger checks. */
 export interface RecordReferences {
   records: RecordName[];
+  /** The object IDs of a financing's issuances: OCF names no type, so an issuance of any instrument has each */
+  issuanceIds: string[];
   /** The security whose issuance must have the conversion or exercise trigger the record names, or `null` */
   triggerOf: string | null;
   /** The security whose vesting terms must have the condition the record names, or `null` */
@@ -118,10 +121,18 @@ export function referencesOf(entityType: OcfEntityType, record: object): RecordR
   }
   if (entityType === 'issuerAuthorizedSharesAdjustment') name('issuer', text(data, 'issuer_id'));
   if (entityType === 'stockReissuance') name('stockClassSplit', text(data, 'split_transaction_id'));
+  if (entityType === 'document' && Array.isArray(data.related_objects)) {
+    for (const reference of data.related_objects as unknown[]) {
+      if (!isRecord(reference) || typeof reference.object_type !== 'string') continue;
+      const type = mapOcfObjectTypeToEntityType(normalizeObjectType(reference.object_type));
+      if (type !== null) name(type, text(reference, 'object_id'));
+    }
+  }
+  const issuanceIds = entityType === 'financing' ? texts(data, 'issuance_ids') : [];
   const triggers = entityType === 'convertibleConversion' || entityType === 'warrantExercise';
   const conditions = entityType === 'vestingStart' || entityType === 'vestingEvent';
   const on = text(data, 'security_id')[0] ?? null;
-  return { records, triggerOf: triggers ? on : null, vestingConditionOf: conditions ? on : null };
+  return { records, issuanceIds, triggerOf: triggers ? on : null, vestingConditionOf: conditions ? on : null };
 }
 
 /** The key of a record. */
@@ -156,7 +167,12 @@ export function usesOf(entityType: OcfEntityType, record: object): SecurityUse[]
   const uses = (kind: UseKind, ids: readonly string[]): SecurityUse[] =>
     [...new Set(ids)].map((securityId) => ({ securityId, kind }));
   const on = text(data, 'security_id');
-  if (entityType === 'vestingStart' || entityType === 'vestingEvent' || entityType === 'vestingAcceleration') {
+  if (
+    entityType === 'vestingStart' ||
+    entityType === 'vestingEvent' ||
+    entityType === 'vestingAcceleration' ||
+    entityType === 'stockPlanReturnToPool'
+  ) {
     return uses('names', on);
   }
   const event = INSTRUMENT_EVENT.exec(entityType)?.[2];

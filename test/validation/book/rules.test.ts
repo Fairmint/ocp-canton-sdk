@@ -52,6 +52,15 @@ const book = (passes: unknown[], fails: unknown[], also: OcfBookRuleId[] = []): 
   also,
 });
 
+const valuation = (fields: Record<string, unknown> = {}) => ({
+  object_type: 'VALUATION',
+  id: 'valuation',
+  stock_class_id: 'common',
+  effective_date: D,
+  price_per_share: usd('1'),
+  valuation_type: '409A',
+  ...fields,
+});
 const convert = (id: string, from: string, to: string[], fields: Record<string, unknown> = {}) =>
   tx('TX_CONVERTIBLE_CONVERSION', id, {
     security_id: from,
@@ -151,6 +160,8 @@ const leaver = (date: string) => [
   }),
   status('left', 'TERMINATION_VOLUNTARY_OTHER', date),
 ];
+const relationship = (id: string, change: object, date: string) =>
+  tx('CE_STAKEHOLDER_RELATIONSHIP', id, { stakeholder_id: 'alice', date, ...change });
 const status = (id: string, newStatus: string, date: string) =>
   tx('CE_STAKEHOLDER_STATUS', id, { stakeholder_id: 'alice', new_status: newStatus, date });
 const carolLeaves = { ...status('a', 'LEAVE_OF_ABSENCE', D), stakeholder_id: 'carol' };
@@ -284,6 +295,15 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o', { stock_plan_id: undefined }), option('p', { stock_class_id: undefined })],
     [option('o', { stock_plan_id: undefined, stock_class_id: undefined })]
   ),
+  grant_class_unclear: book(
+    [stockClass('b'), option('o')],
+    [
+      stockClass('b'),
+      stockPlan('both', { stock_class_ids: ['common', 'b'] }),
+      option('o', { stock_plan_id: 'both', stock_class_id: undefined }),
+      option('p', { stock_plan_id: 'both', stock_class_id: undefined }),
+    ]
+  ),
   plan_excludes_class: book(
     [
       stockClass('b'),
@@ -374,6 +394,11 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [document('STAKEHOLDER', 'ghost')]
   ),
   missing_financing_issuance: book([stock('s'), financing('f', ['iss-s'])], [stock('s'), financing('f', ['s'])]),
+  financing_issuance_ambiguous: book(
+    [stock('s'), warrant('w'), financing('f', ['iss-s'])],
+    [stock('s'), warrant('w', { id: 'iss-s' }), financing('f', ['iss-s'])],
+    ['object_id_reused_across_types']
+  ),
   financing_shared_issuance: book(
     [stock('s'), stock('t', { stakeholder_id: 'bob' }), financing('f', ['iss-s']), financing('g', ['iss-t'])],
     [stock('s'), financing('f', ['iss-s']), financing('g', ['iss-s'])]
@@ -457,6 +482,20 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   adjustment_before_definition: book(
     [stockClass('b', { board_approval_date: D }), authorize('a', '5', { stock_class_id: 'b' })],
     [stockClass('b', { board_approval_date: '2021-01-02' }), authorize('a', '5', { stock_class_id: 'b' })]
+  ),
+  same_day_totals_differ: book(
+    [
+      tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '20000000' }),
+      tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'b', {
+        issuer_id: 'issuer',
+        new_shares_authorized: '30000000',
+        date: '2021-01-02',
+      }),
+    ],
+    [
+      tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'a', { issuer_id: 'issuer', new_shares_authorized: '20000000' }),
+      tx('TX_ISSUER_AUTHORIZED_SHARES_ADJUSTMENT', 'b', { issuer_id: 'issuer', new_shares_authorized: '30000000' }),
+    ]
   ),
 
   two_terminal_events: book(
@@ -1097,10 +1136,24 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
   book_currency_outlier: book(pricedLots('USD'), pricedLots('EUR')),
 
   transaction_after_as_of: { ...book([stock('s', on(D))], [stock('s', on('2021-01-02'))]), options: { asOf: D } },
+  placeholder_date: {
+    passes: [issuer({ formation_date: '1970-01-02' })],
+    fails: [issuer({ formation_date: '1970-01-01' })],
+  },
+  formation_after_as_of: {
+    passes: [issuer()],
+    fails: [issuer({ formation_date: '2015-01-02' })],
+    options: { asOf: '2015-01-01' },
+  },
   before_formation: book([stock('s', on('2014-12-01'))], [stock('s', on('2014-11-30'))]),
   approval_after_transaction: book(
     [stock('s', { board_approval_date: '2020-01-01' })],
     [stock('s', { board_approval_date: '2020-01-02' })]
+  ),
+  valuation_without_board_approval: book([valuation({ board_approval_date: D })], [valuation()]),
+  issued_before_plan_approval: book(
+    [stockPlan('b', { board_approval_date: '2020-02-01' }), option('o', { stock_plan_id: 'b' })],
+    [stockPlan('b', { board_approval_date: '2020-02-02' }), option('o', { stock_plan_id: 'b' })]
   ),
   issued_before_class_approval: book(
     [stockClass('b', { board_approval_date: '2020-02-01' }), stock('s', { stock_class_id: 'b' })],
@@ -1110,9 +1163,23 @@ const CASES: Record<OcfBookRuleId, RuleCase> = {
     [option('o'), reprice('x', 'o', usd('2'))],
     [option('o', { compensation_type: 'RSU', exercise_price: undefined }), reprice('x', 'o', usd('2'))]
   ),
+  status_conflict: book(
+    [status('a', 'ACTIVE', D), status('b', 'LEAVE_OF_ABSENCE', '2021-01-02')],
+    [status('a', 'ACTIVE', D), status('b', 'LEAVE_OF_ABSENCE', D)]
+  ),
   status_unchanged: book(
     [status('a', 'LEAVE_OF_ABSENCE', D), status('b', 'ACTIVE', '2021-02-01')],
     [status('a', 'ACTIVE', D), status('b', 'ACTIVE', '2021-02-01')]
+  ),
+  relationship_unchanged: book(
+    [
+      relationship('a', { relationship_started: 'ADVISOR' }, D),
+      relationship('b', { relationship_ended: 'ADVISOR' }, '2021-02-01'),
+    ],
+    [
+      relationship('a', { relationship_started: 'ADVISOR' }, D),
+      relationship('b', { relationship_started: 'ADVISOR' }, '2021-02-01'),
+    ]
   ),
   current_status_differs: book(
     [stakeholder('carol', { current_status: 'LEAVE_OF_ABSENCE' }), carolLeaves],
@@ -1196,6 +1263,19 @@ describe('OCF_BOOK_RULES', () => {
       expect(report.ok).toBe(report.violations.every(({ severity }) => severity === 'warning'));
     }
   });
+});
+
+it('says how many shares a consolidation into another class makes of its lots', () => {
+  const history = [
+    stockClass('b'),
+    stock('s', { quantity: '10' }),
+    stock('t', { quantity: '20' }),
+    consolidate('x', ['s', 't'], 'u'),
+    stock('u', { date: D, stock_class_id: 'b', quantity: '1000000' }),
+  ];
+  expect(validateOcfBook([...definitions(), ...history]).violations).toMatchObject([
+    { rule: 'consolidation_mixed_classes', details: { sourceQuantity: '30', resultQuantity: '1000000' } },
+  ]);
 });
 
 describe('conversion ratio adjustments', () => {

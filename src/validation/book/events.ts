@@ -68,7 +68,10 @@ const EVENT_KINDS: ReadonlyMap<string, EventKind> = new Map<string, EventKind>([
   ['TX_EQUITY_COMPENSATION_RETRACTION', { action: 'retraction', families: EQUITY }],
   ['TX_WARRANT_RETRACTION', { action: 'retraction', families: WARRANT }],
   ['TX_CONVERTIBLE_RETRACTION', { action: 'retraction', families: CONVERTIBLE }],
-  ['TX_STOCK_PLAN_RETURN_TO_POOL', { action: 'return_to_pool', families: ['equity_compensation', 'stock'] }],
+  [
+    'TX_STOCK_PLAN_RETURN_TO_POOL',
+    { action: 'return_to_pool', families: ['equity_compensation', 'stock', 'warrant', 'convertible'] },
+  ],
 ]);
 
 const TERMINAL_ACTIONS: ReadonlySet<EventAction> = new Set<EventAction>([
@@ -218,4 +221,12 @@ function unique(ids: readonly string[]): string[] {
 /** Tells the findings on the sources of a consolidation apart. Every other event has one source. */
 export function sourcePath({ sourceIds }: BookEvent, securityId: string): string | undefined {
   return sourceIds.length > 1 ? securityId : undefined;
+}
+
+/**
+ * The price that a repricing replaces. OCF gives an appreciation right a `base_price` and a repricing only a
+ * `new_exercise_price`, which can then mean nothing else.
+ */
+export function repricedField({ data }: BookRecord): 'exercise_price' | 'base_price' {
+  return objectOf(data, 'exercise_price') === undefined ? 'base_price' : 'exercise_price';
 }

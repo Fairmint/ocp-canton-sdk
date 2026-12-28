@@ -1,6 +1,5 @@
-import type { OcfEntityType } from '../functions/OpenCapTable/capTable/entityTypes';
 import type { UpdateOperation } from '../types/register';
-import { createdRecords, referencesOf, type NamedRecord, type RecordName } from './references';
+import { createdRecords, ISSUANCE_TYPES, referencesOf, type NamedRecord, type RecordName } from './references';
 import type { RegisterIndex } from './registerIndex';
 
 /** A record that an update leaves naming one it deletes. */
@@ -8,16 +7,6 @@ export interface OrphanedReference {
   from: RecordName;
   to: RecordName;
 }
-
-/** What other records name by ID. The ledger keeps count of what names a security, but not of what names these. */
-const NAMED_TYPES: ReadonlySet<OcfEntityType> = new Set<OcfEntityType>([
-  'stakeholder',
-  'stockClass',
-  'stockClassSplit',
-  'stockLegendTemplate',
-  'stockPlan',
-  'vestingTerms',
-]);
 
 const keyOf = ({ entityType, objectId }: RecordName): string => JSON.stringify([entityType, objectId]);
 
@@ -27,7 +16,7 @@ const nameOf = ({ entityType, data }: NamedRecord): RecordName => ({
 });
 
 /**
- * The records that an update leaves naming one it deletes. The ledger cannot list what names a record, so it accepts
+ * The records that an update leaves naming one it deletes. The ledger keeps count of what names a security, but cannot list what names a record, so it accepts
  * the delete. An index without record data (`retainPayloads: false`) only shows what the update itself writes.
  */
 export function findOrphanedReferences(
@@ -51,7 +40,7 @@ export function findOrphanedReferences(
       written.set(key, record);
     }
   }
-  if (![...deleted].some((key) => NAMED_TYPES.has((JSON.parse(key) as [OcfEntityType])[0]))) return [];
+  if (deleted.size === 0) return [];
 
   const left = [...written.values()];
   for (const record of index.records()) {
@@ -60,9 +49,17 @@ export function findOrphanedReferences(
       left.push({ entityType: record.entityType, data: record.data });
     }
   }
-  return left.flatMap((record) =>
-    referencesOf(record.entityType, record.data)
-      .records.filter((name) => deleted.has(keyOf(name)))
-      .map((to) => ({ from: nameOf(record), to }))
-  );
+  const isLeft = (name: RecordName): boolean =>
+    !deleted.has(keyOf(name)) && (written.has(keyOf(name)) || index.record(name.entityType, name.objectId) !== null);
+  return left.flatMap((record) => {
+    const { records, issuanceIds } = referencesOf(record.entityType, record.data);
+    // A financing names no type, so another issuance with the ID still satisfies it
+    const issuances = issuanceIds.flatMap((objectId) => {
+      const named = [...ISSUANCE_TYPES].map((entityType) => ({ entityType, objectId }));
+      return named.some(isLeft) ? [] : named;
+    });
+    return [...records, ...issuances]
+      .filter((name) => deleted.has(keyOf(name)))
+      .map((to) => ({ from: nameOf(record), to }));
+  });
 }

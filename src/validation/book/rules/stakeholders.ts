@@ -15,7 +15,49 @@ export function checkStakeholders(book: Book, report: Reporter): void {
     checkStatus(stakeholder, statuses.get(stakeholder.id) ?? [], report);
     checkRelationships(stakeholder, relationships.get(stakeholder.id) ?? [], report);
   }
+  for (const events of relationships.values()) checkUnchanged(events, report);
 }
+
+/** What an event does to a relationship: OCF allows one that starts and ends the same, which says nothing. */
+function effectOn(relationship: string, { data }: BookRecord): 'started' | 'ended' | undefined {
+  const started = textOf(data, 'relationship_started') === relationship;
+  const ended = textOf(data, 'relationship_ended') === relationship;
+  return started === ended ? undefined : started ? 'started' : 'ended';
+}
+
+/** Events that start what had already started, end what had already ended, or start and end the same. */
+function checkUnchanged(events: readonly BookRecord[], report: Reporter): void {
+  const add = (record: BookRecord, relationship: string, words: string, others: readonly BookRecord[] = []): void => {
+    report.add('relationship_unchanged', {
+      record,
+      message: `${record.subject} ${words}`,
+      recordIds: [record.id, ...others.map(({ id }) => id)],
+      details: { relationship },
+    });
+  };
+  for (const relationship of new Set(events.flatMap(relationshipsOf))) {
+    const named = events.filter((event) => relationshipsOf(event).includes(relationship));
+    const days = [...groupBy(named, ({ date }) => date)].sort(([a], [b]) => compareText(a, b));
+    let earlier: BookRecord | undefined;
+    for (const [, sameDay] of days) {
+      // OCF does not order events of one day, so what several did to a relationship is not known.
+      const [event, other] = sameDay;
+      const known = event !== undefined && other === undefined;
+      const effect = known ? effectOn(relationship, event) : undefined;
+      if (known && effect === undefined) add(event, relationship, `starts and ends the relationship ${relationship}`);
+      if (known && effect !== undefined && earlier !== undefined && effectOn(relationship, earlier) === effect) {
+        add(event, relationship, `says that ${relationship} ${effect}, as ${earlier.subject} already did`, [earlier]);
+      }
+      earlier = effect === undefined ? undefined : event;
+    }
+  }
+}
+
+const relationshipsOf = ({ data }: BookRecord): string[] => [
+  ...new Set(
+    [textOf(data, 'relationship_started'), textOf(data, 'relationship_ended')].filter((one) => one !== undefined)
+  ),
+];
 
 /** The last event, or `undefined` when several share its day: OCF does not say in what order. */
 function lastOf(events: readonly BookRecord[]): BookRecord | undefined {

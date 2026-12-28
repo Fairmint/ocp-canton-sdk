@@ -7,8 +7,9 @@ export function checkFieldConflicts(book: Book, report: Reporter): void {
   for (const record of book.ofType('TX_EQUITY_COMPENSATION_ISSUANCE')) {
     const granted = textOf(record.data, 'option_grant_type');
     const compensation = textOf(record.data, 'compensation_type');
-    // No compensation type stands for an international option, so INTL never agrees.
-    if (granted === undefined || compensation === undefined || compensation === `OPTION_${granted}`) continue;
+    if (granted === undefined || compensation === undefined) continue;
+    // OCF's OPTION is one that is "not NSO or ISO", so it is what INTL says.
+    if (compensation === (granted === 'INTL' ? 'OPTION' : `OPTION_${granted}`)) continue;
     const securityId = textOf(record.data, 'security_id');
     report.add('option_grant_type_conflict', {
       record,

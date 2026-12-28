@@ -55,7 +55,7 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
   });
 
   /** OCF does not say that a financing's issuances are in the book, so the contract stores it; the SDK's check does. */
-  test('stores a missing issuance reference that the off-ledger check refuses', async () => {
+  test('refuses a financing whose issuance neither the book nor the update holds', async () => {
     const ctx = getContext();
     const book = await setupTestBook(ctx);
     const financing: OcfFinancing = {
@@ -69,7 +69,6 @@ createIntegrationTestSuite('Financing operations', (getContext) => {
 
     expect(() => checkUpdate(book.index, [operation])).toThrow(financing.issuance_ids[0]);
 
-    await applyOperations(book, [operation]);
-    expect((await readTestBook(book)).record('financing', financing.id)?.data).toEqual(financing);
+    await expect(applyOperations(book, [operation])).rejects.toThrow(financing.issuance_ids[0]);
   });
 });

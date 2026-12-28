@@ -840,7 +840,7 @@ export interface OcfStockIssuance extends OcfObjectBase<'TX_STOCK_ISSUANCE'> {
   stock_class_id: string;
   /** Identifier for the stock plan, if applicable */
   stock_plan_id?: string;
-  /** Share number ranges (if any) associated with this issuance */
+  /** Share number ranges of this issuance, if its shares are numbered: whole numbers from 1, both ends included */
   share_numbers_issued?: ShareNumberRange[];
   /** Price per share paid for the stock */
   share_price: Monetary;
@@ -852,7 +852,7 @@ export interface OcfStockIssuance extends OcfObjectBase<'TX_STOCK_ISSUANCE'> {
   vestings?: VestingSimple[];
   /** Cost basis for the shares issued */
   cost_basis?: Monetary;
-  /** Stock legends that apply to this issuance (schema minItems: 1; implementation may allow empty) */
+  /** Stock legends that apply to this issuance; may be empty */
   stock_legend_ids: string[];
   /** Type of stock issuance (e.g., RSA, Founders) */
   issuance_type?: StockIssuanceType;

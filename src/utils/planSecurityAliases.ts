@@ -439,32 +439,6 @@ function normalizeStockConsolidationResultingSecurityId(data: Record<string, unk
 }
 
 /**
- * Canonicalize stock conversion quantity field.
- *
- * OCF uses `quantity_converted`, while legacy payloads may send `quantity`.
- */
-function normalizeStockConversionQuantityConverted(data: Record<string, unknown>): Record<string, unknown> {
-  if (data.object_type !== 'TX_STOCK_CONVERSION') return data;
-
-  const result: Record<string, unknown> = { ...data };
-  const quantityConverted = result.quantity_converted;
-  const legacyQuantity = result.quantity;
-
-  if (legacyQuantity !== undefined) {
-    if (typeof legacyQuantity !== 'string' && typeof legacyQuantity !== 'number') {
-      throw new Error(`Invalid stock conversion quantity: expected string or number, got ${typeof legacyQuantity}`);
-    }
-    const normalizedLegacyQuantity = normalizeNumericString(legacyQuantity, 'quantity');
-    if (quantityConverted === undefined) {
-      result.quantity_converted = normalizedLegacyQuantity;
-    }
-    delete result.quantity;
-  }
-
-  return result;
-}
-
-/**
  * Canonicalize stock class split ratio fields.
  *
  * OCF uses nested `split_ratio`, while legacy payloads may send
@@ -642,7 +616,6 @@ export function normalizeOcfData(data: unknown): Record<string, unknown> {
   result = normalizeStockConsolidationResultingSecurityId(result);
 
   // Canonicalize deprecated stock conversion quantity field
-  result = normalizeStockConversionQuantityConverted(result);
 
   // Canonicalize deprecated stock class split ratio fields
   result = normalizeStockClassSplitRatio(result);

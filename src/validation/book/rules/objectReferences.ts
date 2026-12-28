@@ -58,8 +58,8 @@ function climbsOut(path: string): boolean {
 }
 
 function checkFinancings(book: Book, report: Reporter, missing: MissingTargets): void {
-  const issuanceIds = new Set<string>();
-  for (const type of ISSUANCE_FAMILIES.keys()) for (const { id } of book.ofType(type)) issuanceIds.add(id);
+  const issuanceIds = new Map<string, string[]>();
+  for (const type of ISSUANCE_FAMILIES.keys()) for (const { id } of book.ofType(type)) pushTo(issuanceIds, id, type);
 
   const financedBy = new Map<string, BookRecord[]>();
   for (const record of book.ofType('FINANCING')) {
@@ -82,6 +82,15 @@ function checkFinancings(book: Book, report: Reporter, missing: MissingTargets):
     }
   }
   for (const [id, financings] of financedBy) {
+    const types = issuanceIds.get(id) ?? [];
+    if (types.length > 1) {
+      report.add('financing_issuance_ambiguous', {
+        subject: `ISSUANCE:${id}`,
+        message: `${nameSome(financings.map(({ subject }) => subject))} may mean any of ${types.length} issuances with the id ${id}: ${types.join(', ')}`,
+        recordIds: [...financings.map((record) => record.id), id],
+        details: { types },
+      });
+    }
     if (financings.length < 2) continue;
     const date = financings[financings.length - 1]?.date;
     report.add('financing_shared_issuance', {

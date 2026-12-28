@@ -182,6 +182,29 @@ const vestingConditions = each(
   fields({ id, portion: quotient, trigger: variant(fields({ period: variant(vestingPeriod) })) })
 );
 
+/** OCF counts shares from 1 and includes both ends of a range, and a number names one share. */
+const shareNumbers: Check = (value, path) => {
+  if (!Array.isArray(value)) return;
+  const ranges = value.map((range, index) => {
+    const { starting_share_number: start, ending_share_number: end } = asRecord(range);
+    for (const [name, number] of Object.entries({ starting_share_number: start, ending_share_number: end })) {
+      if (typeof number !== 'string' || !/^[1-9]\d*$/.test(number)) {
+        cannotStore(`${path}[${index}].${name}`, 'a share number that is not a whole number of at least 1', number);
+      }
+    }
+    const [from, to] = [BigInt(start as string), BigInt(end as string)];
+    if (to < from) cannotStore(`${path}[${index}].ending_share_number`, 'a range that ends before it starts', end);
+    return { from, to, index };
+  });
+  ranges.sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+  ranges.forEach(({ from, index }, i) => {
+    const before = ranges[i - 1];
+    if (before !== undefined && from <= before.to) {
+      cannotStore(`${path}[${index}]`, 'ranges of share numbers that overlap', String(from));
+    }
+  });
+};
+
 const LIMITS: Readonly<Partial<Record<OcfEditableEntityType, Check>>> = {
   convertibleIssuance: fields({ stakeholder_id: id, seniority: wholeNumber, conversion_triggers: conversionTriggers }),
   document: fields({ path: documentLocation('path'), uri: documentLocation('uri') }),
@@ -204,7 +227,13 @@ const LIMITS: Readonly<Partial<Record<OcfEditableEntityType, Check>>> = {
     split_ratio: fields({ numerator: splitTerm, denominator: splitTerm }),
   }),
   stockConversion: fields({ quantity_converted: shares }),
-  stockIssuance: fields({ stakeholder_id: id, stock_class_id: id, stock_legend_ids: each(id), quantity: shares }),
+  stockIssuance: fields({
+    stakeholder_id: id,
+    stock_class_id: id,
+    stock_legend_ids: each(id),
+    share_numbers_issued: shareNumbers,
+    quantity: shares,
+  }),
   stockPlan: fields({ stock_class_ids: each(id) }),
   stockPlanPoolAdjustment: fields({ stock_plan_id: id }),
   stockPlanReturnToPool: fields({ stock_plan_id: id }),
@@ -215,7 +244,7 @@ const LIMITS: Readonly<Partial<Record<OcfEditableEntityType, Check>>> = {
   warrantIssuance: fields({ stakeholder_id: id, exercise_triggers: conversionTriggers }),
 };
 
-/** The identifiers every record holds that has them. A return to pool names its security without resolving it. */
+/** The identifiers every record holds that has them. */
 const IDENTIFIERS = fields({
   id,
   resulting_security_id: id,
@@ -223,11 +252,9 @@ const IDENTIFIERS = fields({
   security_id: id,
   security_ids: each(id),
 });
-const RETURN_TO_POOL_IDENTIFIERS = fields({ id });
 
 /** Refuse a DAML payload that the contract would reject for a value in this one record, naming the OCF field. */
 export function assertContractCanStore(entityType: OcfEditableEntityType, damlData: unknown): void {
-  const identifiers = entityType === 'stockPlanReturnToPool' ? RETURN_TO_POOL_IDENTIFIERS : IDENTIFIERS;
-  identifiers(damlData, entityType);
+  IDENTIFIERS(damlData, entityType);
   LIMITS[entityType]?.(damlData, entityType);
 }

@@ -1,5 +1,6 @@
 import type { Book } from '../book';
 import type { OcfBookRuleId } from '../catalogue';
+import { pushTo } from '../collections';
 import { objectOf, objectsOf, textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import type { Reporter } from '../report';
 import { formatUnits } from '../units';
@@ -90,9 +91,18 @@ function checkPlanClasses(book: Book, report: Reporter): void {
     book.ofType('STOCK_PLAN').map(({ id, data }) => [id, new Set(textsOf(data, 'stock_class_ids'))])
   );
   const excluded = new Map<string, { planId: string; classId: string; records: BookRecord[] }>();
+  const unclear = new Map<string, BookRecord[]>();
   for (const { issuance } of book.securities.values()) {
     const planId = textOf(issuance.data, 'stock_plan_id');
     const classId = textOf(issuance.data, 'stock_class_id');
+    if (
+      issuance.type === 'TX_EQUITY_COMPENSATION_ISSUANCE' &&
+      planId !== undefined &&
+      classId === undefined &&
+      (listed.get(planId)?.size ?? 0) > 1
+    ) {
+      pushTo(unclear, planId, issuance);
+    }
     if (planId === undefined || classId === undefined || book.find('STOCK_CLASS', classId) === undefined) continue;
     const classes = listed.get(planId);
     if (classes === undefined || classes.has(classId)) continue;
@@ -100,6 +110,16 @@ function checkPlanClasses(book: Book, report: Reporter): void {
     const group = excluded.get(subject) ?? { planId, classId, records: [] };
     group.records.push(issuance);
     excluded.set(subject, group);
+  }
+  // A plan whose grants name no class gives one finding, not one for every grant.
+  for (const [planId, records] of unclear) {
+    report.add('grant_class_unclear', {
+      subject: `STOCK_PLAN:${planId}`,
+      message: `${records.length} grant(s) from plan ${planId} name no stock class, and the plan has several`,
+      recordIds: records.map(({ id }) => id),
+      securityIds: records.map(({ data }) => textOf(data, 'security_id') ?? ''),
+      details: { planId, classIds: [...(listed.get(planId) ?? [])] },
+    });
   }
   for (const [subject, { planId, classId, records }] of excluded) {
     report.add('plan_excludes_class', {

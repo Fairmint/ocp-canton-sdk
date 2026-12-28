@@ -2,7 +2,7 @@ import { isRecord } from '../../../utils/typeConversions';
 import type { Book } from '../book';
 import { compareText, groupBy } from '../collections';
 import { eventQuantity, ISSUANCE_FAMILIES, issuedQuantity } from '../events';
-import { textOf, textsOf, unitsOf, type BookRecord } from '../records';
+import { objectOf, textOf, textsOf, unitsOf, type BookRecord } from '../records';
 import { nameSome, type Reporter } from '../report';
 import { takesSomething, usedUpOn, type SecurityTimeline } from '../timeline';
 import { formatUnits } from '../units';
@@ -157,6 +157,9 @@ function eventKey(record: BookRecord): string | undefined {
     textsOf(data, 'security_ids').sort(),
     total === undefined ? null : formatUnits(total),
     quantity?.currency ?? null,
+    // Two repricings of one day to different prices are two events.
+    unitsOf(objectOf(data, 'new_exercise_price') ?? {}, 'amount')?.toString() ?? null,
+    textOf(objectOf(data, 'new_exercise_price') ?? {}, 'currency') ?? null,
   ]);
 }
 
@@ -194,7 +197,9 @@ const FOREVER = '9999-12-31~';
 const PLACEHOLDER_CUSTOM_ID = /^(?:|-+|\.+|n\/?a|none|null|tbd|unknown)$/i;
 
 function checkCustomIds(book: Book, report: Reporter): void {
-  const groups = groupBy(book.securities.values(), ({ issuance, family }) => {
+  const groups = groupBy(book.securities.values(), ({ issuance, family, end }) => {
+    // A retracted security never took effect, so its replacement may have the same number and date.
+    if (end?.event.action === 'retraction') return undefined;
     const customId = (textOf(issuance.data, 'custom_id') ?? '').trim();
     if (PLACEHOLDER_CUSTOM_ID.test(customId)) return undefined;
     const scope = family === 'stock' ? (textOf(issuance.data, 'stock_class_id') ?? '') : family;
