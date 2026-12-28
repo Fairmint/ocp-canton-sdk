@@ -3,6 +3,7 @@ import { findings } from './bookFindings';
 import {
   acceleration,
   authorize,
+  definitions,
   exerciseTrigger,
   option,
   optionCancellation,
@@ -635,7 +636,7 @@ describe('a certificate that is dated before its event', () => {
         stock('m', { date, quantity: '200' }),
       ]);
     expect(joined('2020-01-01')).toEqual([EARLY]);
-    expect(joined('2019-12-31')).toEqual(['output_before_source']);
+    expect(joined('2019-12-31')).toEqual(['output_before_source?']);
   });
 
   it('may do so when its sources come from several events', () => {
@@ -649,7 +650,7 @@ describe('a certificate that is dated before its event', () => {
       ]);
     expect(exercised('2020-01-01')).toEqual([EARLY, EARLY]);
     expect(exercised('2020-01-15')).toEqual([EARLY]);
-    expect(exercised('2019-12-31')).toEqual(['output_before_source', 'output_before_source']);
+    expect(exercised('2019-12-31')).toEqual(['output_before_source?', 'output_before_source?']);
     const transferred = (date: string) =>
       findings([
         stock('a'),
@@ -659,7 +660,20 @@ describe('a certificate that is dated before its event', () => {
         stock('m', { date, quantity: '200', stakeholder_id: 'bob' }),
       ]);
     expect(transferred('2020-01-15')).toEqual([EARLY, 'successor_shared?']);
-    expect(transferred('2019-12-31')).toEqual(['output_before_source', 'output_before_source', 'successor_shared?']);
+    expect(transferred('2019-12-31')).toEqual(['output_before_source?', 'output_before_source?', 'successor_shared?']);
+  });
+
+  it('does not stop an exercise, even when its shares are older than the grant', () => {
+    const result = validateOcfBook([
+      ...definitions(),
+      option('o'),
+      optionExercise('x', 'o', '100', ['s']),
+      stock('s', { date: '2019-12-31' }),
+    ]);
+    expect(result.violations.map(({ rule, severity }) => [rule, severity])).toEqual([
+      ['output_before_source', 'warning'],
+    ]);
+    expect(result.ok).toBe(true);
   });
 
   it('may be in the units from before a split in between', () => {

@@ -108,9 +108,9 @@ export const OCF_BOOK_RULES = {
     'prose',
     'A vesting event or acceleration is dated before the issuance of its security.'
   ),
-  output_before_source: error(
+  output_before_source: warning(
     'prose',
-    'A resulting or balance security is dated before the event that creates it, and before any of its sources existed.'
+    'A resulting or balance security is dated before the event that creates it, and before any of its sources existed. OCF states no order of dates.'
   ),
   output_before_event: warning('prose', 'A resulting or balance security is dated before the event that creates it.'),
   output_after_event: warning(
